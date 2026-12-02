@@ -1,0 +1,27 @@
+"""应用配置模块。"""
+
+from pathlib import Path
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_DB_PATH = str(Path(__file__).resolve().parents[2] / "data" / "openview.db")
+
+
+class Settings(BaseSettings):
+    """OpenView 后端配置，支持通过环境变量或 .env 覆盖。"""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    openview_port: int = 8088
+    openview_access_password: str = ""
+    openview_db_path: str = DEFAULT_DB_PATH
+    openview_archive_interval_sec: int = 300
+    openview_stream_interval_sec: int = 5
+    openview_enable_background_tasks: bool = True
+    openview_cors_origins: str = "*"
+
+
+settings = Settings()

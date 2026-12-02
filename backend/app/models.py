@@ -1,0 +1,95 @@
+"""Pydantic 数据模型定义。"""
+
+from typing import Any, Literal
+from pydantic import BaseModel, Field
+
+
+class BarModel(BaseModel):
+    ts: int
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float = 0.0
+    session: str = "regular"
+    trade_date: str = ""
+
+
+class BarsResponse(BaseModel):
+    symbol: str
+    interval: str
+    session_mode: Literal["eth", "rth"]
+    market_type: str
+    cache_hit: bool
+    bars: list[BarModel]
+
+
+class QuoteModel(BaseModel):
+    symbol: str
+    name: str = ""
+    price: float | None = None
+    prev_close: float | None = None
+    change: float | None = None
+    change_percent: float | None = None
+    market_type: str = "us_equity"
+    session: str = "regular"
+    session_label: str = "盘中"
+    currency: str = "USD"
+    updated_at: int = 0
+
+
+class SearchResultModel(BaseModel):
+    symbol: str
+    name: str
+    exchange: str = ""
+    quote_type: str = ""
+    market_type: str = "us_equity"
+
+
+class WatchlistItemModel(BaseModel):
+    symbol: str
+    name: str
+    category: str = "美股/ETF"
+    sort_order: int = 0
+    added_at: int = 0
+
+
+class WatchlistCreateRequest(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=32)
+    name: str = Field(default="", max_length=120)
+    category: str = Field(default="自选", max_length=40)
+
+
+class WatchlistReorderRequest(BaseModel):
+    symbols: list[str]
+
+
+class DrawingModel(BaseModel):
+    id: str
+    symbol: str
+    layout_id: str = "default"
+    tool_type: str
+    points: list[dict[str, Any]]
+    style: dict[str, Any] = Field(default_factory=dict)
+    locked: bool = False
+    visible: bool = True
+    created_at: int
+    updated_at: int
+
+
+class DrawingCreateRequest(BaseModel):
+    id: str | None = None
+    symbol: str
+    layout_id: str = "default"
+    tool_type: Literal["horizontal_line", "trend_line"]
+    points: list[dict[str, Any]]
+    style: dict[str, Any] = Field(default_factory=dict)
+    locked: bool = False
+    visible: bool = True
+
+
+class DrawingUpdateRequest(BaseModel):
+    points: list[dict[str, Any]] | None = None
+    style: dict[str, Any] | None = None
+    locked: bool | None = None
+    visible: bool | None = None

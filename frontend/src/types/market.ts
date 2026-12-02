@@ -1,0 +1,124 @@
+export type Interval = "1m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1d" | "1wk" | "1mo";
+
+export type SessionMode = "eth" | "rth";
+export type ChartStyle = "candles" | "hollow" | "heikin_ashi" | "line" | "area";
+export type TimezoneMode = "America/New_York" | "Asia/Shanghai" | "local";
+export type ThemeMode = "dark" | "light";
+export type ColorScheme = "intl" | "cn"; // intl: 绿涨红跌; cn: 红涨绿跌
+export type DrawingTool = "crosshair" | "trend_line" | "horizontal_line";
+
+export type SessionType =
+  | "overnight"
+  | "pre"
+  | "regular"
+  | "post"
+  | "maintenance"
+  | "closed"
+  | "24x7"
+  | "futures";
+
+export interface Bar {
+  ts: number; // UTC Unix 秒
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  session: SessionType | string;
+  trade_date: string;
+}
+
+export interface BarsResponse {
+  symbol: string;
+  interval: string;
+  session_mode: SessionMode;
+  market_type: string;
+  cache_hit: boolean;
+  bars: Bar[];
+}
+
+export interface Quote {
+  symbol: string;
+  name: string;
+  price: number | null;
+  prev_close: number | null;
+  change: number | null;
+  change_percent: number | null;
+  market_type: string;
+  session: string;
+  session_label: string;
+  currency: string;
+  updated_at: number;
+}
+
+export interface SearchResult {
+  symbol: string;
+  name: string;
+  exchange: string;
+  quote_type: string;
+  market_type: string;
+}
+
+export interface WatchlistItem {
+  symbol: string;
+  name: string;
+  category: string;
+  sort_order: number;
+  added_at: number;
+}
+
+export interface SymbolSummary {
+  symbol: string;
+  name: string;
+  exchange: string;
+  sector: string;
+  industry: string;
+  currency: string;
+  price: number | null;
+  prev_close: number | null;
+  day_high: number | null;
+  day_low: number | null;
+  year_high: number | null;
+  year_low: number | null;
+  market_cap: number | null;
+  pe_ratio: number | null;
+  forward_pe: number | null;
+  dividend_yield: number | null;
+  beta: number | null;
+  avg_volume: number | null;
+  market_type: string;
+  session: string;
+  session_label: string;
+}
+
+export type IndicatorKind = "MA" | "EMA" | "BOLL" | "VWAP" | "VOL" | "MACD" | "RSI" | "KDJ" | "ATR";
+
+export interface IndicatorConfig {
+  id: string;
+  kind: IndicatorKind;
+  name: string;
+  pane: "main" | "sub";
+  visible: boolean;
+  params: Record<string, number>;
+}
+
+export interface DrawingPoint {
+  time: number; // UTC Unix 秒
+  price: number;
+}
+
+export interface DrawingObject {
+  id: string;
+  symbol: string;
+  layout_id: string;
+  tool_type: "horizontal_line" | "trend_line";
+  points: DrawingPoint[];
+  style: {
+    color?: string;
+    lineWidth?: number;
+  };
+  locked: boolean;
+  visible: boolean;
+  created_at: number;
+  updated_at: number;
+}

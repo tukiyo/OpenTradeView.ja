@@ -1,0 +1,25 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    container_name: openview-backend
+    restart: unless-stopped
+    environment:
+      OPENVIEW_PORT: "8088"
+      OPENVIEW_DB_PATH: "/app/data/openview.db"
+      OPENVIEW_ACCESS_PASSWORD: "${OPENVIEW_ACCESS_PASSWORD:-}"
+      OPENVIEW_ARCHIVE_INTERVAL_SEC: "${OPENVIEW_ARCHIVE_INTERVAL_SEC:-300}"
+      OPENVIEW_STREAM_INTERVAL_SEC: "${OPENVIEW_STREAM_INTERVAL_SEC:-5}"
+      OPENVIEW_ENABLE_BACKGROUND_TASKS: "${OPENVIEW_ENABLE_BACKGROUND_TASKS:-true}"
+    volumes:
+      - ./data:/app/data
+
+  web:
+    build:
+      context: ./frontend
+    container_name: openview-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${OPENVIEW_PORT:-8088}:80"

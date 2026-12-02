@@ -1,0 +1,135 @@
+import type {
+  BarsResponse,
+  DrawingObject,
+  Quote,
+  SearchResult,
+  SymbolSummary,
+  WatchlistItem,
+} from "../types/market";
+
+class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: "include",
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try {
+      const body = await res.json();
+      msg = body.detail || msg;
+    } catch {
+      // ignore json parse failure
+    }
+    throw new ApiError(res.status, msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  authStatus: () => request<{ auth_required: boolean; authenticated: boolean }>("/api/auth/status"),
+  login: (password: string) =>
+    request<{ authenticated: boolean; token: string }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+  searchSymbols: (q: string) => request<SearchResult[]>(`/api/search?q=${encodeURIComponent(q)}`),
+  getBars: (symbol: string, interval: string, sessionMode: "eth" | "rth", refresh = false) =>
+    request<BarsResponse>(
+      `/api/bars?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&session_mode=${sessionMode}&limit=1200&refresh=${refresh}`
+    ),
+  getQuote: (symbol: string) => request<Quote>(`/api/quote?symbol=${encodeURIComponent(symbol)}`),
+  getSummary: (symbol: string) => request<SymbolSummary>(`/api/summary/${encodeURIComponent(symbol)}`),
+  getCacheStatus: () =>
+    request<{ total_bars: number; symbols_cached: number; last_updated: number; last_archive_run_at: number }>(
+      "/api/cache/status"
+    ),
+  getWatchlist: () => request<WatchlistItem[]>("/api/watchlist"),
+  addWatchlist: (symbol: string, name = "", category = "自选") =>
+    request<WatchlistItem>("/api/watchlist", {
+      method: "POST",
+      body: JSON.stringify({ symbol, name, category }),
+    }),
+  deleteWatchlist: (symbol: string) =>
+    request<{ deleted: string }>(`/api/watchlist/${encodeURIComponent(symbol)}`, { method: "DELETE" }),
+  getDrawings: (symbol: string, layoutId = "default") =>
+    request<DrawingObject[]>(
+      `/api/drawings?symbol=${encodeURIComponent(symbol)}&layout_id=${encodeURIComponent(layoutId)}`
+    ),
+  createDrawing: (payload: {
+    symbol: string;
+    layout_id?: string;
+    tool_type: "horizontal_line" | "trend_line";
+    points: Array<{ time: number; price: number }>;
+    style?: Record<string, unknown>;
+  }) =>
+    request<DrawingObject>("/api/drawings", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateDrawing: (id: string, payload: { points?: Array<{ time: number; price: number }> }) =>
+    request<DrawingObject>(`/api/drawings/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteDrawing: (id: string) =>
+    request<{ deleted: string }>(`/api/drawings/${encodeURIComponent(id)}`, { method: "DELETE" }),
+};
+
+export function createQuoteSocket(onMessage: (msg: { type: string; data?: Quote; symbol?: string; interval?: string; bar?: unknown }) => void) {
+  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const wsUrl = `${protocol}//${window.location.host}/ws/quotes`;
+  let ws: WebSocket | null = null;
+  let closedByUser = false;
+  let lastSub: { symbols: string[]; active_symbol: string; interval: string } | null = null;
+  let timer: number | undefined;
+
+  const connect = () => {
+    if (closedByUser) return;
+    ws = new WebSocket(wsUrl);
+    ws.onopen = () => {
+      if (lastSub) {
+        ws?.send(JSON.stringify({ action: "subscribe", ...lastSub }));
+      }
+    };
+    ws.onmessage = (ev) => {
+      try {
+        onMessage(JSON.parse(ev.data));
+      } catch {
+        // ignore invalid message
+      }
+    };
+    ws.onclose = () => {
+      if (!closedByUser) {
+        timer = window.setTimeout(connect, 3000);
+      }
+    };
+  };
+
+  connect();
+
+  return {
+    subscribe(symbols: string[], activeSymbol: string, interval: string) {
+      lastSub = { symbols, active_symbol: activeSymbol, interval };
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ action: "subscribe", ...lastSub }));
+      }
+    },
+    close() {
+      closedByUser = true;
+      if (timer) window.clearTimeout(timer);
+      ws?.close();
+    },
+  };
+}
