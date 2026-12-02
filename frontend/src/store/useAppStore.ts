@@ -2,55 +2,118 @@ import { create } from "zustand";
 import { api } from "../services/api";
 import type {
   Bar,
+  ChartPaneState,
   ChartStyle,
   ColorScheme,
-  DrawingObject,
+  DrawingPoint,
+  DrawingStyle,
   DrawingTool,
   IndicatorConfig,
   Interval,
+  LayoutConfig,
+  LayoutRecord,
+  MagnetMode,
+  PersistableDrawingTool,
   Quote,
   SessionMode,
+  SplitMode,
   SymbolSummary,
+  SyncOptions,
   ThemeMode,
   TimezoneMode,
   WatchlistItem,
 } from "../types/market";
 
+const DEFAULT_SYMBOLS_POOL = ["AAPL", "NVDA", "TSLA", "SPY", "GC=F", "BTC-USD", "ETH-USD", "QQQ"];
+
+const SPLIT_COUNT_MAP: Record<SplitMode, number> = {
+  "1": 1,
+  "2h": 2,
+  "2v": 2,
+  "3": 3,
+  "4": 4,
+  "6": 6,
+  "8": 8,
+};
+
+const DEFAULT_INDICATORS: IndicatorConfig[] = [
+  { id: "vol-default", kind: "VOL", name: "成交量 VOL", pane: "sub", visible: true, params: {} },
+  { id: "ma-default", kind: "MA", name: "移动平均线 MA", pane: "main", visible: true, params: { p1: 5, p2: 10, p3: 20, p4: 60 } },
+  { id: "macd-default", kind: "MACD", name: "MACD", pane: "sub", visible: true, params: { fast: 12, slow: 26, signal: 9 } },
+];
+
+const INDICATOR_TEMPLATES: Record<
+  IndicatorConfig["kind"],
+  { name: string; pane: "main" | "sub"; params: Record<string, number> }
+> = {
+  MA: { name: "移动平均线 MA", pane: "main", params: { p1: 5, p2: 10, p3: 20, p4: 60 } },
+  EMA: { name: "指数移动平均 EMA", pane: "main", params: { p1: 12, p2: 26, p3: 200 } },
+  BOLL: { name: "布林带 BOLL", pane: "main", params: { period: 20, mult: 2 } },
+  VWAP: { name: "成交量加权均价 VWAP", pane: "main", params: {} },
+  VOL: { name: "成交量 VOL", pane: "sub", params: {} },
+  MACD: { name: "MACD", pane: "sub", params: { fast: 12, slow: 26, signal: 9 } },
+  RSI: { name: "相对强弱指标 RSI", pane: "sub", params: { period: 14 } },
+  KDJ: { name: "随机指标 KDJ", pane: "sub", params: { n: 9, m1: 3, m2: 3 } },
+  ATR: { name: "平均真实波幅 ATR", pane: "sub", params: { period: 14 } },
+};
+
+function makePane(id: string, symbol: string, interval: Interval = "5m", indicators?: IndicatorConfig[]): ChartPaneState {
+  return {
+    id,
+    symbol,
+    interval,
+    sessionMode: "eth",
+    chartStyle: "candles",
+    indicators: (indicators ?? DEFAULT_INDICATORS).map((i) => ({ ...i, params: { ...i.params } })),
+    bars: [],
+    barsLoading: false,
+    barsError: null,
+    cacheHit: false,
+    marketType: "us_equity",
+    drawings: [],
+  };
+}
+
 interface AppState {
-  symbol: string;
-  interval: Interval;
-  sessionMode: SessionMode;
+  layoutId: string;
+  layoutName: string;
+  savedLayouts: LayoutRecord[];
+  splitMode: SplitMode;
+  syncOptions: SyncOptions;
+  panes: ChartPaneState[];
+  activePaneId: string;
+
   showSessionHighlight: boolean;
-  chartStyle: ChartStyle;
   timezone: TimezoneMode;
   theme: ThemeMode;
   colorScheme: ColorScheme;
   activeTool: DrawingTool;
+  magnetMode: MagnetMode;
+  allDrawingsVisible: boolean;
   selectedDrawingId: string | null;
-
-  bars: Bar[];
-  barsLoading: boolean;
-  barsError: string | null;
-  cacheHit: boolean;
-  marketType: string;
+  rightPanelTab: "watchlist" | "objects";
 
   watchlist: WatchlistItem[];
   quotes: Record<string, Quote>;
   summary: SymbolSummary | null;
-  drawings: DrawingObject[];
-  indicators: IndicatorConfig[];
 
   searchModalOpen: boolean;
   indicatorModalOpen: boolean;
   bottomDrawerOpen: boolean;
   bottomTab: "pine" | "backtest" | "alerts";
+  layoutToast: string | null;
 
   authRequired: boolean;
   authenticated: boolean;
   authChecked: boolean;
 
-  setSymbol: (symbol: string) => void;
-  setInterval: (interval: Interval) => void;
+  setActivePane: (paneId: string) => void;
+  setSplitMode: (mode: SplitMode) => void;
+  setSyncOption: (key: keyof SyncOptions, value: boolean) => void;
+  setRightPanelTab: (tab: "watchlist" | "objects") => void;
+
+  setSymbol: (symbol: string, targetPaneId?: string) => void;
+  setInterval: (interval: Interval, targetPaneId?: string) => void;
   setSessionMode: (mode: SessionMode) => void;
   toggleSessionHighlight: () => void;
   setChartStyle: (style: ChartStyle) => void;
@@ -58,6 +121,8 @@ interface AppState {
   toggleTheme: () => void;
   toggleColorScheme: () => void;
   setActiveTool: (tool: DrawingTool) => void;
+  cycleMagnetMode: () => void;
+  toggleAllDrawingsVisible: () => void;
   setSelectedDrawingId: (id: string | null) => void;
 
   setSearchModalOpen: (open: boolean) => void;
@@ -71,7 +136,8 @@ interface AppState {
   addToWatchlist: (symbol: string, name?: string) => Promise<void>;
   removeFromWatchlist: (symbol: string) => Promise<void>;
 
-  loadChartData: (refresh?: boolean) => Promise<void>;
+  loadPaneData: (paneId: string, refresh?: boolean) => Promise<void>;
+  loadAllPanesData: (refresh?: boolean) => Promise<void>;
   upsertLiveBar: (symbol: string, interval: string, bar: Bar) => void;
   upsertQuote: (quote: Quote) => void;
 
@@ -80,79 +146,153 @@ interface AppState {
   updateIndicatorParams: (id: string, params: Record<string, number>) => void;
   removeIndicator: (id: string) => void;
 
-  addDrawing: (toolType: "horizontal_line" | "trend_line", points: Array<{ time: number; price: number }>) => Promise<void>;
-  updateDrawingPoints: (id: string, points: Array<{ time: number; price: number }>) => Promise<void>;
+  addDrawing: (
+    paneId: string,
+    toolType: PersistableDrawingTool,
+    points: DrawingPoint[],
+    style?: DrawingStyle
+  ) => Promise<void>;
+  updateDrawing: (
+    id: string,
+    payload: { points?: DrawingPoint[]; style?: DrawingStyle; locked?: boolean; visible?: boolean }
+  ) => Promise<void>;
   deleteDrawing: (id: string) => Promise<void>;
+  clearPaneDrawings: (paneId?: string) => Promise<void>;
+
+  loadLayoutsList: () => Promise<void>;
+  bootstrapDefaultLayout: () => Promise<void>;
+  saveCurrentLayout: (id?: string, name?: string) => Promise<void>;
+  applyLayoutById: (id: string) => Promise<void>;
+  deleteLayoutById: (id: string) => Promise<void>;
 }
 
-const DEFAULT_INDICATORS: IndicatorConfig[] = [
-  { id: "vol-default", kind: "VOL", name: "成交量 VOL", pane: "sub", visible: true, params: {} },
-  { id: "ma-default", kind: "MA", name: "移动平均线 MA", pane: "main", visible: true, params: { p1: 5, p2: 10, p3: 20, p4: 60 } },
-  { id: "macd-default", kind: "MACD", name: "MACD", pane: "sub", visible: true, params: { fast: 12, slow: 26, signal: 9 } },
-];
-
-const INDICATOR_TEMPLATES: Record<IndicatorConfig["kind"], { name: string; pane: "main" | "sub"; params: Record<string, number> }> = {
-  MA: { name: "移动平均线 MA", pane: "main", params: { p1: 5, p2: 10, p3: 20, p4: 60 } },
-  EMA: { name: "指数移动平均 EMA", pane: "main", params: { p1: 12, p2: 26, p3: 200 } },
-  BOLL: { name: "布林带 BOLL", pane: "main", params: { period: 20, mult: 2 } },
-  VWAP: { name: "成交量加权均价 VWAP", pane: "main", params: {} },
-  VOL: { name: "成交量 VOL", pane: "sub", params: {} },
-  MACD: { name: "MACD", pane: "sub", params: { fast: 12, slow: 26, signal: 9 } },
-  RSI: { name: "相对强弱指标 RSI", pane: "sub", params: { period: 14 } },
-  KDJ: { name: "随机指标 KDJ", pane: "sub", params: { n: 9, m1: 3, m2: 3 } },
-  ATR: { name: "平均真实波幅 ATR", pane: "sub", params: { period: 14 } },
-};
-
 export const useAppStore = create<AppState>((set, get) => ({
-  symbol: "AAPL",
-  interval: "5m",
-  sessionMode: "eth",
+  layoutId: "default",
+  layoutName: "默认工作区",
+  savedLayouts: [],
+  splitMode: "1",
+  syncOptions: { symbol: false, interval: false, crosshair: true, timeRange: false },
+  panes: [makePane("pane-1", "AAPL", "5m")],
+  activePaneId: "pane-1",
+
   showSessionHighlight: true,
-  chartStyle: "candles",
   timezone: "America/New_York",
   theme: "dark",
   colorScheme: "intl",
   activeTool: "crosshair",
+  magnetMode: "off",
+  allDrawingsVisible: true,
   selectedDrawingId: null,
-
-  bars: [],
-  barsLoading: false,
-  barsError: null,
-  cacheHit: false,
-  marketType: "us_equity",
+  rightPanelTab: "watchlist",
 
   watchlist: [],
   quotes: {},
   summary: null,
-  drawings: [],
-  indicators: DEFAULT_INDICATORS,
 
   searchModalOpen: false,
   indicatorModalOpen: false,
   bottomDrawerOpen: false,
   bottomTab: "pine",
+  layoutToast: null,
 
   authRequired: false,
   authenticated: true,
   authChecked: false,
 
-  setSymbol: (symbol) => {
+  setActivePane: (paneId) => {
+    const pane = get().panes.find((p) => p.id === paneId);
+    if (!pane || get().activePaneId === paneId) return;
+    set({ activePaneId: paneId, selectedDrawingId: null });
+    api.getSummary(pane.symbol).then((sum) => {
+      if (get().activePaneId === paneId) set({ summary: sum });
+    }).catch(() => undefined);
+  },
+
+  setSplitMode: (mode) => {
+    const targetCount = SPLIT_COUNT_MAP[mode];
+    const current = get().panes;
+    let nextPanes: ChartPaneState[];
+    if (current.length >= targetCount) {
+      nextPanes = current.slice(0, targetCount);
+    } else {
+      nextPanes = [...current];
+      const baseInterval = current[0]?.interval ?? "5m";
+      while (nextPanes.length < targetCount) {
+        const idx = nextPanes.length;
+        const sym = DEFAULT_SYMBOLS_POOL[idx % DEFAULT_SYMBOLS_POOL.length];
+        nextPanes.push(makePane(`pane-${idx + 1}`, sym, baseInterval));
+      }
+    }
+    const activeValid = nextPanes.some((p) => p.id === get().activePaneId);
+    set({
+      splitMode: mode,
+      panes: nextPanes,
+      activePaneId: activeValid ? get().activePaneId : nextPanes[0].id,
+      selectedDrawingId: null,
+    });
+    // 为新增或尚无数据的分屏拉取行情
+    for (const p of nextPanes) {
+      if (p.bars.length === 0) {
+        void get().loadPaneData(p.id, false);
+      }
+    }
+  },
+
+  setSyncOption: (key, value) =>
+    set((s) => ({
+      syncOptions: { ...s.syncOptions, [key]: value },
+    })),
+
+  setRightPanelTab: (rightPanelTab) => set({ rightPanelTab }),
+
+  setSymbol: (symbol, targetPaneId) => {
     const clean = symbol.trim().toUpperCase();
     if (!clean) return;
-    set({ symbol: clean, selectedDrawingId: null });
-    void get().loadChartData(false);
+    const { syncOptions, activePaneId, panes } = get();
+    const pid = targetPaneId ?? activePaneId;
+    const affectedIds = syncOptions.symbol ? panes.map((p) => p.id) : [pid];
+
+    set({
+      panes: panes.map((p) => (affectedIds.includes(p.id) ? { ...p, symbol: clean } : p)),
+      selectedDrawingId: null,
+    });
+    for (const id of affectedIds) {
+      void get().loadPaneData(id, false);
+    }
   },
-  setInterval: (interval) => {
-    set({ interval });
-    void get().loadChartData(false);
+
+  setInterval: (interval, targetPaneId) => {
+    const { syncOptions, activePaneId, panes } = get();
+    const pid = targetPaneId ?? activePaneId;
+    const affectedIds = syncOptions.interval ? panes.map((p) => p.id) : [pid];
+
+    set({
+      panes: panes.map((p) => (affectedIds.includes(p.id) ? { ...p, interval } : p)),
+    });
+    for (const id of affectedIds) {
+      void get().loadPaneData(id, false);
+    }
   },
+
   setSessionMode: (sessionMode) => {
-    set({ sessionMode });
-    void get().loadChartData(false);
+    const pid = get().activePaneId;
+    set((s) => ({
+      panes: s.panes.map((p) => (p.id === pid ? { ...p, sessionMode } : p)),
+    }));
+    void get().loadPaneData(pid, false);
   },
+
   toggleSessionHighlight: () => set((s) => ({ showSessionHighlight: !s.showSessionHighlight })),
-  setChartStyle: (chartStyle) => set({ chartStyle }),
+
+  setChartStyle: (chartStyle) => {
+    const pid = get().activePaneId;
+    set((s) => ({
+      panes: s.panes.map((p) => (p.id === pid ? { ...p, chartStyle } : p)),
+    }));
+  },
+
   setTimezone: (timezone) => set({ timezone }),
+
   toggleTheme: () =>
     set((s) => {
       const next = s.theme === "dark" ? "light" : "dark";
@@ -160,8 +300,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       else document.documentElement.classList.remove("theme-light");
       return { theme: next };
     }),
+
   toggleColorScheme: () => set((s) => ({ colorScheme: s.colorScheme === "intl" ? "cn" : "intl" })),
   setActiveTool: (activeTool) => set({ activeTool }),
+
+  cycleMagnetMode: () =>
+    set((s) => ({
+      magnetMode: s.magnetMode === "off" ? "weak" : s.magnetMode === "weak" ? "strong" : "off",
+    })),
+
+  toggleAllDrawingsVisible: () => set((s) => ({ allDrawingsVisible: !s.allDrawingsVisible })),
   setSelectedDrawingId: (selectedDrawingId) => set({ selectedDrawingId }),
 
   setSearchModalOpen: (searchModalOpen) => set({ searchModalOpen }),
@@ -177,6 +325,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ authChecked: true });
     }
   },
+
   login: async (password) => {
     try {
       await api.login(password);
@@ -190,7 +339,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadWatchlist: async () => {
     const list = await api.getWatchlist();
     set({ watchlist: list });
-    // 首屏轻拉前几只实时快照，其余由 WebSocket 陆续补齐
     for (const item of list.slice(0, 6)) {
       api.getQuote(item.symbol).then((q) => get().upsertQuote(q)).catch(() => undefined);
     }
@@ -206,54 +354,77 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((s) => ({ watchlist: s.watchlist.filter((w) => w.symbol !== symbol) }));
   },
 
-  loadChartData: async (refresh = false) => {
-    const { symbol, interval, sessionMode } = get();
-    set({ barsLoading: true, barsError: null });
+  loadPaneData: async (paneId, refresh = false) => {
+    const pane = get().panes.find((p) => p.id === paneId);
+    if (!pane) return;
+    const { symbol, interval, sessionMode } = pane;
+    const layoutId = get().layoutId;
+
+    set((s) => ({
+      panes: s.panes.map((p) => (p.id === paneId ? { ...p, barsLoading: true, barsError: null } : p)),
+    }));
+
     try {
       const [barsRes, drawingsRes] = await Promise.all([
         api.getBars(symbol, interval, sessionMode, refresh),
-        api.getDrawings(symbol, "default"),
+        api.getDrawings(symbol, layoutId),
       ]);
-      // 防止切换标的后的过期响应覆盖
-      if (get().symbol === symbol && get().interval === interval && get().sessionMode === sessionMode) {
-        set({
-          bars: barsRes.bars,
-          cacheHit: barsRes.cache_hit,
-          marketType: barsRes.market_type,
-          drawings: drawingsRes,
-          barsLoading: false,
-        });
+      set((s) => ({
+        panes: s.panes.map((p) => {
+          if (p.id !== paneId) return p;
+          if (p.symbol !== symbol || p.interval !== interval || p.sessionMode !== sessionMode) return p;
+          return {
+            ...p,
+            bars: barsRes.bars,
+            cacheHit: barsRes.cache_hit,
+            marketType: barsRes.market_type,
+            drawings: drawingsRes,
+            barsLoading: false,
+          };
+        }),
+      }));
+      if (get().activePaneId === paneId) {
+        api.getSummary(symbol).then((sum) => {
+          if (get().activePaneId === paneId) set({ summary: sum });
+        }).catch(() => undefined);
       }
-      api.getSummary(symbol).then((sum) => {
-        if (get().symbol === symbol) set({ summary: sum });
-      }).catch(() => undefined);
     } catch (err) {
-      set({
-        barsLoading: false,
-        barsError: err instanceof Error ? err.message : "加载 K 线失败",
-      });
+      set((s) => ({
+        panes: s.panes.map((p) =>
+          p.id === paneId
+            ? { ...p, barsLoading: false, barsError: err instanceof Error ? err.message : "加载 K 线失败" }
+            : p
+        ),
+      }));
     }
   },
 
+  loadAllPanesData: async (refresh = false) => {
+    const ids = get().panes.map((p) => p.id);
+    await Promise.all(ids.map((id) => get().loadPaneData(id, refresh)));
+  },
+
   upsertLiveBar: (symbol, interval, bar) => {
-    const state = get();
-    if (state.symbol !== symbol || state.interval !== interval) return;
-    if (state.sessionMode === "rth" && state.marketType === "us_equity" && bar.session !== "regular") {
-      return;
-    }
-    const prev = state.bars;
-    if (prev.length === 0) {
-      set({ bars: [bar] });
-      return;
-    }
-    const last = prev[prev.length - 1];
-    if (last.ts === bar.ts) {
-      const next = prev.slice();
-      next[next.length - 1] = bar;
-      set({ bars: next });
-    } else if (bar.ts > last.ts) {
-      set({ bars: [...prev, bar] });
-    }
+    set((s) => ({
+      panes: s.panes.map((p) => {
+        if (p.symbol !== symbol || p.interval !== interval) return p;
+        if (p.sessionMode === "rth" && p.marketType === "us_equity" && bar.session !== "regular") {
+          return p;
+        }
+        const prev = p.bars;
+        if (prev.length === 0) return { ...p, bars: [bar] };
+        const last = prev[prev.length - 1];
+        if (last.ts === bar.ts) {
+          const next = prev.slice();
+          next[next.length - 1] = bar;
+          return { ...p, bars: next };
+        }
+        if (bar.ts > last.ts) {
+          return { ...p, bars: [...prev, bar] };
+        }
+        return p;
+      }),
+    }));
   },
 
   upsertQuote: (quote) =>
@@ -261,69 +432,232 @@ export const useAppStore = create<AppState>((set, get) => ({
       quotes: { ...s.quotes, [quote.symbol]: quote },
     })),
 
-  toggleIndicator: (id) =>
+  toggleIndicator: (id) => {
+    const pid = get().activePaneId;
     set((s) => ({
-      indicators: s.indicators.map((ind) => (ind.id === id ? { ...ind, visible: !ind.visible } : ind)),
-    })),
+      panes: s.panes.map((p) =>
+        p.id === pid
+          ? { ...p, indicators: p.indicators.map((ind) => (ind.id === id ? { ...ind, visible: !ind.visible } : ind)) }
+          : p
+      ),
+    }));
+  },
 
-  addIndicator: (kind) =>
-    set((s) => {
-      const tpl = INDICATOR_TEMPLATES[kind];
-      const existing = s.indicators.find((i) => i.kind === kind);
-      if (existing) {
-        return {
-          indicators: s.indicators.map((i) => (i.id === existing.id ? { ...i, visible: true } : i)),
+  addIndicator: (kind) => {
+    const pid = get().activePaneId;
+    const tpl = INDICATOR_TEMPLATES[kind];
+    set((s) => ({
+      panes: s.panes.map((p) => {
+        if (p.id !== pid) return p;
+        const existing = p.indicators.find((i) => i.kind === kind);
+        if (existing) {
+          return {
+            ...p,
+            indicators: p.indicators.map((i) => (i.id === existing.id ? { ...i, visible: true } : i)),
+          };
+        }
+        const next: IndicatorConfig = {
+          id: `${kind.toLowerCase()}-${Date.now()}`,
+          kind,
+          name: tpl.name,
+          pane: tpl.pane,
+          visible: true,
+          params: { ...tpl.params },
         };
-      }
-      const next: IndicatorConfig = {
-        id: `${kind.toLowerCase()}-${Date.now()}`,
-        kind,
-        name: tpl.name,
-        pane: tpl.pane,
-        visible: true,
-        params: { ...tpl.params },
-      };
-      return { indicators: [...s.indicators, next] };
-    }),
+        return { ...p, indicators: [...p.indicators, next] };
+      }),
+    }));
+  },
 
-  updateIndicatorParams: (id, params) =>
+  updateIndicatorParams: (id, params) => {
+    const pid = get().activePaneId;
     set((s) => ({
-      indicators: s.indicators.map((ind) => (ind.id === id ? { ...ind, params: { ...ind.params, ...params } } : ind)),
-    })),
+      panes: s.panes.map((p) =>
+        p.id === pid
+          ? {
+              ...p,
+              indicators: p.indicators.map((ind) =>
+                ind.id === id ? { ...ind, params: { ...ind.params, ...params } } : ind
+              ),
+            }
+          : p
+      ),
+    }));
+  },
 
-  removeIndicator: (id) =>
+  removeIndicator: (id) => {
+    const pid = get().activePaneId;
     set((s) => ({
-      indicators: s.indicators.filter((ind) => ind.id !== id),
-    })),
+      panes: s.panes.map((p) =>
+        p.id === pid ? { ...p, indicators: p.indicators.filter((ind) => ind.id !== id) } : p
+      ),
+    }));
+  },
 
-  addDrawing: async (toolType, points) => {
-    const symbol = get().symbol;
+  addDrawing: async (paneId, toolType, points, style) => {
+    const pane = get().panes.find((p) => p.id === paneId);
+    if (!pane) return;
+    const layoutId = get().layoutId;
     const created = await api.createDrawing({
-      symbol,
-      layout_id: "default",
+      symbol: pane.symbol,
+      layout_id: layoutId,
       tool_type: toolType,
       points,
-      style: { color: "#2962ff", lineWidth: 2 },
+      style: style ?? { color: "#2962ff", lineWidth: 2, lineStyle: "solid" },
     });
     set((s) => ({
-      drawings: [...s.drawings, created],
+      panes: s.panes.map((p) =>
+        p.symbol === pane.symbol ? { ...p, drawings: [...p.drawings, created] } : p
+      ),
       activeTool: "crosshair",
       selectedDrawingId: created.id,
     }));
   },
 
-  updateDrawingPoints: async (id, points) => {
+  updateDrawing: async (id, payload) => {
     set((s) => ({
-      drawings: s.drawings.map((d) => (d.id === id ? { ...d, points } : d)),
+      panes: s.panes.map((p) => ({
+        ...p,
+        drawings: p.drawings.map((d) =>
+          d.id === id
+            ? {
+                ...d,
+                points: payload.points ?? d.points,
+                style: payload.style ? { ...d.style, ...payload.style } : d.style,
+                locked: payload.locked ?? d.locked,
+                visible: payload.visible ?? d.visible,
+              }
+            : d
+        ),
+      })),
     }));
-    await api.updateDrawing(id, { points });
+    // 读取最新合并后的 style 再提交给后端，避免只传单字段覆盖已有样式
+    const target = get().panes.flatMap((p) => p.drawings).find((d) => d.id === id);
+    await api.updateDrawing(id, {
+      points: payload.points,
+      style: payload.style ? target?.style : undefined,
+      locked: payload.locked,
+      visible: payload.visible,
+    });
   },
 
   deleteDrawing: async (id) => {
     await api.deleteDrawing(id);
     set((s) => ({
-      drawings: s.drawings.filter((d) => d.id !== id),
+      panes: s.panes.map((p) => ({
+        ...p,
+        drawings: p.drawings.filter((d) => d.id !== id),
+      })),
       selectedDrawingId: s.selectedDrawingId === id ? null : s.selectedDrawingId,
     }));
   },
+
+  clearPaneDrawings: async (paneId) => {
+    const pid = paneId ?? get().activePaneId;
+    const pane = get().panes.find((p) => p.id === pid);
+    if (!pane) return;
+    await api.clearDrawings(pane.symbol, get().layoutId);
+    set((s) => ({
+      panes: s.panes.map((p) => (p.symbol === pane.symbol ? { ...p, drawings: [] } : p)),
+      selectedDrawingId: null,
+    }));
+  },
+
+  loadLayoutsList: async () => {
+    try {
+      const list = await api.listLayouts();
+      set({ savedLayouts: list });
+    } catch {
+      // ignore
+    }
+  },
+
+  bootstrapDefaultLayout: async () => {
+    await get().loadLayoutsList();
+    try {
+      const layout = await api.getLayout("default");
+      const cfg = layout.config;
+      if (cfg && cfg.panes && cfg.panes.length > 0) {
+        const restoredPanes = cfg.panes.map((pc) =>
+          makePane(pc.id, pc.symbol, pc.interval, pc.indicators?.length ? pc.indicators : undefined)
+        );
+        restoredPanes.forEach((p, idx) => {
+          p.sessionMode = cfg.panes[idx].sessionMode ?? "eth";
+          p.chartStyle = cfg.panes[idx].chartStyle ?? "candles";
+        });
+        set({
+          layoutId: layout.id,
+          layoutName: layout.name,
+          splitMode: cfg.splitMode ?? "1",
+          syncOptions: cfg.syncOptions ?? { symbol: false, interval: false, crosshair: true, timeRange: false },
+          panes: restoredPanes,
+          activePaneId: restoredPanes.some((p) => p.id === cfg.activePaneId)
+            ? cfg.activePaneId
+            : restoredPanes[0].id,
+        });
+      }
+    } catch {
+      // 首次运行无已保存布局时使用默认配置
+    }
+    await get().loadAllPanesData(false);
+  },
+
+  saveCurrentLayout: async (id, name) => {
+    const s = get();
+    const targetId = id || s.layoutId || "default";
+    const targetName = name || s.layoutName || "默认工作区";
+    const config: LayoutConfig = {
+      splitMode: s.splitMode,
+      syncOptions: s.syncOptions,
+      activePaneId: s.activePaneId,
+      panes: s.panes.map((p) => ({
+        id: p.id,
+        symbol: p.symbol,
+        interval: p.interval,
+        sessionMode: p.sessionMode,
+        chartStyle: p.chartStyle,
+        indicators: p.indicators,
+      })),
+    };
+    const saved = await api.saveLayout(targetId, targetName, config);
+    await get().loadLayoutsList();
+    set({ layoutId: saved.id, layoutName: saved.name, layoutToast: `已保存布局「${saved.name}」` });
+    window.setTimeout(() => {
+      if (get().layoutToast?.includes(saved.name)) set({ layoutToast: null });
+    }, 2500);
+  },
+
+  applyLayoutById: async (id) => {
+    const layout = await api.getLayout(id);
+    const cfg = layout.config;
+    const restoredPanes = cfg.panes.map((pc) => {
+      const p = makePane(pc.id, pc.symbol, pc.interval, pc.indicators?.length ? pc.indicators : undefined);
+      p.sessionMode = pc.sessionMode ?? "eth";
+      p.chartStyle = pc.chartStyle ?? "candles";
+      return p;
+    });
+    set({
+      layoutId: layout.id,
+      layoutName: layout.name,
+      splitMode: cfg.splitMode,
+      syncOptions: cfg.syncOptions,
+      panes: restoredPanes,
+      activePaneId: cfg.activePaneId || restoredPanes[0]?.id || "pane-1",
+      selectedDrawingId: null,
+    });
+    await get().loadAllPanesData(false);
+  },
+
+  deleteLayoutById: async (id) => {
+    await api.deleteLayout(id);
+    await get().loadLayoutsList();
+    if (get().layoutId === id) {
+      await get().applyLayoutById("default");
+    }
+  },
 }));
+
+/** 方便组件直接获取当前激活分屏配置 */
+export function useActivePane(): ChartPaneState {
+  return useAppStore((s) => s.panes.find((p) => p.id === s.activePaneId) ?? s.panes[0]);
+}

@@ -9,81 +9,45 @@ import type {
   SeriesType,
   Time,
 } from "lightweight-charts";
-import type { DrawingObject, DrawingPoint } from "../types/market";
-
-interface RenderedLine {
-  id: string;
-  tool_type: "horizontal_line" | "trend_line";
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  color: string;
-  lineWidth: number;
-  selected: boolean;
-}
+import type { Bar, DrawingObject, DrawingPoint, DrawingTool } from "../types/market";
+import { projectDrawing, renderDrawingItem, type RenderedDrawing } from "./drawingRenderers";
 
 class DrawingPaneRenderer implements IPrimitivePaneRenderer {
-  private lines: RenderedLine[];
-  private draftLine: RenderedLine | null;
-
-  constructor(lines: RenderedLine[], draftLine: RenderedLine | null) {
-    this.lines = lines;
-    this.draftLine = draftLine;
-  }
+  constructor(
+    private items: RenderedDrawing[],
+    private chart: IChartApi,
+    private series: ISeriesApi<SeriesType, Time>,
+    private bars: Bar[]
+  ) {}
 
   draw(target: Parameters<IPrimitivePaneRenderer["draw"]>[0]): void {
-    if (this.lines.length === 0 && !this.draftLine) return;
+    if (this.items.length === 0) return;
     target.useMediaCoordinateSpace((scope) => {
       const ctx = scope.context;
-      const width = scope.mediaSize.width;
-      const all = this.draftLine ? [...this.lines, this.draftLine] : this.lines;
-
-      for (const line of all) {
-        ctx.save();
-        ctx.strokeStyle = line.color;
-        ctx.lineWidth = line.lineWidth;
-        if (line.tool_type === "horizontal_line") {
-          ctx.beginPath();
-          ctx.moveTo(0, line.y1);
-          ctx.lineTo(width, line.y1);
-          ctx.stroke();
-          if (line.selected) {
-            this.drawAnchor(ctx, Math.min(width - 40, Math.max(40, line.x1)), line.y1, line.color);
-          }
-        } else {
-          ctx.beginPath();
-          ctx.moveTo(line.x1, line.y1);
-          ctx.lineTo(line.x2, line.y2);
-          ctx.stroke();
-          if (line.selected) {
-            this.drawAnchor(ctx, line.x1, line.y1, line.color);
-            this.drawAnchor(ctx, line.x2, line.y2, line.color);
-          }
-        }
-        ctx.restore();
+      const { width, height } = scope.mediaSize;
+      for (const item of this.items) {
+        renderDrawingItem(ctx, item, width, height, this.chart, this.series, this.bars);
       }
     });
-  }
-
-  private drawAnchor(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
-    ctx.fillStyle = "#ffffff";
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
   }
 }
 
 class DrawingPaneView implements IPrimitivePaneView {
-  private lines: RenderedLine[] = [];
-  private draftLine: RenderedLine | null = null;
+  private items: RenderedDrawing[] = [];
+  private chart: IChartApi | null = null;
+  private series: ISeriesApi<SeriesType, Time> | null = null;
+  private bars: Bar[] = [];
 
-  setLines(lines: RenderedLine[], draftLine: RenderedLine | null) {
-    this.lines = lines;
-    this.draftLine = draftLine;
+  setContext(
+    items: RenderedDrawing[],
+    chart: IChartApi | null,
+    series: ISeriesApi<SeriesType, Time> | null,
+    bars: Bar[]
+  ) {
+    this.items = items;
+    this.chart = chart;
+    this.series = series;
+    this.bars = bars;
   }
 
   zOrder(): PrimitivePaneViewZOrder {
@@ -91,8 +55,8 @@ class DrawingPaneView implements IPrimitivePaneView {
   }
 
   renderer(): IPrimitivePaneRenderer | null {
-    if (this.lines.length === 0 && !this.draftLine) return null;
-    return new DrawingPaneRenderer(this.lines, this.draftLine);
+    if (this.items.length === 0 || !this.chart || !this.series) return null;
+    return new DrawingPaneRenderer(this.items, this.chart, this.series, this.bars);
   }
 }
 
@@ -104,18 +68,20 @@ function pointToSegmentDist(px: number, py: number, x1: number, y1: number, x2: 
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
-/**
- * 负责水平线与趋势线的 Canvas 绘制与坐标命中检测。
- */
 export class DrawingPrimitive implements ISeriesPrimitive<Time> {
   private chart: IChartApi | null = null;
   private series: ISeriesApi<SeriesType, Time> | null = null;
   private requestUpdate: (() => void) | null = null;
   private view = new DrawingPaneView();
+
   private drawings: DrawingObject[] = [];
+  private bars: Bar[] = [];
   private selectedId: string | null = null;
+  private allVisible = true;
+  private draftTool: DrawingTool = "crosshair";
   private draftPoints: DrawingPoint[] = [];
-  private renderedLines: RenderedLine[] = [];
+  private measurePoints: DrawingPoint[] = [];
+  private renderedItems: RenderedDrawing[] = [];
 
   attached(param: SeriesAttachedParameter<Time, SeriesType>): void {
     this.chart = param.chart;
@@ -130,85 +96,78 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
     this.requestUpdate = null;
   }
 
-  setState(drawings: DrawingObject[], selectedId: string | null, draftPoints: DrawingPoint[]): void {
-    this.drawings = drawings;
-    this.selectedId = selectedId;
-    this.draftPoints = draftPoints;
+  setState(params: {
+    drawings: DrawingObject[];
+    bars: Bar[];
+    selectedId: string | null;
+    allVisible: boolean;
+    draftTool?: DrawingTool;
+    draftPoints?: DrawingPoint[];
+    measurePoints?: DrawingPoint[];
+  }): void {
+    this.drawings = params.drawings;
+    this.bars = params.bars;
+    this.selectedId = params.selectedId;
+    this.allVisible = params.allVisible;
+    this.draftTool = params.draftTool ?? "crosshair";
+    this.draftPoints = params.draftPoints ?? [];
+    this.measurePoints = params.measurePoints ?? [];
     this.updateAllViews();
     this.requestUpdate?.();
   }
 
   updateAllViews(): void {
     if (!this.chart || !this.series) {
-      this.renderedLines = [];
-      this.view.setLines([], null);
+      this.renderedItems = [];
+      this.view.setContext([], null, null, []);
       return;
     }
 
-    const tsApi = this.chart.timeScale();
-    const lines: RenderedLine[] = [];
-
-    for (const d of this.drawings) {
-      if (!d.visible || d.points.length === 0) continue;
-      const p1 = d.points[0];
-      const y1 = this.series.priceToCoordinate(p1.price);
-      if (y1 === null) continue;
-      const x1 = tsApi.timeToCoordinate(p1.time as Time) ?? 80;
-
-      if (d.tool_type === "horizontal_line") {
-        lines.push({
-          id: d.id,
-          tool_type: "horizontal_line",
-          x1,
-          y1,
-          x2: x1,
-          y2: y1,
-          color: d.style.color || "#2962ff",
-          lineWidth: d.style.lineWidth || 2,
-          selected: d.id === this.selectedId,
-        });
-      } else if (d.points.length >= 2) {
-        const p2 = d.points[1];
-        const x2 = tsApi.timeToCoordinate(p2.time as Time);
-        const y2 = this.series.priceToCoordinate(p2.price);
-        if (x2 === null || y2 === null) continue;
-        lines.push({
-          id: d.id,
-          tool_type: "trend_line",
-          x1,
-          y1,
-          x2,
-          y2,
-          color: d.style.color || "#2962ff",
-          lineWidth: d.style.lineWidth || 2,
-          selected: d.id === this.selectedId,
-        });
+    const items: RenderedDrawing[] = [];
+    if (this.allVisible) {
+      for (const d of this.drawings) {
+        if (!d.visible) continue;
+        const proj = projectDrawing(d, this.chart, this.series, d.id === this.selectedId);
+        if (proj) items.push(proj);
       }
     }
 
-    let draft: RenderedLine | null = null;
-    if (this.draftPoints.length === 2) {
-      const x1 = tsApi.timeToCoordinate(this.draftPoints[0].time as Time);
-      const y1 = this.series.priceToCoordinate(this.draftPoints[0].price);
-      const x2 = tsApi.timeToCoordinate(this.draftPoints[1].time as Time);
-      const y2 = this.series.priceToCoordinate(this.draftPoints[1].price);
-      if (x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
-        draft = {
+    if (this.draftPoints.length > 0 && this.draftTool !== "crosshair" && this.draftTool !== "measure") {
+      const proj = projectDrawing(
+        {
           id: "__draft__",
-          tool_type: "trend_line",
-          x1,
-          y1,
-          x2,
-          y2,
-          color: "#2962ff",
-          lineWidth: 2,
-          selected: true,
-        };
-      }
+          tool_type: this.draftTool,
+          points: this.draftPoints,
+          style: { color: "#2962ff", lineWidth: 2 },
+          locked: false,
+          isDraft: true,
+        },
+        this.chart,
+        this.series,
+        true
+      );
+      if (proj) items.push(proj);
     }
 
-    this.renderedLines = lines;
-    this.view.setLines(lines, draft);
+    if (this.measurePoints.length === 2) {
+      const proj = projectDrawing(
+        {
+          id: "__measure__",
+          tool_type: "measure" as unknown as DrawingObject["tool_type"],
+          points: this.measurePoints,
+          style: { color: "#2962ff", lineWidth: 1.5 },
+          locked: false,
+          isDraft: true,
+        },
+        this.chart,
+        this.series,
+        false
+      );
+      if (proj) items.push({ ...proj, tool_type: "measure" });
+    }
+
+    this.renderedItems = items;
+    this.view.setContext(items, this.chart, this.series, this.bars);
   }
 
   paneViews(): readonly IPrimitivePaneView[] {
@@ -216,28 +175,79 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
   }
 
   /**
-   * 命中测试：返回命中的画线 ID 及是否命中某个锚点索引（用于后续拖拽编辑）。
+   * 命中测试：优先检测锚点，再检测图形主体，返回对象 ID 与锚点索引（null 表示命中整体）。
    */
   hitTestDrawing(x: number, y: number): { id: string; anchorIndex: number | null } | null {
-    const threshold = 7;
-    for (let i = this.renderedLines.length - 1; i >= 0; i--) {
-      const line = this.renderedLines[i];
-      if (line.tool_type === "horizontal_line") {
-        if (Math.abs(y - line.y1) <= threshold) {
-          return { id: line.id, anchorIndex: 0 };
+    if (!this.allVisible) return null;
+    const anchorThreshold = 8;
+    const bodyThreshold = 7;
+
+    for (let i = this.renderedItems.length - 1; i >= 0; i--) {
+      const item = this.renderedItems[i];
+      if (item.isDraft) continue;
+      const pts = item.screenPoints;
+
+      // 1. 优先命中锚点（水平/垂直线直接可拖）
+      if (item.tool_type !== "horizontal_line" && item.tool_type !== "vertical_line") {
+        for (let idx = 0; idx < pts.length; idx++) {
+          if (Math.hypot(x - pts[idx].x, y - pts[idx].y) <= anchorThreshold) {
+            return { id: item.id, anchorIndex: idx };
+          }
         }
-      } else {
-        if (Math.hypot(x - line.x1, y - line.y1) <= threshold) {
-          return { id: line.id, anchorIndex: 0 };
+      }
+
+      // 2. 命中主体
+      if (item.tool_type === "horizontal_line") {
+        if (Math.abs(y - pts[0].y) <= bodyThreshold) return { id: item.id, anchorIndex: 0 };
+      } else if (item.tool_type === "vertical_line") {
+        if (Math.abs(x - pts[0].x) <= bodyThreshold) return { id: item.id, anchorIndex: 0 };
+      } else if (item.tool_type === "text_note" || item.tool_type === "anchored_vwap") {
+        if (x >= pts[0].x - 10 && x <= pts[0].x + 150 && Math.abs(y - pts[0].y) <= 16) {
+          return { id: item.id, anchorIndex: 0 };
         }
-        if (Math.hypot(x - line.x2, y - line.y2) <= threshold) {
-          return { id: line.id, anchorIndex: 1 };
+      } else if (
+        item.tool_type === "rectangle" ||
+        item.tool_type === "gann_box" ||
+        item.tool_type === "frvp" ||
+        item.tool_type === "fib_retracement"
+      ) {
+        if (item.bounds) {
+          const { x1, y1, x2, y2 } = item.bounds;
+          const rightBound = item.tool_type === "fib_retracement" ? Math.max(x2, x1 + 180) : x2;
+          if (x >= x1 - 6 && x <= rightBound + 6 && y >= y1 - 6 && y <= y2 + 6) {
+            return { id: item.id, anchorIndex: null };
+          }
         }
-        if (pointToSegmentDist(x, y, line.x1, line.y1, line.x2, line.y2) <= threshold) {
-          return { id: line.id, anchorIndex: null };
+      } else if (item.tool_type === "long_position" || item.tool_type === "short_position") {
+        if (pts.length >= 3) {
+          const boxLeft = Math.min(pts[0].x, pts[1].x);
+          const boxRight = boxLeft + Math.max(90, Math.abs(pts[1].x - pts[0].x));
+          const top = Math.min(pts[0].y, pts[1].y, pts[2].y);
+          const bot = Math.max(pts[0].y, pts[1].y, pts[2].y);
+          if (x >= boxLeft - 6 && x <= boxRight + 6 && y >= top - 8 && y <= bot + 8) {
+            return { id: item.id, anchorIndex: null };
+          }
+        }
+      } else if (pts.length >= 2) {
+        for (let k = 0; k < pts.length - 1; k++) {
+          if (pointToSegmentDist(x, y, pts[k].x, pts[k].y, pts[k + 1].x, pts[k + 1].y) <= bodyThreshold) {
+            return { id: item.id, anchorIndex: null };
+          }
+        }
+        if (item.tool_type === "ray") {
+          const dist = pointToSegmentDist(
+            x,
+            y,
+            pts[0].x,
+            pts[0].y,
+            pts[0].x + (pts[1].x - pts[0].x) * 20,
+            pts[0].y + (pts[1].y - pts[0].y) * 20
+          );
+          if (dist <= bodyThreshold) return { id: item.id, anchorIndex: null };
         }
       }
     }
+
     return null;
   }
 }

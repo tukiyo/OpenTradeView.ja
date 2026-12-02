@@ -14,7 +14,8 @@ import {
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppStore } from "../store/useAppStore";
-import type { Bar, DrawingPoint } from "../types/market";
+import type { Bar, DrawingPoint, PersistableDrawingTool } from "../types/market";
+import { DRAWING_TOOL_LABELS, getRequiredPoints, snapToBar } from "../utils/drawingMath";
 import {
   calcATR,
   calcBollinger,
@@ -27,6 +28,7 @@ import {
   toHeikinAshi,
 } from "../utils/indicators";
 import { formatPrice, formatUnixTime, formatVolume } from "../utils/time";
+import { chartSyncBus } from "./chartSyncBus";
 import { DrawingPrimitive } from "./DrawingPrimitive";
 import { SessionHighlightPrimitive } from "./SessionHighlightPrimitive";
 
@@ -41,7 +43,11 @@ const SESSION_BADGE_MAP: Record<string, string> = {
   futures: "期货连续",
 };
 
-export function ChartContainer() {
+interface ChartContainerProps {
+  paneId: string;
+}
+
+export function ChartContainer({ paneId }: ChartContainerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
@@ -49,31 +55,39 @@ export function ChartContainer() {
   const sessionPrimRef = useRef<SessionHighlightPrimitive>(new SessionHighlightPrimitive());
   const drawingPrimRef = useRef<DrawingPrimitive>(new DrawingPrimitive());
 
-  const pendingTrendPointRef = useRef<DrawingPoint | null>(null);
-  const draggingRef = useRef<{ id: string; anchorIndex: number } | null>(null);
+  const draftPointsRef = useRef<DrawingPoint[]>([]);
+  const measurePointsRef = useRef<DrawingPoint[]>([]);
+  const draggingRef = useRef<{
+    id: string;
+    anchorIndex: number | null;
+    startPoint: DrawingPoint;
+    origPoints: DrawingPoint[];
+  } | null>(null);
 
-  const {
-    symbol,
-    interval,
-    bars,
-    barsLoading,
-    barsError,
-    chartStyle,
-    timezone,
-    theme,
-    colorScheme,
-    showSessionHighlight,
-    indicators,
-    drawings,
-    activeTool,
-    selectedDrawingId,
-    setSelectedDrawingId,
-    addDrawing,
-    updateDrawingPoints,
-  } = useAppStore();
+  const pane = useAppStore((s) => s.panes.find((p) => p.id === paneId) ?? s.panes[0]);
+  const activePaneId = useAppStore((s) => s.activePaneId);
+  const splitMode = useAppStore((s) => s.splitMode);
+  const syncOptions = useAppStore((s) => s.syncOptions);
+  const timezone = useAppStore((s) => s.timezone);
+  const theme = useAppStore((s) => s.theme);
+  const colorScheme = useAppStore((s) => s.colorScheme);
+  const showSessionHighlight = useAppStore((s) => s.showSessionHighlight);
+  const activeTool = useAppStore((s) => s.activeTool);
+  const magnetMode = useAppStore((s) => s.magnetMode);
+  const allDrawingsVisible = useAppStore((s) => s.allDrawingsVisible);
+  const selectedDrawingId = useAppStore((s) => s.selectedDrawingId);
+
+  const setActivePane = useAppStore((s) => s.setActivePane);
+  const setActiveTool = useAppStore((s) => s.setActiveTool);
+  const setSelectedDrawingId = useAppStore((s) => s.setSelectedDrawingId);
+  const addDrawing = useAppStore((s) => s.addDrawing);
+  const updateDrawing = useAppStore((s) => s.updateDrawing);
 
   const [hoverBar, setHoverBar] = useState<Bar | null>(null);
+  const [draftCount, setDraftCount] = useState(0);
 
+  const isPaneActive = activePaneId === paneId;
+  const { symbol, interval, bars, barsLoading, barsError, chartStyle, indicators, drawings } = pane;
   const upColor = colorScheme === "intl" ? "#26a69a" : "#ef5350";
   const downColor = colorScheme === "intl" ? "#ef5350" : "#26a69a";
 
@@ -87,7 +101,63 @@ export function ChartContainer() {
     return chartStyle === "heikin_ashi" ? toHeikinAshi(bars) : bars;
   }, [bars, chartStyle]);
 
-  // 初始化 Chart 实例（仅销毁重建一次或随主题变化更新选项）
+  // 用 Ref 存储最新事件依赖状态，防止十字光标/时间范围监听频繁解绑
+  const liveStateRef = useRef({
+    barMap,
+    bars,
+    drawings,
+    selectedDrawingId,
+    allDrawingsVisible,
+    activeTool,
+    magnetMode,
+    syncOptions,
+    isPaneActive,
+  });
+  liveStateRef.current = {
+    barMap,
+    bars,
+    drawings,
+    selectedDrawingId,
+    allDrawingsVisible,
+    activeTool,
+    magnetMode,
+    syncOptions,
+    isPaneActive,
+  };
+
+  // 工具切换时清空未完成的草稿点
+  useEffect(() => {
+    draftPointsRef.current = [];
+    measurePointsRef.current = [];
+    setDraftCount(0);
+    drawingPrimRef.current.setState({
+      drawings: liveStateRef.current.drawings,
+      bars: liveStateRef.current.bars,
+      selectedId: liveStateRef.current.selectedDrawingId,
+      allVisible: liveStateRef.current.allDrawingsVisible,
+      draftTool: activeTool,
+      draftPoints: [],
+      measurePoints: [],
+    });
+  }, [activeTool, paneId]);
+
+  // 全局 Enter 键完成折线路径 (path) 绘制
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Enter" && liveStateRef.current.isPaneActive && liveStateRef.current.activeTool === "path") {
+        if (draftPointsRef.current.length >= 2) {
+          const pts = [...draftPointsRef.current];
+          draftPointsRef.current = [];
+          setDraftCount(0);
+          void addDrawing(paneId, "path", pts);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [addDrawing, paneId]);
+
+  // 1. 初始化 Chart 实例 & 注册同步总线
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -102,12 +172,8 @@ export function ChartContainer() {
         vertLines: { color: theme === "dark" ? "rgba(42, 46, 57, 0.55)" : "rgba(224, 227, 235, 0.8)" },
         horzLines: { color: theme === "dark" ? "rgba(42, 46, 57, 0.55)" : "rgba(224, 227, 235, 0.8)" },
       },
-      crosshair: {
-        mode: CrosshairMode.Normal,
-      },
-      rightPriceScale: {
-        borderColor: theme === "dark" ? "#2a2e39" : "#e0e3eb",
-      },
+      crosshair: { mode: CrosshairMode.Normal },
+      rightPriceScale: { borderColor: theme === "dark" ? "#2a2e39" : "#e0e3eb" },
       timeScale: {
         borderColor: theme === "dark" ? "#2a2e39" : "#e0e3eb",
         timeVisible: true,
@@ -116,42 +182,85 @@ export function ChartContainer() {
     });
 
     chartRef.current = chart;
+    chartSyncBus.register(paneId, chart, null);
 
     const handleCrosshairMove = (param: MouseEventParams<Time>) => {
+      const st = liveStateRef.current;
       if (param.time && typeof param.time === "number") {
-        const found = barMap.get(param.time);
+        const found = st.barMap.get(param.time);
         if (found) setHoverBar(found);
-      } else if (bars.length > 0) {
-        setHoverBar(bars[bars.length - 1]);
+      } else if (st.bars.length > 0) {
+        setHoverBar(st.bars[st.bars.length - 1]);
       }
 
-      // 若正在绘制趋势线第二锚点，动态预览虚线
-      if (pendingTrendPointRef.current && param.point && mainSeriesRef.current) {
-        const t = chart.timeScale().coordinateToTime(param.point.x);
-        const p = mainSeriesRef.current.coordinateToPrice(param.point.y);
-        if (typeof t === "number" && p !== null) {
-          drawingPrimRef.current.setState(drawings, selectedDrawingId, [
-            pendingTrendPointRef.current,
-            { time: t, price: p },
-          ]);
+      // 仅由直接操作鼠标的分屏对外广播十字光标
+      if (st.syncOptions.crosshair && param.point && mainSeriesRef.current) {
+        const hoverPrice = mainSeriesRef.current.coordinateToPrice(param.point.y);
+        if (param.time !== undefined && hoverPrice !== null) {
+          chartSyncBus.broadcastCrosshair(paneId, param.time, hoverPrice);
+        }
+      } else if (st.syncOptions.crosshair && !param.point) {
+        chartSyncBus.broadcastCrosshair(paneId, undefined, undefined);
+      }
+
+      // 绘制草稿预览或标尺预览
+      if (st.isPaneActive && param.point && mainSeriesRef.current) {
+        const rawT = chart.timeScale().coordinateToTime(param.point.x);
+        const rawP = mainSeriesRef.current.coordinateToPrice(param.point.y);
+        if (typeof rawT === "number" && rawP !== null) {
+          const snapped = snapToBar(
+            st.bars,
+            rawT,
+            rawP,
+            st.magnetMode,
+            (p) => mainSeriesRef.current?.priceToCoordinate(p) ?? null,
+            param.point.y
+          );
+          if (st.activeTool === "measure" && measurePointsRef.current.length === 1) {
+            drawingPrimRef.current.setState({
+              drawings: st.drawings,
+              bars: st.bars,
+              selectedId: st.selectedDrawingId,
+              allVisible: st.allDrawingsVisible,
+              draftTool: st.activeTool,
+              measurePoints: [measurePointsRef.current[0], snapped],
+            });
+          } else if (draftPointsRef.current.length > 0) {
+            drawingPrimRef.current.setState({
+              drawings: st.drawings,
+              bars: st.bars,
+              selectedId: st.selectedDrawingId,
+              allVisible: st.allDrawingsVisible,
+              draftTool: st.activeTool,
+              draftPoints: [...draftPointsRef.current, snapped],
+            });
+          }
         }
       }
     };
 
+    const handleVisibleTimeRange = (range: { from: Time; to: Time } | null) => {
+      if (liveStateRef.current.syncOptions.timeRange) {
+        chartSyncBus.broadcastVisibleRange(paneId, range);
+      }
+    };
+
     chart.subscribeCrosshairMove(handleCrosshairMove);
+    chart.timeScale().subscribeVisibleTimeRangeChange(handleVisibleTimeRange);
 
     return () => {
       chart.unsubscribeCrosshairMove(handleCrosshairMove);
+      chart.timeScale().unsubscribeVisibleTimeRangeChange(handleVisibleTimeRange);
+      chartSyncBus.unregister(paneId);
       chart.remove();
       chartRef.current = null;
       mainSeriesRef.current = null;
       extraSeriesRef.current = [];
     };
-    // 主题/barMap 订阅分离在下方更新
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [paneId]);
 
-  // 动态同步主题、十字光标格式化、时区
+  // 2. 动态同步主题与时间轴格式
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
@@ -164,9 +273,7 @@ export function ChartContainer() {
         vertLines: { color: theme === "dark" ? "rgba(42, 46, 57, 0.55)" : "rgba(224, 227, 235, 0.8)" },
         horzLines: { color: theme === "dark" ? "rgba(42, 46, 57, 0.55)" : "rgba(224, 227, 235, 0.8)" },
       },
-      rightPriceScale: {
-        borderColor: theme === "dark" ? "#2a2e39" : "#e0e3eb",
-      },
+      rightPriceScale: { borderColor: theme === "dark" ? "#2a2e39" : "#e0e3eb" },
       timeScale: {
         borderColor: theme === "dark" ? "#2a2e39" : "#e0e3eb",
         timeVisible: !["1d", "1wk", "1mo"].includes(interval),
@@ -180,17 +287,16 @@ export function ChartContainer() {
     });
   }, [theme, timezone, interval]);
 
-  // 挂载/重建主图 Series + 叠加指标 + 多 Pane 副图
+  // 3. 仅在数据/图表类型/指标变更时重建 Series（不再受画线/选线影响）
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
 
-    // 清理旧 series
     for (const s of extraSeriesRef.current) {
       try {
         chart.removeSeries(s);
       } catch {
-        // ignore already removed
+        // ignore
       }
     }
     extraSeriesRef.current = [];
@@ -206,7 +312,6 @@ export function ChartContainer() {
       mainSeriesRef.current = null;
     }
 
-    // 1. 添加主图 Series (paneIndex = 0)
     let mainSeries: ISeriesApi<SeriesType, Time>;
     if (chartStyle === "line") {
       mainSeries = chart.addSeries(LineSeries, { color: "#2962ff", lineWidth: 2 }, 0);
@@ -251,19 +356,25 @@ export function ChartContainer() {
     mainSeries.attachPrimitive(sessionPrimRef.current);
     mainSeries.attachPrimitive(drawingPrimRef.current);
     mainSeriesRef.current = mainSeries;
+    chartSyncBus.updateSeries(paneId, mainSeries);
 
-    sessionPrimRef.current.setData(bars, showSessionHighlight);
-    drawingPrimRef.current.setState(drawings, selectedDrawingId, []);
+    sessionPrimRef.current.setData(bars, liveStateRef.current ? showSessionHighlight : true);
+    drawingPrimRef.current.setState({
+      drawings: liveStateRef.current.drawings,
+      bars,
+      selectedId: liveStateRef.current.selectedDrawingId,
+      allVisible: liveStateRef.current.allDrawingsVisible,
+      draftTool: liveStateRef.current.activeTool,
+      draftPoints: draftPointsRef.current,
+    });
 
     const added: Array<ISeriesApi<SeriesType, Time>> = [];
     const visibleIndicators = indicators.filter((i) => i.visible);
 
-    // 2. 主图叠加指标 (paneIndex = 0)
     for (const ind of visibleIndicators.filter((i) => i.pane === "main")) {
       if (ind.kind === "MA") {
         const colors = ["#f59e0b", "#38bdf8", "#a855f7", "#ec4899"];
-        const periods = Object.values(ind.params);
-        periods.forEach((p, idx) => {
+        Object.values(ind.params).forEach((p, idx) => {
           const s = chart.addSeries(LineSeries, { color: colors[idx % colors.length], lineWidth: 1, priceLineVisible: false }, 0);
           s.setData(calcSMA(bars, p).map((pt) => ({ time: pt.time as Time, value: pt.value })));
           added.push(s);
@@ -291,16 +402,12 @@ export function ChartContainer() {
       }
     }
 
-    // 3. 副图独立 Pane (paneIndex = 1, 2, ...)
     let nextPane = 1;
+    const subHeight = splitMode === "1" ? 110 : 72;
     for (const ind of visibleIndicators.filter((i) => i.pane === "sub")) {
       const paneIndex = nextPane++;
       if (ind.kind === "VOL") {
-        const s = chart.addSeries(
-          HistogramSeries,
-          { priceFormat: { type: "volume" }, priceLineVisible: false },
-          paneIndex
-        );
+        const s = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceLineVisible: false }, paneIndex);
         s.setData(
           bars.map((b) => ({
             time: b.ts as Time,
@@ -345,58 +452,54 @@ export function ChartContainer() {
         added.push(s);
       }
 
-      // 控制副图高度紧凑比例
       const panes = chart.panes();
       if (panes[paneIndex]) {
-        panes[paneIndex].setHeight(110);
+        panes[paneIndex].setHeight(subHeight);
       }
     }
 
     extraSeriesRef.current = added;
-    if (bars.length > 0) {
-      setHoverBar(bars[bars.length - 1]);
-    } else {
-      setHoverBar(null);
-    }
-  }, [displayBars, bars, chartStyle, indicators, upColor, downColor, showSessionHighlight, drawings, selectedDrawingId]);
+    setHoverBar(bars.length > 0 ? bars[bars.length - 1] : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode]);
 
-  // 同步时段着色与画线状态
+  // 4. 轻量级同步时段背景与画线重绘（绝不重建 Series）
   useEffect(() => {
     sessionPrimRef.current.setData(bars, showSessionHighlight);
   }, [bars, showSessionHighlight]);
 
   useEffect(() => {
-    drawingPrimRef.current.setState(drawings, selectedDrawingId, []);
-  }, [drawings, selectedDrawingId]);
+    drawingPrimRef.current.setState({
+      drawings,
+      bars,
+      selectedId: selectedDrawingId,
+      allVisible: allDrawingsVisible,
+      draftTool: activeTool,
+      draftPoints: draftPointsRef.current,
+      measurePoints: measurePointsRef.current,
+    });
+  }, [drawings, bars, selectedDrawingId, allDrawingsVisible, activeTool]);
 
-  // 监听十字光标事件关联新 barMap
-  useEffect(() => {
+  const getChartPoint = (clientX: number, clientY: number): DrawingPoint | null => {
     const chart = chartRef.current;
-    if (!chart) return;
-    const handler = (param: MouseEventParams<Time>) => {
-      if (param.time && typeof param.time === "number") {
-        const found = barMap.get(param.time);
-        if (found) setHoverBar(found);
-      } else if (bars.length > 0) {
-        setHoverBar(bars[bars.length - 1]);
-      }
-      if (pendingTrendPointRef.current && param.point && mainSeriesRef.current) {
-        const t = chart.timeScale().coordinateToTime(param.point.x);
-        const p = mainSeriesRef.current.coordinateToPrice(param.point.y);
-        if (typeof t === "number" && p !== null) {
-          drawingPrimRef.current.setState(drawings, selectedDrawingId, [
-            pendingTrendPointRef.current,
-            { time: t, price: p },
-          ]);
-        }
-      }
-    };
-    chart.subscribeCrosshairMove(handler);
-    return () => chart.unsubscribeCrosshairMove(handler);
-  }, [barMap, bars, drawings, selectedDrawingId]);
+    const series = mainSeriesRef.current;
+    const el = containerRef.current;
+    if (!chart || !series || !el) return null;
 
-  // 处理鼠标点击画线、选中、拖拽锚点
+    const rect = el.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const rawTime = chart.timeScale().coordinateToTime(x);
+    const rawPrice = series.coordinateToPrice(y);
+    if (rawPrice === null) return null;
+
+    const fallbackTime = bars.length > 0 ? bars[bars.length - 1].ts : Math.floor(Date.now() / 1000);
+    const t = typeof rawTime === "number" ? rawTime : fallbackTime;
+    return snapToBar(bars, t, rawPrice, magnetMode, (p) => series.priceToCoordinate(p), y);
+  };
+
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    setActivePane(paneId);
     const chart = chartRef.current;
     const series = mainSeriesRef.current;
     const el = containerRef.current;
@@ -406,35 +509,92 @@ export function ChartContainer() {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    const timeVal = chart.timeScale().coordinateToTime(x);
-    const priceVal = series.coordinateToPrice(y);
-
-    if (activeTool === "horizontal_line") {
-      if (priceVal === null) return;
-      const fallbackTime = bars.length > 0 ? bars[bars.length - 1].ts : Math.floor(Date.now() / 1000);
-      const t = typeof timeVal === "number" ? timeVal : fallbackTime;
-      void addDrawing("horizontal_line", [{ time: t, price: priceVal }]);
+    // 测量标尺（不持久化，二次点击或切换取消）
+    if (activeTool === "measure") {
+      const pt = getChartPoint(e.clientX, e.clientY);
+      if (!pt) return;
+      if (measurePointsRef.current.length !== 1) {
+        measurePointsRef.current = [pt];
+      } else {
+        measurePointsRef.current = [measurePointsRef.current[0], pt];
+        setActiveTool("crosshair");
+      }
+      drawingPrimRef.current.setState({
+        drawings,
+        bars,
+        selectedId: selectedDrawingId,
+        allVisible: allDrawingsVisible,
+        draftTool: "measure",
+        measurePoints: measurePointsRef.current,
+      });
       return;
     }
 
-    if (activeTool === "trend_line") {
-      if (typeof timeVal !== "number" || priceVal === null) return;
-      if (!pendingTrendPointRef.current) {
-        pendingTrendPointRef.current = { time: timeVal, price: priceVal };
+    if (activeTool !== "crosshair") {
+      const pt = getChartPoint(e.clientX, e.clientY);
+      if (!pt) return;
+
+      // 多头 / 空头头寸测算：点击 1 次即按合理默认止盈止损比例生成 3 锚点，可随时拖三锚点调整
+      if (activeTool === "long_position" || activeTool === "short_position") {
+        const isLong = activeTool === "long_position";
+        const spanTime = bars.length >= 2 ? Math.max(300, (bars[bars.length - 1].ts - bars[0].ts) * 0.08) : 3600;
+        const step = Math.max(0.01, pt.price * 0.015);
+        const targetPrice = isLong ? pt.price + step * 2 : pt.price - step * 2;
+        const stopPrice = isLong ? pt.price - step : pt.price + step;
+        const points: DrawingPoint[] = [
+          pt,
+          { time: Math.round(pt.time + spanTime), price: targetPrice },
+          { time: Math.round(pt.time + spanTime), price: stopPrice },
+        ];
+        void addDrawing(paneId, activeTool, points);
+        return;
+      }
+
+      if (activeTool === "text_note") {
+        void addDrawing(paneId, "text_note", [pt], { color: "#2962ff", lineWidth: 2, text: "重点标注" });
+        return;
+      }
+
+      const required = getRequiredPoints(activeTool);
+      if (required === 1) {
+        void addDrawing(paneId, activeTool as PersistableDrawingTool, [pt]);
+        return;
+      }
+
+      const nextDraft = [...draftPointsRef.current, pt];
+      if (required > 1 && nextDraft.length >= required) {
+        draftPointsRef.current = [];
+        setDraftCount(0);
+        void addDrawing(paneId, activeTool as PersistableDrawingTool, nextDraft);
       } else {
-        const p1 = pendingTrendPointRef.current;
-        pendingTrendPointRef.current = null;
-        void addDrawing("trend_line", [p1, { time: timeVal, price: priceVal }]);
+        draftPointsRef.current = nextDraft;
+        setDraftCount(nextDraft.length);
+        drawingPrimRef.current.setState({
+          drawings,
+          bars,
+          selectedId: selectedDrawingId,
+          allVisible: allDrawingsVisible,
+          draftTool: activeTool,
+          draftPoints: nextDraft,
+        });
       }
       return;
     }
 
-    // 十字光标模式下检查是否命中既有画线
+    // 十字光标模式：点击选中或拖拽既有画线
+    measurePointsRef.current = [];
     const hit = drawingPrimRef.current.hitTestDrawing(x, y);
     if (hit) {
       setSelectedDrawingId(hit.id);
-      if (hit.anchorIndex !== null) {
-        draggingRef.current = { id: hit.id, anchorIndex: hit.anchorIndex };
+      const target = drawings.find((d) => d.id === hit.id);
+      const startPt = getChartPoint(e.clientX, e.clientY);
+      if (target && !target.locked && startPt) {
+        draggingRef.current = {
+          id: hit.id,
+          anchorIndex: hit.anchorIndex,
+          startPoint: startPt,
+          origPoints: target.points.map((p) => ({ ...p })),
+        };
         chart.applyOptions({ handleScroll: false, handleScale: false });
       }
     } else {
@@ -442,74 +602,89 @@ export function ChartContainer() {
     }
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  const handleDoubleClick = () => {
+    if (activeTool === "path" && draftPointsRef.current.length >= 2) {
+      const pts = [...draftPointsRef.current];
+      draftPointsRef.current = [];
+      setDraftCount(0);
+      void addDrawing(paneId, "path", pts);
+    }
+  };
+
+  const computeDraggedPoints = (clientX: number, clientY: number): DrawingPoint[] | null => {
     const drag = draggingRef.current;
     const chart = chartRef.current;
     const series = mainSeriesRef.current;
     const el = containerRef.current;
-    if (!drag || !chart || !series || !el) return;
+    if (!drag || !chart || !series || !el) return null;
 
     const rect = el.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const t = chart.timeScale().coordinateToTime(x);
-    const p = series.coordinateToPrice(y);
-    if (p === null) return;
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const rawT = chart.timeScale().coordinateToTime(x);
+    const rawP = series.coordinateToPrice(y);
+    if (rawP === null) return null;
 
-    const target = drawings.find((d) => d.id === drag.id);
-    if (!target) return;
-    const nextPoints = target.points.map((pt, idx) =>
-      idx === drag.anchorIndex ? { time: typeof t === "number" ? t : pt.time, price: p } : pt
-    );
-    drawingPrimRef.current.setState(
-      drawings.map((d) => (d.id === drag.id ? { ...d, points: nextPoints } : d)),
-      selectedDrawingId,
-      []
-    );
+    if (drag.anchorIndex !== null) {
+      const t = typeof rawT === "number" ? rawT : drag.origPoints[drag.anchorIndex].time;
+      const snapped = snapToBar(bars, t, rawP, magnetMode, (p) => series.priceToCoordinate(p), y);
+      return drag.origPoints.map((pt, idx) => (idx === drag.anchorIndex ? snapped : pt));
+    }
+
+    // 整图平移
+    const dt = (typeof rawT === "number" ? rawT : drag.startPoint.time) - drag.startPoint.time;
+    const dp = rawP - drag.startPoint.price;
+    return drag.origPoints.map((pt) => ({ time: Math.round(pt.time + dt), price: pt.price + dp }));
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    const nextPoints = computeDraggedPoints(e.clientX, e.clientY);
+    if (!nextPoints) return;
+    const dragId = draggingRef.current.id;
+    drawingPrimRef.current.setState({
+      drawings: drawings.map((d) => (d.id === dragId ? { ...d, points: nextPoints } : d)),
+      bars,
+      selectedId: selectedDrawingId,
+      allVisible: allDrawingsVisible,
+    });
   };
 
   const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
     const drag = draggingRef.current;
     const chart = chartRef.current;
-    const series = mainSeriesRef.current;
-    const el = containerRef.current;
-    if (!drag || !chart || !series || !el) return;
+    if (!drag || !chart) return;
 
     draggingRef.current = null;
     chart.applyOptions({ handleScroll: true, handleScale: true });
 
-    const rect = el.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const t = chart.timeScale().coordinateToTime(x);
-    const p = series.coordinateToPrice(y);
-    if (p === null) return;
-
-    const target = drawings.find((d) => d.id === drag.id);
-    if (!target) return;
-    const nextPoints = target.points.map((pt, idx) =>
-      idx === drag.anchorIndex ? { time: typeof t === "number" ? t : pt.time, price: p } : pt
-    );
-    void updateDrawingPoints(drag.id, nextPoints);
+    const nextPoints = computeDraggedPoints(e.clientX, e.clientY);
+    if (nextPoints) {
+      void updateDrawing(drag.id, { points: nextPoints });
+    }
   };
 
   const changePct = hoverBar && hoverBar.open > 0 ? ((hoverBar.close - hoverBar.open) / hoverBar.open) * 100 : 0;
   const isHoverUp = hoverBar ? hoverBar.close >= hoverBar.open : true;
+  const requiredPts = getRequiredPoints(activeTool);
 
   return (
     <div
-      className="relative flex-1 min-w-0 h-full overflow-hidden bg-[var(--tv-bg)]"
+      className={`relative w-full h-full overflow-hidden bg-[var(--tv-bg)] ${
+        splitMode !== "1" && isPaneActive ? "ring-1 ring-inset ring-[var(--tv-accent)]" : ""
+      }`}
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
+      onDoubleClick={handleDoubleClick}
     >
-      {/* TradingView 左上角悬浮 OHLCV & 时段读数条 */}
-      <div className="pointer-events-none absolute top-2 left-3 z-20 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs bg-[var(--tv-bg)]/70 backdrop-blur-[2px] px-2 py-1 rounded">
+      {/* TradingView 左上角悬浮 OHLCV 读数条 */}
+      <div className="pointer-events-none absolute top-1.5 left-2.5 z-20 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs bg-[var(--tv-bg)]/75 backdrop-blur-[2px] px-2 py-0.5 rounded">
         <span className="font-bold text-[var(--tv-text)]">{symbol}</span>
         <span className="text-[var(--tv-text-muted)]">{interval}</span>
         {hoverBar && (
           <>
-            <span className="px-1.5 py-0.2 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] text-[10px] text-[var(--tv-text-muted)]">
+            <span className="px-1 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] text-[10px] text-[var(--tv-text-muted)]">
               {SESSION_BADGE_MAP[hoverBar.session] ?? hoverBar.session}
             </span>
             <span className="font-mono text-[11px]">
@@ -528,24 +703,25 @@ export function ChartContainer() {
               ({changePct >= 0 ? "+" : ""}
               {changePct.toFixed(2)}%)
             </span>
-            <span className="font-mono text-[11px] text-[var(--tv-text-muted)]">量 {formatVolume(hoverBar.volume)}</span>
+            {splitMode === "1" && (
+              <span className="font-mono text-[11px] text-[var(--tv-text-muted)]">量 {formatVolume(hoverBar.volume)}</span>
+            )}
           </>
         )}
       </div>
 
-      {/* 画线模式提示条 */}
-      {activeTool !== "crosshair" && (
-        <div className="pointer-events-none absolute top-11 left-3 z-20 px-2.5 py-1 rounded bg-[#2962ff]/90 text-white text-[11px] shadow">
-          {activeTool === "horizontal_line"
-            ? "点击图表任意价格位置绘制水平线（按 Esc 取消）"
-            : "依次点击两个锚点绘制趋势线（按 Esc 取消）"}
+      {/* 激活分屏的画线操作提示 */}
+      {isPaneActive && activeTool !== "crosshair" && (
+        <div className="pointer-events-none absolute top-9 left-2.5 z-20 px-2.5 py-1 rounded bg-[#2962ff]/90 text-white text-[11px] shadow">
+          {activeTool === "path"
+            ? `【${DRAWING_TOOL_LABELS[activeTool]}】连续点击加点（已点 ${draftCount}），双击或按 Enter 完成`
+            : `【${DRAWING_TOOL_LABELS[activeTool]}】点击定位锚点（${draftCount}/${requiredPts}，Esc 取消）`}
         </div>
       )}
 
-      {/* 加载或错误浮层 */}
       {barsLoading && bars.length === 0 && (
         <div className="absolute inset-0 z-10 flex items-center justify-center text-xs text-[var(--tv-text-muted)]">
-          正在从本地缓存与 Yahoo Finance 拉取 {symbol} ({interval}) 行情...
+          正在拉取 {symbol} ({interval}) 行情...
         </div>
       )}
       {barsError && bars.length === 0 && (

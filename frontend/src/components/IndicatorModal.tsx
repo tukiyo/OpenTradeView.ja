@@ -1,5 +1,5 @@
 import { Eye, EyeOff, Plus, Trash2, X } from "lucide-react";
-import { useAppStore } from "../store/useAppStore";
+import { useActivePane, useAppStore } from "../store/useAppStore";
 import type { IndicatorKind } from "../types/market";
 
 const ALL_INDICATORS: Array<{ kind: IndicatorKind; title: string; desc: string; group: string }> = [
@@ -15,15 +15,16 @@ const ALL_INDICATORS: Array<{ kind: IndicatorKind; title: string; desc: string; 
 ];
 
 export function IndicatorModal() {
+  const pane = useActivePane();
   const {
     indicatorModalOpen,
-    indicators,
     setIndicatorModalOpen,
     addIndicator,
     toggleIndicator,
     updateIndicatorParams,
     removeIndicator,
   } = useAppStore();
+  const indicators = pane.indicators;
 
   if (!indicatorModalOpen) return null;
 

@@ -77,11 +77,32 @@ class DrawingModel(BaseModel):
     updated_at: int
 
 
+DrawingToolType = Literal[
+    "trend_line",
+    "ray",
+    "horizontal_line",
+    "vertical_line",
+    "parallel_channel",
+    "fib_retracement",
+    "fib_extension",
+    "gann_box",
+    "rectangle",
+    "path",
+    "text_note",
+    "long_position",
+    "short_position",
+    "frvp",
+    "anchored_vwap",
+    "elliott_wave",
+    "harmonic_xabcd",
+]
+
+
 class DrawingCreateRequest(BaseModel):
     id: str | None = None
     symbol: str
     layout_id: str = "default"
-    tool_type: Literal["horizontal_line", "trend_line"]
+    tool_type: DrawingToolType
     points: list[dict[str, Any]]
     style: dict[str, Any] = Field(default_factory=dict)
     locked: bool = False
@@ -93,3 +114,15 @@ class DrawingUpdateRequest(BaseModel):
     style: dict[str, Any] | None = None
     locked: bool | None = None
     visible: bool | None = None
+
+
+class LayoutModel(BaseModel):
+    id: str
+    name: str
+    config: dict[str, Any]
+    updated_at: int
+
+
+class LayoutSaveRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    config: dict[str, Any]

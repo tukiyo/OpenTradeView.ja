@@ -1,0 +1,125 @@
+import { Eye, EyeOff, Lock, Trash2, Unlock } from "lucide-react";
+import { useAppStore, useActivePane } from "../store/useAppStore";
+import { DRAWING_TOOL_LABELS } from "../utils/drawingMath";
+
+const COLOR_PALETTE = [
+  "#2962ff",
+  "#26a69a",
+  "#ef5350",
+  "#f59e0b",
+  "#a855f7",
+  "#ec4899",
+  "#38bdf8",
+  "#d1d4dc",
+];
+
+export function DrawingPropertyBar() {
+  const pane = useActivePane();
+  const selectedDrawingId = useAppStore((s) => s.selectedDrawingId);
+  const updateDrawing = useAppStore((s) => s.updateDrawing);
+  const deleteDrawing = useAppStore((s) => s.deleteDrawing);
+
+  const selected = pane.drawings.find((d) => d.id === selectedDrawingId);
+  if (!selected) return null;
+
+  const currentColor = selected.style.color || "#2962ff";
+  const currentWidth = selected.style.lineWidth || 2;
+  const currentStyle = selected.style.lineStyle || "solid";
+
+  return (
+    <div
+      className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)]/95 backdrop-blur shadow-xl text-xs"
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <span className="font-semibold text-[var(--tv-text)] pr-1 border-r border-[var(--tv-border)]">
+        {DRAWING_TOOL_LABELS[selected.tool_type] ?? selected.tool_type}
+      </span>
+
+      {/* 色板 */}
+      <div className="flex items-center gap-1">
+        {COLOR_PALETTE.map((c) => (
+          <button
+            key={c}
+            onClick={() => void updateDrawing(selected.id, { style: { color: c } })}
+            className={`w-4 h-4 rounded-full cursor-pointer transition ${
+              currentColor === c ? "ring-2 ring-white scale-110" : "opacity-80 hover:opacity-100"
+            }`}
+            style={{ backgroundColor: c }}
+            title={c}
+          />
+        ))}
+      </div>
+
+      <div className="h-4 w-px bg-[var(--tv-border)]" />
+
+      {/* 线宽 */}
+      <div className="flex items-center gap-0.5">
+        {[1, 2, 3, 4].map((w) => (
+          <button
+            key={w}
+            onClick={() => void updateDrawing(selected.id, { style: { lineWidth: w } })}
+            className={`px-1.5 py-0.5 rounded cursor-pointer ${
+              currentWidth === w ? "bg-[var(--tv-accent)] text-white" : "text-[var(--tv-text-muted)] hover:bg-[var(--tv-panel-hover)]"
+            }`}
+            title={`线宽 ${w}px`}
+          >
+            {w}px
+          </button>
+        ))}
+      </div>
+
+      {/* 线型 */}
+      <select
+        value={currentStyle}
+        onChange={(e) =>
+          void updateDrawing(selected.id, {
+            style: { lineStyle: e.target.value as "solid" | "dashed" | "dotted" },
+          })
+        }
+        className="px-1.5 py-0.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] text-[var(--tv-text)] outline-none cursor-pointer"
+      >
+        <option value="solid">实线</option>
+        <option value="dashed">虚线</option>
+        <option value="dotted">点线</option>
+      </select>
+
+      {/* 文字标注直接改写 */}
+      {selected.tool_type === "text_note" && (
+        <input
+          value={selected.style.text ?? ""}
+          onChange={(e) => void updateDrawing(selected.id, { style: { text: e.target.value } })}
+          placeholder="输入文字标注..."
+          className="w-36 px-2 py-0.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] text-[var(--tv-text)] outline-none focus:border-[var(--tv-accent)]"
+        />
+      )}
+
+      <div className="h-4 w-px bg-[var(--tv-border)]" />
+
+      <button
+        onClick={() => void updateDrawing(selected.id, { locked: !selected.locked })}
+        className={`p-1 rounded hover:bg-[var(--tv-panel-hover)] cursor-pointer ${
+          selected.locked ? "text-[#f59e0b]" : "text-[var(--tv-text-muted)]"
+        }`}
+        title={selected.locked ? "解锁画线" : "锁定画线"}
+      >
+        {selected.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+      </button>
+
+      <button
+        onClick={() => void updateDrawing(selected.id, { visible: !selected.visible })}
+        className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] cursor-pointer"
+        title={selected.visible ? "隐藏" : "显示"}
+      >
+        {selected.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+      </button>
+
+      <button
+        onClick={() => void deleteDrawing(selected.id)}
+        className="p-1 rounded hover:bg-[#ef535022] text-[#ef5350] cursor-pointer"
+        title="删除画线 (Delete)"
+      >
+        <Trash2 className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+}

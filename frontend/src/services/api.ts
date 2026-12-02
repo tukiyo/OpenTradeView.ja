@@ -1,6 +1,11 @@
 import type {
   BarsResponse,
   DrawingObject,
+  DrawingPoint,
+  DrawingStyle,
+  LayoutConfig,
+  LayoutRecord,
+  PersistableDrawingTool,
   Quote,
   SearchResult,
   SymbolSummary,
@@ -63,6 +68,7 @@ export const api = {
     }),
   deleteWatchlist: (symbol: string) =>
     request<{ deleted: string }>(`/api/watchlist/${encodeURIComponent(symbol)}`, { method: "DELETE" }),
+
   getDrawings: (symbol: string, layoutId = "default") =>
     request<DrawingObject[]>(
       `/api/drawings?symbol=${encodeURIComponent(symbol)}&layout_id=${encodeURIComponent(layoutId)}`
@@ -70,24 +76,44 @@ export const api = {
   createDrawing: (payload: {
     symbol: string;
     layout_id?: string;
-    tool_type: "horizontal_line" | "trend_line";
-    points: Array<{ time: number; price: number }>;
-    style?: Record<string, unknown>;
+    tool_type: PersistableDrawingTool;
+    points: DrawingPoint[];
+    style?: DrawingStyle;
   }) =>
     request<DrawingObject>("/api/drawings", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  updateDrawing: (id: string, payload: { points?: Array<{ time: number; price: number }> }) =>
+  updateDrawing: (
+    id: string,
+    payload: { points?: DrawingPoint[]; style?: DrawingStyle; locked?: boolean; visible?: boolean }
+  ) =>
     request<DrawingObject>(`/api/drawings/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
   deleteDrawing: (id: string) =>
     request<{ deleted: string }>(`/api/drawings/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  clearDrawings: (symbol: string, layoutId = "default") =>
+    request<{ deleted_count: number }>(
+      `/api/drawings?symbol=${encodeURIComponent(symbol)}&layout_id=${encodeURIComponent(layoutId)}`,
+      { method: "DELETE" }
+    ),
+
+  listLayouts: () => request<LayoutRecord[]>("/api/layouts"),
+  getLayout: (id: string) => request<LayoutRecord>(`/api/layouts/${encodeURIComponent(id)}`),
+  saveLayout: (id: string, name: string, config: LayoutConfig) =>
+    request<LayoutRecord>(`/api/layouts/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ name, config }),
+    }),
+  deleteLayout: (id: string) =>
+    request<{ deleted: string }>(`/api/layouts/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
 
-export function createQuoteSocket(onMessage: (msg: { type: string; data?: Quote; symbol?: string; interval?: string; bar?: unknown }) => void) {
+export function createQuoteSocket(
+  onMessage: (msg: { type: string; data?: Quote; symbol?: string; interval?: string; bar?: unknown }) => void
+) {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const wsUrl = `${protocol}//${window.location.host}/ws/quotes`;
   let ws: WebSocket | null = null;

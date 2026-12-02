@@ -1,15 +1,20 @@
 import {
   Activity,
+  ArrowUpDown,
   BarChart2,
+  Bookmark,
   Clock,
+  LayoutGrid,
+  Moon,
   RefreshCw,
+  Save,
   Search,
   Sun,
-  Moon,
-  ArrowUpDown,
+  Trash2,
 } from "lucide-react";
-import { useAppStore } from "../store/useAppStore";
-import type { ChartStyle, Interval, TimezoneMode } from "../types/market";
+import { useState } from "react";
+import { useActivePane, useAppStore } from "../store/useAppStore";
+import type { ChartStyle, Interval, SplitMode, TimezoneMode } from "../types/market";
 
 const INTERVALS: Array<{ value: Interval; label: string }> = [
   { value: "1m", label: "1分" },
@@ -31,18 +36,29 @@ const CHART_STYLES: Array<{ value: ChartStyle; label: string }> = [
   { value: "area", label: "面积图" },
 ];
 
+const SPLIT_PRESETS: Array<{ mode: SplitMode; label: string }> = [
+  { mode: "1", label: "单图" },
+  { mode: "2h", label: "左右2图" },
+  { mode: "2v", label: "上下2图" },
+  { mode: "3", label: "左1右2" },
+  { mode: "4", label: "4宫格" },
+  { mode: "6", label: "6分屏" },
+  { mode: "8", label: "8分屏" },
+];
+
 export function TopToolbar() {
+  const pane = useActivePane();
   const {
-    symbol,
-    interval,
-    sessionMode,
+    splitMode,
+    syncOptions,
+    layoutId,
+    layoutName,
+    savedLayouts,
+    layoutToast,
     showSessionHighlight,
-    chartStyle,
     timezone,
     theme,
     colorScheme,
-    barsLoading,
-    marketType,
     setInterval,
     setSessionMode,
     toggleSessionHighlight,
@@ -52,13 +68,23 @@ export function TopToolbar() {
     toggleColorScheme,
     setSearchModalOpen,
     setIndicatorModalOpen,
-    loadChartData,
+    loadPaneData,
+    setSplitMode,
+    setSyncOption,
+    saveCurrentLayout,
+    applyLayoutById,
+    deleteLayoutById,
   } = useAppStore();
 
+  const [splitMenuOpen, setSplitMenuOpen] = useState(false);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const [newLayoutName, setNewLayoutName] = useState("");
+
+  const { symbol, interval, sessionMode, chartStyle, barsLoading, marketType } = pane;
+
   return (
-    <header className="h-11 shrink-0 flex items-center justify-between px-2 border-b border-[var(--tv-border)] bg-[var(--tv-panel)] text-xs gap-2 overflow-x-auto">
-      <div className="flex items-center gap-1.5 min-w-0">
-        {/* 品牌 Logo */}
+    <header className="relative h-11 shrink-0 flex items-center justify-between px-2 border-b border-[var(--tv-border)] bg-[var(--tv-panel)] text-xs gap-2 z-40">
+      <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto">
         <div className="flex items-center gap-1.5 px-2 py-1 rounded font-semibold tracking-wide text-[var(--tv-text)] shrink-0">
           <span className="w-2 h-2 rounded-full bg-[var(--tv-accent)]" />
           <span>OpenView</span>
@@ -66,7 +92,6 @@ export function TopToolbar() {
 
         <div className="h-5 w-px bg-[var(--tv-border)] mx-0.5" />
 
-        {/* 标的搜索入口 */}
         <button
           onClick={() => setSearchModalOpen(true)}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded hover:bg-[var(--tv-panel-hover)] font-semibold text-sm text-[var(--tv-text)] transition cursor-pointer shrink-0"
@@ -81,7 +106,6 @@ export function TopToolbar() {
 
         <div className="h-5 w-px bg-[var(--tv-border)] mx-0.5" />
 
-        {/* 周期快捷切换 */}
         <div className="flex items-center gap-0.5 shrink-0">
           {INTERVALS.map((item) => (
             <button
@@ -100,7 +124,6 @@ export function TopToolbar() {
 
         <div className="h-5 w-px bg-[var(--tv-border)] mx-0.5" />
 
-        {/* 图表类型 */}
         <div className="flex items-center gap-1 shrink-0">
           <BarChart2 className="w-3.5 h-3.5 text-[var(--tv-text-muted)]" />
           <select
@@ -118,7 +141,6 @@ export function TopToolbar() {
 
         <div className="h-5 w-px bg-[var(--tv-border)] mx-0.5" />
 
-        {/* 技术指标 */}
         <button
           onClick={() => setIndicatorModalOpen(true)}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] cursor-pointer shrink-0"
@@ -128,8 +150,160 @@ export function TopToolbar() {
         </button>
       </div>
 
-      {/* 右侧交易时段、时区、主题控制 */}
+      {/* 右侧分屏布局、时段、时区与主题 */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {layoutToast && (
+          <span className="px-2 py-0.5 rounded bg-[#26a69a]/20 text-[#26a69a] text-[11px]">{layoutToast}</span>
+        )}
+
+        {/* 多图分屏与同步面板 */}
+        <div className="relative">
+          <button
+            onClick={() => {
+              setSplitMenuOpen(!splitMenuOpen);
+              setLayoutMenuOpen(false);
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded border cursor-pointer transition ${
+              splitMode !== "1"
+                ? "border-[var(--tv-accent)] text-[var(--tv-accent)] bg-[#2962ff1a]"
+                : "border-[var(--tv-border)] text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)]"
+            }`}
+            title="选择多图分屏与同步选项"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>{SPLIT_PRESETS.find((p) => p.mode === splitMode)?.label}</span>
+          </button>
+
+          {splitMenuOpen && (
+            <div className="absolute right-0 top-9 w-64 rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-2xl p-3 space-y-3 z-50">
+              <div>
+                <div className="text-[11px] font-semibold text-[var(--tv-text-muted)] mb-1.5">选择视图分屏（1–8图）</div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {SPLIT_PRESETS.map((p) => (
+                    <button
+                      key={p.mode}
+                      onClick={() => setSplitMode(p.mode)}
+                      className={`py-1.5 rounded text-[11px] border cursor-pointer transition ${
+                        splitMode === p.mode
+                          ? "bg-[var(--tv-accent)] text-white border-[var(--tv-accent)]"
+                          : "border-[var(--tv-border)] text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)]"
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="border-t border-[var(--tv-border)] pt-2.5 space-y-1.5">
+                <div className="text-[11px] font-semibold text-[var(--tv-text-muted)]">在所有图表中同步：</div>
+                {(
+                  [
+                    ["symbol", "交易代码 (Symbol)"],
+                    ["interval", "K线周期 (Interval)"],
+                    ["crosshair", "十字光标 (Crosshair)"],
+                    ["timeRange", "时间可视范围 (Time)"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="flex items-center justify-between text-xs cursor-pointer py-0.5">
+                    <span>{label}</span>
+                    <input
+                      type="checkbox"
+                      checked={syncOptions[key]}
+                      onChange={(e) => setSyncOption(key, e.target.checked)}
+                      className="accent-[var(--tv-accent)] cursor-pointer"
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 布局保存与管理 */}
+        <div className="relative">
+          <div className="flex items-center rounded border border-[var(--tv-border)] overflow-hidden">
+            <button
+              onClick={() => void saveCurrentLayout()}
+              className="flex items-center gap-1 px-2 py-1 hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] cursor-pointer"
+              title="立即保存当前分屏与指标布局到 SQLite"
+            >
+              <Save className="w-3.5 h-3.5 text-[var(--tv-accent)]" />
+              <span className="max-w-20 truncate">{layoutName}</span>
+            </button>
+            <button
+              onClick={() => {
+                setLayoutMenuOpen(!layoutMenuOpen);
+                setSplitMenuOpen(false);
+              }}
+              className="px-1.5 py-1 border-l border-[var(--tv-border)] hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] cursor-pointer"
+              title="切换或另存布局"
+            >
+              <Bookmark className="w-3 h-3" />
+            </button>
+          </div>
+
+          {layoutMenuOpen && (
+            <div className="absolute right-0 top-9 w-64 rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-2xl p-3 space-y-2.5 z-50">
+              <div className="text-[11px] font-semibold text-[var(--tv-text-muted)]">另存为新布局</div>
+              <div className="flex gap-1.5">
+                <input
+                  value={newLayoutName}
+                  onChange={(e) => setNewLayoutName(e.target.value)}
+                  placeholder="如：美股日内四屏"
+                  className="flex-1 px-2 py-1 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] text-xs outline-none focus:border-[var(--tv-accent)]"
+                />
+                <button
+                  onClick={() => {
+                    const clean = newLayoutName.trim();
+                    if (!clean) return;
+                    const slug = `layout-${Date.now()}`;
+                    setNewLayoutName("");
+                    void saveCurrentLayout(slug, clean);
+                  }}
+                  className="px-2.5 py-1 rounded bg-[var(--tv-accent)] text-white text-xs cursor-pointer"
+                >
+                  保存
+                </button>
+              </div>
+
+              <div className="border-t border-[var(--tv-border)] pt-2 space-y-1 max-h-48 overflow-y-auto">
+                <div className="text-[11px] font-semibold text-[var(--tv-text-muted)] mb-1">已保存工作区</div>
+                {savedLayouts.length === 0 && (
+                  <div className="text-[11px] text-[var(--tv-text-muted)] py-2">尚未保存任何布局</div>
+                )}
+                {savedLayouts.map((ly) => (
+                  <div
+                    key={ly.id}
+                    className={`flex items-center justify-between px-2 py-1 rounded cursor-pointer ${
+                      ly.id === layoutId ? "bg-[#2962ff24] text-[var(--tv-accent)]" : "hover:bg-[var(--tv-panel-hover)]"
+                    }`}
+                  >
+                    <button
+                      onClick={() => {
+                        setLayoutMenuOpen(false);
+                        void applyLayoutById(ly.id);
+                      }}
+                      className="flex-1 text-left truncate cursor-pointer"
+                    >
+                      {ly.name} ({ly.config.splitMode})
+                    </button>
+                    {ly.id !== "default" && (
+                      <button
+                        onClick={() => void deleteLayoutById(ly.id)}
+                        className="p-0.5 text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer"
+                        title="删除布局"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
         {marketType === "us_equity" && (
           <>
             <div className="flex items-center bg-[var(--tv-bg)] rounded p-0.5 border border-[var(--tv-border)]">
@@ -140,7 +314,6 @@ export function TopToolbar() {
                     ? "bg-[var(--tv-accent)] text-white"
                     : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)]"
                 }`}
-                title="显示夜盘 + 盘前 + 盘中 + 盘后（23/5 全时段）"
               >
                 ETH 23×5
               </button>
@@ -151,7 +324,6 @@ export function TopToolbar() {
                     ? "bg-[var(--tv-accent)] text-white"
                     : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)]"
                 }`}
-                title="仅显示美股常规交易时段 09:30–16:00 ET"
               >
                 RTH 常规
               </button>
@@ -164,14 +336,12 @@ export function TopToolbar() {
                   ? "border-[var(--tv-accent)] text-[var(--tv-accent)] bg-[#2962ff1a]"
                   : "border-[var(--tv-border)] text-[var(--tv-text-muted)]"
               }`}
-              title="切换夜盘/盘前/盘后背景色带"
             >
               时段着色
             </button>
           </>
         )}
 
-        {/* 时区切换 */}
         <div className="flex items-center gap-1 px-1.5 py-1 rounded hover:bg-[var(--tv-panel-hover)]">
           <Clock className="w-3.5 h-3.5 text-[var(--tv-text-muted)]" />
           <select
@@ -191,26 +361,23 @@ export function TopToolbar() {
           </select>
         </div>
 
-        {/* 红绿配色切换 */}
         <button
           onClick={toggleColorScheme}
           className="flex items-center gap-1 px-2 py-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"
-          title="切换国际(绿涨红跌) / 东亚(红涨绿跌)"
+          title="切换绿涨红跌 / 红涨绿跌"
         >
           <ArrowUpDown className="w-3.5 h-3.5" />
           <span>{colorScheme === "intl" ? "绿涨红跌" : "红涨绿跌"}</span>
         </button>
 
-        {/* 刷新按钮 */}
         <button
-          onClick={() => void loadChartData(true)}
+          onClick={() => void loadPaneData(pane.id, true)}
           className="p-1.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"
-          title="强制从 Yahoo 刷新最新数据"
+          title="刷新当前分屏最新数据"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${barsLoading ? "animate-spin text-[var(--tv-accent)]" : ""}`} />
         </button>
 
-        {/* 主题切换 */}
         <button
           onClick={toggleTheme}
           className="p-1.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"

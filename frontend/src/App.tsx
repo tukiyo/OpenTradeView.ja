@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { ChartContainer } from "./chart/ChartContainer";
+import { MultiChartGrid } from "./chart/MultiChartGrid";
 import { BottomStatusBar } from "./components/BottomStatusBar";
+import { DrawingPropertyBar } from "./components/DrawingPropertyBar";
 import { IndicatorModal } from "./components/IndicatorModal";
 import { LeftDrawingBar } from "./components/LeftDrawingBar";
 import { PasswordGate } from "./components/PasswordGate";
@@ -8,21 +9,21 @@ import { RightWatchlistPanel } from "./components/RightWatchlistPanel";
 import { SymbolSearchModal } from "./components/SymbolSearchModal";
 import { TopToolbar } from "./components/TopToolbar";
 import { createQuoteSocket } from "./services/api";
-import { useAppStore } from "./store/useAppStore";
+import { useActivePane, useAppStore } from "./store/useAppStore";
 import type { Bar } from "./types/market";
 
 export default function App() {
+  const activePane = useActivePane();
   const {
     authChecked,
     authRequired,
     authenticated,
-    symbol,
-    interval,
+    panes,
     watchlist,
     selectedDrawingId,
     checkAuth,
     loadWatchlist,
-    loadChartData,
+    bootstrapDefaultLayout,
     upsertQuote,
     upsertLiveBar,
     setSearchModalOpen,
@@ -38,10 +39,10 @@ export default function App() {
     if (!authChecked) return;
     if (authRequired && !authenticated) return;
     void loadWatchlist();
-    void loadChartData(false);
-  }, [authChecked, authRequired, authenticated, loadWatchlist, loadChartData]);
+    void bootstrapDefaultLayout();
+  }, [authChecked, authRequired, authenticated, loadWatchlist, bootstrapDefaultLayout]);
 
-  // WebSocket 实时订阅自选列表与当前激活图表
+  // WebSocket 实时订阅自选列表与所有可见分屏标的
   useEffect(() => {
     if (!authChecked || (authRequired && !authenticated)) return;
     const sock = createQuoteSocket((msg) => {
@@ -52,12 +53,12 @@ export default function App() {
       }
     });
 
-    const symbols = watchlist.map((w) => w.symbol);
-    sock.subscribe(symbols, symbol, interval);
+    const symbols = Array.from(new Set([...watchlist.map((w) => w.symbol), ...panes.map((p) => p.symbol)]));
+    sock.subscribe(symbols, activePane.symbol, activePane.interval);
     return () => sock.close();
-  }, [authChecked, authRequired, authenticated, watchlist, symbol, interval, upsertQuote, upsertLiveBar]);
+  }, [authChecked, authRequired, authenticated, watchlist, panes, activePane.symbol, activePane.interval, upsertQuote, upsertLiveBar]);
 
-  // 全局快捷键：Cmd/Ctrl+K 或 / 打开搜索，Esc 取消画线，Delete 删除选中画线
+  // 全局快捷键
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -101,9 +102,12 @@ export default function App() {
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--tv-bg)] text-[var(--tv-text)]">
       <TopToolbar />
-      <main className="flex-1 min-h-0 flex overflow-hidden">
+      <main className="relative flex-1 min-h-0 flex overflow-hidden">
         <LeftDrawingBar />
-        <ChartContainer />
+        <div className="relative flex-1 min-w-0 h-full flex">
+          <MultiChartGrid />
+          <DrawingPropertyBar />
+        </div>
         <RightWatchlistPanel />
       </main>
       <BottomStatusBar />

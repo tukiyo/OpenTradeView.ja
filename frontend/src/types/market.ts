@@ -5,7 +5,37 @@ export type ChartStyle = "candles" | "hollow" | "heikin_ashi" | "line" | "area";
 export type TimezoneMode = "America/New_York" | "Asia/Shanghai" | "local";
 export type ThemeMode = "dark" | "light";
 export type ColorScheme = "intl" | "cn"; // intl: 绿涨红跌; cn: 红涨绿跌
-export type DrawingTool = "crosshair" | "trend_line" | "horizontal_line";
+
+export type PersistableDrawingTool =
+  | "trend_line"
+  | "ray"
+  | "horizontal_line"
+  | "vertical_line"
+  | "parallel_channel"
+  | "fib_retracement"
+  | "fib_extension"
+  | "gann_box"
+  | "rectangle"
+  | "path"
+  | "text_note"
+  | "long_position"
+  | "short_position"
+  | "frvp"
+  | "anchored_vwap"
+  | "elliott_wave"
+  | "harmonic_xabcd";
+
+export type DrawingTool = "crosshair" | "measure" | PersistableDrawingTool;
+export type MagnetMode = "off" | "weak" | "strong";
+
+export type SplitMode = "1" | "2h" | "2v" | "3" | "4" | "6" | "8";
+
+export interface SyncOptions {
+  symbol: boolean;
+  interval: boolean;
+  crosshair: boolean;
+  timeRange: boolean;
+}
 
 export type SessionType =
   | "overnight"
@@ -107,18 +137,63 @@ export interface DrawingPoint {
   price: number;
 }
 
+export interface DrawingStyle {
+  color?: string;
+  lineWidth?: number;
+  lineStyle?: "solid" | "dashed" | "dotted";
+  fillColor?: string;
+  text?: string;
+  fontSize?: number;
+  extendRight?: boolean;
+}
+
 export interface DrawingObject {
   id: string;
   symbol: string;
   layout_id: string;
-  tool_type: "horizontal_line" | "trend_line";
+  tool_type: PersistableDrawingTool;
   points: DrawingPoint[];
-  style: {
-    color?: string;
-    lineWidth?: number;
-  };
+  style: DrawingStyle;
   locked: boolean;
   visible: boolean;
   created_at: number;
+  updated_at: number;
+}
+
+export interface ChartPaneState {
+  id: string;
+  symbol: string;
+  interval: Interval;
+  sessionMode: SessionMode;
+  chartStyle: ChartStyle;
+  indicators: IndicatorConfig[];
+  bars: Bar[];
+  barsLoading: boolean;
+  barsError: string | null;
+  cacheHit: boolean;
+  marketType: string;
+  drawings: DrawingObject[];
+}
+
+export interface SerializedPaneConfig {
+  id: string;
+  symbol: string;
+  interval: Interval;
+  sessionMode: SessionMode;
+  chartStyle: ChartStyle;
+  indicators: IndicatorConfig[];
+}
+
+export interface LayoutConfig {
+  splitMode: SplitMode;
+  syncOptions: SyncOptions;
+  activePaneId: string;
+  panes: SerializedPaneConfig[];
+}
+
+export interface LayoutRecord {
+  id: string;
+  name: string;
+  config: LayoutConfig;
   updated_at: number;
 }

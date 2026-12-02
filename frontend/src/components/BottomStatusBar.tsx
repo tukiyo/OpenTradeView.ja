@@ -1,10 +1,12 @@
 import { Bell, Code2, Database, FlaskConical, ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
-import { useAppStore } from "../store/useAppStore";
+import { useActivePane, useAppStore } from "../store/useAppStore";
 
 export function BottomStatusBar() {
-  const { timezone, bottomDrawerOpen, bottomTab, setBottomDrawer, cacheHit } = useAppStore();
+  const pane = useActivePane();
+  const { timezone, bottomDrawerOpen, bottomTab, setBottomDrawer } = useAppStore();
+  const cacheHit = pane.cacheHit;
   const [clock, setClock] = useState("");
   const [cacheStats, setCacheStats] = useState<{ total_bars: number; symbols_cached: number } | null>(null);
 

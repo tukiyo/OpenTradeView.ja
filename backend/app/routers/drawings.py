@@ -103,6 +103,22 @@ def update_drawing(request: Request, drawing_id: str, payload: DrawingUpdateRequ
     return _row_to_drawing(row)
 
 
+@router.delete("")
+def clear_drawings(
+    request: Request,
+    symbol: str = Query(..., min_length=1, max_length=32),
+    layout_id: str = Query(default="default", max_length=64),
+):
+    db_path = request.app.state.db_path
+    sym = symbol.strip().upper()
+    with get_db(db_path) as conn:
+        cur = conn.execute(
+            "DELETE FROM drawings WHERE symbol = ? AND layout_id = ?",
+            (sym, layout_id),
+        )
+    return {"deleted_count": int(cur.rowcount)}
+
+
 @router.delete("/{drawing_id}")
 def delete_drawing(request: Request, drawing_id: str):
     db_path = request.app.state.db_path
