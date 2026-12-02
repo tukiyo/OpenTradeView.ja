@@ -3,10 +3,12 @@ import {
   ArrowUpDown,
   BarChart2,
   Bookmark,
+  Calendar,
   Clock,
   LayoutGrid,
   Moon,
   RefreshCw,
+  Rewind,
   Save,
   Search,
   Sun,
@@ -59,9 +61,14 @@ export function TopToolbar() {
     timezone,
     theme,
     colorScheme,
+    showEventMarkers,
+    replay,
     setInterval,
     setSessionMode,
     toggleSessionHighlight,
+    toggleEventMarkers,
+    startReplaySelection,
+    exitReplay,
     setChartStyle,
     setTimezone,
     toggleTheme,
@@ -147,6 +154,38 @@ export function TopToolbar() {
         >
           <Activity className="w-3.5 h-3.5 text-[var(--tv-accent)]" />
           <span>技术指标</span>
+        </button>
+
+        <button
+          onClick={() => {
+            if (replay.active || replay.selectingCutPoint) {
+              exitReplay();
+            } else {
+              startReplaySelection();
+            }
+          }}
+          className={`flex items-center gap-1 px-2.5 py-1 rounded cursor-pointer shrink-0 transition ${
+            replay.active || replay.selectingCutPoint
+              ? "bg-[var(--tv-accent)] text-white font-medium"
+              : "hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)]"
+          }`}
+          title="Bar Replay K 线回放模拟交易"
+        >
+          <Rewind className="w-3.5 h-3.5" />
+          <span>回放</span>
+        </button>
+
+        <button
+          onClick={toggleEventMarkers}
+          className={`flex items-center gap-1 px-2 py-1 rounded border cursor-pointer shrink-0 transition ${
+            showEventMarkers
+              ? "border-[var(--tv-accent)] text-[var(--tv-accent)] bg-[#2962ff1a]"
+              : "border-[var(--tv-border)] text-[var(--tv-text-muted)]"
+          }`}
+          title="在图表底部显示财报(E)/分红(D)/拆股(S)事件徽章"
+        >
+          <Calendar className="w-3.5 h-3.5" />
+          <span>事件</span>
         </button>
       </div>
 

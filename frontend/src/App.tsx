@@ -5,6 +5,7 @@ import { DrawingPropertyBar } from "./components/DrawingPropertyBar";
 import { IndicatorModal } from "./components/IndicatorModal";
 import { LeftDrawingBar } from "./components/LeftDrawingBar";
 import { PasswordGate } from "./components/PasswordGate";
+import { ReplayControlBar } from "./components/ReplayControlBar";
 import { RightWatchlistPanel } from "./components/RightWatchlistPanel";
 import { SymbolSearchModal } from "./components/SymbolSearchModal";
 import { TopToolbar } from "./components/TopToolbar";
@@ -29,6 +30,7 @@ export default function App() {
     setSearchModalOpen,
     setActiveTool,
     deleteDrawing,
+    exitReplay,
   } = useAppStore();
 
   useEffect(() => {
@@ -94,6 +96,9 @@ export default function App() {
       if (e.key === "Escape") {
         setActiveTool("crosshair");
         setSearchModalOpen(false);
+        if (useAppStore.getState().replay.selectingCutPoint) {
+          exitReplay();
+        }
         return;
       }
       if (!inInput && (e.key === "Delete" || e.key === "Backspace") && selectedDrawingId) {
@@ -102,7 +107,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedDrawingId, setSearchModalOpen, setActiveTool, deleteDrawing]);
+  }, [selectedDrawingId, setSearchModalOpen, setActiveTool, deleteDrawing, exitReplay]);
 
   if (!authChecked) {
     return (
@@ -121,9 +126,12 @@ export default function App() {
       <TopToolbar />
       <main className="relative flex-1 min-h-0 flex overflow-hidden">
         <LeftDrawingBar />
-        <div className="relative flex-1 min-w-0 h-full flex">
-          <MultiChartGrid />
-          <DrawingPropertyBar />
+        <div className="relative flex-1 min-w-0 h-full flex flex-col">
+          <div className="relative flex-1 min-h-0 flex">
+            <MultiChartGrid />
+            <DrawingPropertyBar />
+          </div>
+          <ReplayControlBar />
         </div>
         <RightWatchlistPanel />
       </main>

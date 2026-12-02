@@ -1,9 +1,16 @@
 """可插拔行情数据源抽象接口。"""
 
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, Literal
 
-from app.models import BarModel, QuoteModel, SearchResultModel
+from app.models import (
+    AnalystRatingsModel,
+    BarModel,
+    FundamentalsResponse,
+    MarketEventModel,
+    QuoteModel,
+    SearchResultModel,
+)
 
 
 class MarketDataProvider(ABC):
@@ -24,3 +31,21 @@ class MarketDataProvider(ABC):
     @abstractmethod
     async def fetch_summary(self, symbol: str) -> dict[str, Any]:
         """拉取标的基本面与概况信息。"""
+
+    async def fetch_events(self, symbol: str) -> list[MarketEventModel]:
+        """拉取财报(E)/分红(D)/拆股(S)事件。"""
+        return []
+
+    async def fetch_fundamentals(
+        self, symbol: str, period_type: Literal["annual", "quarterly"] = "annual"
+    ) -> FundamentalsResponse:
+        """拉取财务三表、分析师评级与关联新闻。"""
+        return FundamentalsResponse(
+            symbol=symbol.strip().upper(),
+            period_type=period_type,
+            income=[],
+            balance=[],
+            cashflow=[],
+            ratings=AnalystRatingsModel(),
+            news=[],
+        )

@@ -1,5 +1,12 @@
 import { create } from "zustand";
 import { api } from "../services/api";
+import {
+  closeReplayPosition,
+  createInitialReplayAccount,
+  evaluateBarStopTake,
+  openReplayPosition,
+  type ReplayAccountState,
+} from "../utils/replayEngine";
 import type {
   Bar,
   ChartPaneState,
@@ -8,11 +15,13 @@ import type {
   DrawingPoint,
   DrawingStyle,
   DrawingTool,
+  FundamentalsResponse,
   IndicatorConfig,
   Interval,
   LayoutConfig,
   LayoutRecord,
   MagnetMode,
+  MarketEvent,
   PersistableDrawingTool,
   Quote,
   SessionMode,
@@ -91,7 +100,24 @@ interface AppState {
   magnetMode: MagnetMode;
   allDrawingsVisible: boolean;
   selectedDrawingId: string | null;
-  rightPanelTab: "watchlist" | "objects";
+  rightPanelTab: "watchlist" | "fundamentals" | "objects";
+
+  showEventMarkers: boolean;
+  eventsBySymbol: Record<string, MarketEvent[]>;
+  fundamentals: FundamentalsResponse | null;
+  fundamentalsPeriod: "annual" | "quarterly";
+  fundamentalsLoading: boolean;
+  fundamentalsError: string | null;
+
+  replay: {
+    active: boolean;
+    selectingCutPoint: boolean;
+    paneId: string | null;
+    cutoffIndex: number | null;
+    playing: boolean;
+    speed: 1 | 2 | 5 | 10;
+    account: ReplayAccountState;
+  };
 
   watchlist: WatchlistItem[];
   quotes: Record<string, Quote>;
@@ -110,7 +136,23 @@ interface AppState {
   setActivePane: (paneId: string) => void;
   setSplitMode: (mode: SplitMode) => void;
   setSyncOption: (key: keyof SyncOptions, value: boolean) => void;
-  setRightPanelTab: (tab: "watchlist" | "objects") => void;
+  setRightPanelTab: (tab: "watchlist" | "fundamentals" | "objects") => void;
+
+  toggleEventMarkers: () => void;
+  loadEvents: (symbol: string) => Promise<void>;
+  loadFundamentals: (symbol?: string, periodType?: "annual" | "quarterly") => Promise<void>;
+  setFundamentalsPeriod: (period: "annual" | "quarterly") => void;
+
+  startReplaySelection: () => void;
+  enterReplayAtIndex: (paneId: string, index: number) => void;
+  stepReplay: () => void;
+  toggleReplayPlay: () => void;
+  setReplaySpeed: (speed: 1 | 2 | 5 | 10) => void;
+  setReplayCutoffIndex: (index: number) => void;
+  exitReplay: () => void;
+  replayPlaceOrder: (side: "long" | "short", qty: number, slPct?: number, tpPct?: number) => void;
+  replayClosePosition: () => void;
+  resetReplayAccount: () => void;
 
   setSymbol: (symbol: string, targetPaneId?: string) => void;
   setInterval: (interval: Interval, targetPaneId?: string) => void;
@@ -185,6 +227,23 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectedDrawingId: null,
   rightPanelTab: "watchlist",
 
+  showEventMarkers: true,
+  eventsBySymbol: {},
+  fundamentals: null,
+  fundamentalsPeriod: "annual",
+  fundamentalsLoading: false,
+  fundamentalsError: null,
+
+  replay: {
+    active: false,
+    selectingCutPoint: false,
+    paneId: null,
+    cutoffIndex: null,
+    playing: false,
+    speed: 1,
+    account: createInitialReplayAccount(100000),
+  },
+
   watchlist: [],
   quotes: {},
   summary: null,
@@ -202,10 +261,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActivePane: (paneId) => {
     const pane = get().panes.find((p) => p.id === paneId);
     if (!pane || get().activePaneId === paneId) return;
+    if (get().replay.active && get().replay.paneId !== paneId) {
+      get().exitReplay();
+    }
     set({ activePaneId: paneId, selectedDrawingId: null });
     api.getSummary(pane.symbol).then((sum) => {
       if (get().activePaneId === paneId) set({ summary: sum });
     }).catch(() => undefined);
+    if (get().rightPanelTab === "fundamentals") {
+      void get().loadFundamentals(pane.symbol, get().fundamentalsPeriod);
+    }
   },
 
   setSplitMode: (mode) => {
@@ -243,14 +308,192 @@ export const useAppStore = create<AppState>((set, get) => ({
       syncOptions: { ...s.syncOptions, [key]: value },
     })),
 
-  setRightPanelTab: (rightPanelTab) => set({ rightPanelTab }),
+  setRightPanelTab: (rightPanelTab) => {
+    set({ rightPanelTab });
+    if (rightPanelTab === "fundamentals") {
+      const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+      if (pane) {
+        void get().loadFundamentals(pane.symbol, get().fundamentalsPeriod);
+      }
+    }
+  },
+
+  toggleEventMarkers: () => set((s) => ({ showEventMarkers: !s.showEventMarkers })),
+
+  loadEvents: async (symbol) => {
+    const clean = symbol.trim().toUpperCase();
+    if (!clean) return;
+    try {
+      const events = await api.getEvents(clean);
+      set((s) => ({
+        eventsBySymbol: { ...s.eventsBySymbol, [clean]: events },
+      }));
+    } catch {
+      // 公司事件拉取失败不阻塞主图看盘
+    }
+  },
+
+  loadFundamentals: async (symbol, periodType) => {
+    const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+    const targetSymbol = (symbol || pane?.symbol || "").trim().toUpperCase();
+    if (!targetSymbol) return;
+    const targetPeriod = periodType ?? get().fundamentalsPeriod;
+    set({ fundamentalsLoading: true, fundamentalsError: null });
+    try {
+      const data = await api.getFundamentals(targetSymbol, targetPeriod);
+      const currentPane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+      if (currentPane?.symbol === targetSymbol && get().fundamentalsPeriod === targetPeriod) {
+        set({ fundamentals: data, fundamentalsLoading: false });
+      } else {
+        set({ fundamentalsLoading: false });
+      }
+    } catch (err) {
+      set({
+        fundamentalsLoading: false,
+        fundamentalsError: err instanceof Error ? err.message : "加载财务数据失败",
+      });
+    }
+  },
+
+  setFundamentalsPeriod: (fundamentalsPeriod) => {
+    set({ fundamentalsPeriod });
+    const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+    if (pane) {
+      void get().loadFundamentals(pane.symbol, fundamentalsPeriod);
+    }
+  },
+
+  startReplaySelection: () => {
+    const pid = get().activePaneId;
+    set((s) => ({
+      activeTool: "crosshair",
+      replay: {
+        ...s.replay,
+        active: false,
+        selectingCutPoint: true,
+        paneId: pid,
+        playing: false,
+      },
+    }));
+  },
+
+  enterReplayAtIndex: (paneId, index) => {
+    const pane = get().panes.find((p) => p.id === paneId);
+    if (!pane || pane.bars.length === 0) return;
+    const clamped = Math.max(0, Math.min(index, pane.bars.length - 1));
+    set((s) => ({
+      activeTool: "crosshair",
+      replay: {
+        ...s.replay,
+        active: true,
+        selectingCutPoint: false,
+        paneId,
+        cutoffIndex: clamped,
+        playing: false,
+        account: createInitialReplayAccount(100000),
+      },
+    }));
+  },
+
+  stepReplay: () => {
+    const { replay, panes } = get();
+    if (!replay.active || !replay.paneId || replay.cutoffIndex === null) return;
+    const pane = panes.find((p) => p.id === replay.paneId);
+    if (!pane || pane.bars.length === 0) return;
+    if (replay.cutoffIndex >= pane.bars.length - 1) {
+      set((s) => ({ replay: { ...s.replay, playing: false } }));
+      return;
+    }
+    const nextIdx = replay.cutoffIndex + 1;
+    const nextBar = pane.bars[nextIdx];
+    const nextAccount = evaluateBarStopTake(replay.account, nextBar);
+    const reachedEnd = nextIdx >= pane.bars.length - 1;
+    set((s) => ({
+      replay: {
+        ...s.replay,
+        cutoffIndex: nextIdx,
+        playing: reachedEnd ? false : s.replay.playing,
+        account: nextAccount,
+      },
+    }));
+  },
+
+  toggleReplayPlay: () =>
+    set((s) => {
+      if (!s.replay.active) return s;
+      return { replay: { ...s.replay, playing: !s.replay.playing } };
+    }),
+
+  setReplaySpeed: (speed) =>
+    set((s) => ({
+      replay: { ...s.replay, speed },
+    })),
+
+  setReplayCutoffIndex: (index) => {
+    const { replay, panes } = get();
+    if (!replay.paneId) return;
+    const pane = panes.find((p) => p.id === replay.paneId);
+    if (!pane || pane.bars.length === 0) return;
+    const clamped = Math.max(0, Math.min(index, pane.bars.length - 1));
+    set((s) => ({
+      replay: {
+        ...s.replay,
+        cutoffIndex: clamped,
+        playing: false,
+      },
+    }));
+  },
+
+  exitReplay: () =>
+    set((s) => ({
+      replay: {
+        ...s.replay,
+        active: false,
+        selectingCutPoint: false,
+        paneId: null,
+        cutoffIndex: null,
+        playing: false,
+      },
+    })),
+
+  replayPlaceOrder: (side, qty, slPct, tpPct) => {
+    const { replay, panes } = get();
+    if (!replay.active || !replay.paneId || replay.cutoffIndex === null) return;
+    const pane = panes.find((p) => p.id === replay.paneId);
+    const curBar = pane?.bars[replay.cutoffIndex];
+    if (!curBar) return;
+    const nextAccount = openReplayPosition(replay.account, side, qty, curBar, slPct, tpPct);
+    set((s) => ({ replay: { ...s.replay, account: nextAccount } }));
+  },
+
+  replayClosePosition: () => {
+    const { replay, panes } = get();
+    if (!replay.active || !replay.paneId || replay.cutoffIndex === null) return;
+    const pane = panes.find((p) => p.id === replay.paneId);
+    const curBar = pane?.bars[replay.cutoffIndex];
+    if (!curBar) return;
+    const nextAccount = closeReplayPosition(replay.account, curBar);
+    set((s) => ({ replay: { ...s.replay, account: nextAccount } }));
+  },
+
+  resetReplayAccount: () =>
+    set((s) => ({
+      replay: {
+        ...s.replay,
+        account: createInitialReplayAccount(100000),
+      },
+    })),
 
   setSymbol: (symbol, targetPaneId) => {
     const clean = symbol.trim().toUpperCase();
     if (!clean) return;
-    const { syncOptions, activePaneId, panes } = get();
+    const { syncOptions, activePaneId, panes, replay } = get();
     const pid = targetPaneId ?? activePaneId;
     const affectedIds = syncOptions.symbol ? panes.map((p) => p.id) : [pid];
+
+    if (replay.paneId && affectedIds.includes(replay.paneId)) {
+      get().exitReplay();
+    }
 
     set({
       panes: panes.map((p) => (affectedIds.includes(p.id) ? { ...p, symbol: clean } : p)),
@@ -259,12 +502,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     for (const id of affectedIds) {
       void get().loadPaneData(id, false);
     }
+    if (get().rightPanelTab === "fundamentals") {
+      void get().loadFundamentals(clean, get().fundamentalsPeriod);
+    }
   },
 
   setInterval: (interval, targetPaneId) => {
-    const { syncOptions, activePaneId, panes } = get();
+    const { syncOptions, activePaneId, panes, replay } = get();
     const pid = targetPaneId ?? activePaneId;
     const affectedIds = syncOptions.interval ? panes.map((p) => p.id) : [pid];
+
+    if (replay.paneId && affectedIds.includes(replay.paneId)) {
+      get().exitReplay();
+    }
 
     set({
       panes: panes.map((p) => (affectedIds.includes(p.id) ? { ...p, interval } : p)),
@@ -387,6 +637,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         api.getSummary(symbol).then((sum) => {
           if (get().activePaneId === paneId) set({ summary: sum });
         }).catch(() => undefined);
+      }
+      if (!get().eventsBySymbol[symbol]) {
+        void get().loadEvents(symbol);
       }
     } catch (err) {
       set((s) => ({

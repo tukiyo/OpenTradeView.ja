@@ -126,3 +126,47 @@ class LayoutModel(BaseModel):
 class LayoutSaveRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
     config: dict[str, Any]
+
+
+class MarketEventModel(BaseModel):
+    ts: int
+    date: str
+    event_type: Literal["E", "D", "S"]
+    title: str
+    detail: str = ""
+    value: float | None = None
+
+
+class FinancialPeriodModel(BaseModel):
+    period: str
+    metrics: dict[str, float | None]
+
+
+class AnalystRatingsModel(BaseModel):
+    strong_buy: int = 0
+    buy: int = 0
+    hold: int = 0
+    sell: int = 0
+    strong_sell: int = 0
+    target_mean: float | None = None
+    target_high: float | None = None
+    target_low: float | None = None
+    recommendation: str = ""
+
+
+class NewsItemModel(BaseModel):
+    title: str
+    publisher: str = ""
+    link: str = ""
+    published_at: int = 0
+    summary: str = ""
+
+
+class FundamentalsResponse(BaseModel):
+    symbol: str
+    period_type: Literal["annual", "quarterly"]
+    income: list[FinancialPeriodModel]
+    balance: list[FinancialPeriodModel]
+    cashflow: list[FinancialPeriodModel]
+    ratings: AnalystRatingsModel
+    news: list[NewsItemModel]

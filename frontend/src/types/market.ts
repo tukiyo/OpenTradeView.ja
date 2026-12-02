@@ -197,3 +197,47 @@ export interface LayoutRecord {
   config: LayoutConfig;
   updated_at: number;
 }
+
+export interface MarketEvent {
+  ts: number;
+  date: string;
+  event_type: "E" | "D" | "S";
+  title: string;
+  detail: string;
+  value: number | null;
+}
+
+export interface FinancialPeriod {
+  period: string;
+  metrics: Record<string, number | null>;
+}
+
+export interface AnalystRatings {
+  strong_buy: number;
+  buy: number;
+  hold: number;
+  sell: number;
+  strong_sell: number;
+  target_mean: number | null;
+  target_high: number | null;
+  target_low: number | null;
+  recommendation: string;
+}
+
+export interface NewsItem {
+  title: string;
+  publisher: string;
+  link: string;
+  published_at: number;
+  summary: string;
+}
+
+export interface FundamentalsResponse {
+  symbol: string;
+  period_type: "annual" | "quarterly";
+  income: FinancialPeriod[];
+  balance: FinancialPeriod[];
+  cashflow: FinancialPeriod[];
+  ratings: AnalystRatings;
+  news: NewsItem[];
+}

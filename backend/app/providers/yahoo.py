@@ -8,14 +8,25 @@
 """
 
 import asyncio
+import math
 import time
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Literal
 
 import httpx
 import pandas as pd
 import yfinance as yf
 
-from app.models import BarModel, QuoteModel, SearchResultModel
+from app.models import (
+    AnalystRatingsModel,
+    BarModel,
+    FinancialPeriodModel,
+    FundamentalsResponse,
+    MarketEventModel,
+    NewsItemModel,
+    QuoteModel,
+    SearchResultModel,
+)
 from app.providers.base import MarketDataProvider
 from app.sessions import classify_bar_session, detect_market_type, get_current_market_status
 
@@ -97,6 +108,8 @@ class YahooProvider(MarketDataProvider):
         self._sem = asyncio.Semaphore(max_concurrency)
         self._summary_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._search_cache: dict[str, tuple[float, list[SearchResultModel]]] = {}
+        self._events_cache: dict[str, tuple[float, list[MarketEventModel]]] = {}
+        self._fundamentals_cache: dict[str, tuple[float, FundamentalsResponse]] = {}
 
     async def fetch_bars(self, symbol: str, interval: str, period: str | None = None) -> list[BarModel]:
         sym = symbol.strip().upper()
@@ -292,3 +305,275 @@ class YahooProvider(MarketDataProvider):
             summary = await asyncio.to_thread(_sync_summary)
         self._summary_cache[sym] = (time.time(), summary)
         return summary
+
+    @staticmethod
+    def _safe_float(val: Any) -> float | None:
+        if val is None:
+            return None
+        try:
+            f = float(val)
+            return f if math.isfinite(f) else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _extract_statement_periods(df: Any, field_aliases: dict[str, list[str]], limit: int = 6) -> list[FinancialPeriodModel]:
+        if df is None or getattr(df, "empty", True):
+            return []
+        cols = list(df.columns)[:limit]
+        # 按时间升序排列便于图表从左到右展示
+        cols = sorted(cols, key=lambda c: str(c))
+        periods: list[FinancialPeriodModel] = []
+        index_lookup = {str(idx).strip().lower(): idx for idx in df.index}
+
+        for col in cols:
+            period_label = col.strftime("%Y-%m-%d") if hasattr(col, "strftime") else str(col)[:10]
+            metrics: dict[str, float | None] = {}
+            for key, aliases in field_aliases.items():
+                val = None
+                for alias in aliases:
+                    matched_idx = index_lookup.get(alias.lower())
+                    if matched_idx is not None:
+                        val = YahooProvider._safe_float(df.loc[matched_idx, col])
+                        if val is not None:
+                            break
+                metrics[key] = val
+            periods.append(FinancialPeriodModel(period=period_label, metrics=metrics))
+        return periods
+
+    async def fetch_events(self, symbol: str) -> list[MarketEventModel]:
+        sym = symbol.strip().upper()
+        cached = self._events_cache.get(sym)
+        if cached and time.time() - cached[0] < 1800:
+            return cached[1]
+
+        def _sync_events() -> list[MarketEventModel]:
+            ticker = yf.Ticker(sym)
+            events: list[MarketEventModel] = []
+
+            # 1. 分红 (D)
+            try:
+                divs = ticker.dividends
+                if divs is not None and not divs.empty:
+                    for ts_pd, val in divs.tail(30).items():
+                        v = self._safe_float(val)
+                        if v is None or v <= 0:
+                            continue
+                        dt = ts_pd.tz_localize("UTC") if ts_pd.tzinfo is None else ts_pd.tz_convert("UTC")
+                        events.append(
+                            MarketEventModel(
+                                ts=int(dt.timestamp()),
+                                date=dt.strftime("%Y-%m-%d"),
+                                event_type="D",
+                                title=f"分红 ${v:.3f}",
+                                detail=f"每股现金分红 ${v:.4f}",
+                                value=v,
+                            )
+                        )
+            except Exception:
+                pass
+
+            # 2. 拆股 (S)
+            try:
+                splits = ticker.splits
+                if splits is not None and not splits.empty:
+                    for ts_pd, val in splits.tail(20).items():
+                        v = self._safe_float(val)
+                        if v is None or v <= 0:
+                            continue
+                        dt = ts_pd.tz_localize("UTC") if ts_pd.tzinfo is None else ts_pd.tz_convert("UTC")
+                        events.append(
+                            MarketEventModel(
+                                ts=int(dt.timestamp()),
+                                date=dt.strftime("%Y-%m-%d"),
+                                event_type="S",
+                                title=f"拆股 {v:g}:1",
+                                detail=f"股票拆分比例 {v:g}:1",
+                                value=v,
+                            )
+                        )
+            except Exception:
+                pass
+
+            # 3. 财报 (E)
+            try:
+                earn = ticker.earnings_dates
+                if earn is not None and not earn.empty:
+                    for ts_pd, row in earn.head(16).iterrows():
+                        dt = ts_pd.tz_localize("UTC") if ts_pd.tzinfo is None else ts_pd.tz_convert("UTC")
+                        eps_est = self._safe_float(row.get("EPS Estimate"))
+                        eps_rep = self._safe_float(row.get("Reported EPS"))
+                        surp = self._safe_float(row.get("Surprise(%)"))
+                        parts = []
+                        if eps_est is not None:
+                            parts.append(f"预期 EPS: {eps_est:.2f}")
+                        if eps_rep is not None:
+                            parts.append(f"实际 EPS: {eps_rep:.2f}")
+                        if surp is not None:
+                            parts.append(f"超预期: {surp:+.2f}%")
+                        title = f"财报 EPS {eps_rep:.2f}" if eps_rep is not None else "财报发布"
+                        events.append(
+                            MarketEventModel(
+                                ts=int(dt.timestamp()),
+                                date=dt.strftime("%Y-%m-%d"),
+                                event_type="E",
+                                title=title,
+                                detail=" | ".join(parts) if parts else "季度财务报告",
+                                value=eps_rep if eps_rep is not None else eps_est,
+                            )
+                        )
+            except Exception:
+                pass
+
+            events.sort(key=lambda e: e.ts)
+            return events
+
+        async with self._sem:
+            events = await asyncio.to_thread(_sync_events)
+        self._events_cache[sym] = (time.time(), events)
+        return events
+
+    async def fetch_fundamentals(
+        self, symbol: str, period_type: Literal["annual", "quarterly"] = "annual"
+    ) -> FundamentalsResponse:
+        sym = symbol.strip().upper()
+        cache_key = f"{sym}:{period_type}"
+        cached = self._fundamentals_cache.get(cache_key)
+        if cached and time.time() - cached[0] < 3600:
+            return cached[1]
+
+        def _sync_fundamentals() -> FundamentalsResponse:
+            ticker = yf.Ticker(sym)
+            market_type = detect_market_type(sym)
+            income_periods: list[FinancialPeriodModel] = []
+            balance_periods: list[FinancialPeriodModel] = []
+            cashflow_periods: list[FinancialPeriodModel] = []
+            ratings = AnalystRatingsModel()
+            news_items: list[NewsItemModel] = []
+
+            if market_type == "us_equity":
+                income_aliases = {
+                    "revenue": ["Total Revenue", "Operating Revenue"],
+                    "gross_profit": ["Gross Profit"],
+                    "operating_income": ["Operating Income", "EBIT"],
+                    "net_income": ["Net Income", "Net Income Common Stockholders"],
+                    "eps": ["Diluted EPS", "Basic EPS"],
+                }
+                balance_aliases = {
+                    "total_assets": ["Total Assets"],
+                    "total_liabilities": ["Total Liabilities Net Minority Interest", "Total Debt"],
+                    "equity": ["Stockholders Equity", "Common Stock Equity"],
+                    "cash": ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"],
+                    "total_debt": ["Total Debt", "Long Term Debt"],
+                }
+                cashflow_aliases = {
+                    "operating_cf": ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"],
+                    "investing_cf": ["Investing Cash Flow"],
+                    "financing_cf": ["Financing Cash Flow"],
+                    "free_cf": ["Free Cash Flow"],
+                }
+                try:
+                    inc_df = ticker.quarterly_income_stmt if period_type == "quarterly" else ticker.income_stmt
+                    income_periods = self._extract_statement_periods(inc_df, income_aliases)
+                except Exception:
+                    pass
+                try:
+                    bal_df = ticker.quarterly_balance_sheet if period_type == "quarterly" else ticker.balance_sheet
+                    balance_periods = self._extract_statement_periods(bal_df, balance_aliases)
+                except Exception:
+                    pass
+                try:
+                    cf_df = ticker.quarterly_cashflow if period_type == "quarterly" else ticker.cashflow
+                    cashflow_periods = self._extract_statement_periods(cf_df, cashflow_aliases)
+                except Exception:
+                    pass
+
+                # 分析师评级与目标价
+                try:
+                    rec = ticker.recommendations_summary
+                    if rec is not None and not rec.empty:
+                        row = rec.iloc[0]
+                        ratings.strong_buy = int(row.get("strongBuy", 0) or 0)
+                        ratings.buy = int(row.get("buy", 0) or 0)
+                        ratings.hold = int(row.get("hold", 0) or 0)
+                        ratings.sell = int(row.get("sell", 0) or 0)
+                        ratings.strong_sell = int(row.get("strongSell", 0) or 0)
+                except Exception:
+                    pass
+
+                try:
+                    targets = ticker.analyst_price_targets or {}
+                    ratings.target_mean = self._safe_float(targets.get("mean"))
+                    ratings.target_high = self._safe_float(targets.get("high"))
+                    ratings.target_low = self._safe_float(targets.get("low"))
+                except Exception:
+                    pass
+
+                try:
+                    info = ticker.info or {}
+                    ratings.recommendation = str(info.get("recommendationKey") or "")
+                    if ratings.target_mean is None:
+                        ratings.target_mean = self._safe_float(info.get("targetMeanPrice"))
+                    if ratings.target_high is None:
+                        ratings.target_high = self._safe_float(info.get("targetHighPrice"))
+                    if ratings.target_low is None:
+                        ratings.target_low = self._safe_float(info.get("targetLowPrice"))
+                except Exception:
+                    pass
+
+            # 关联新闻（兼容 yfinance 1.x content 嵌套结构与旧版结构）
+            try:
+                raw_news = ticker.news or []
+                for item in raw_news[:12]:
+                    content = item.get("content") if isinstance(item.get("content"), dict) else item
+                    title = str(content.get("title") or "").strip()
+                    if not title:
+                        continue
+                    pub_obj = content.get("provider")
+                    publisher = (
+                        str(pub_obj.get("displayName") or "")
+                        if isinstance(pub_obj, dict)
+                        else str(content.get("publisher") or "")
+                    )
+                    url_obj = content.get("canonicalUrl") or content.get("clickThroughUrl")
+                    link = (
+                        str(url_obj.get("url") or "")
+                        if isinstance(url_obj, dict)
+                        else str(content.get("link") or "")
+                    )
+                    pub_ts = 0
+                    pub_date = content.get("pubDate")
+                    if isinstance(pub_date, str) and pub_date:
+                        try:
+                            pub_ts = int(datetime.fromisoformat(pub_date.replace("Z", "+00:00")).timestamp())
+                        except Exception:
+                            pub_ts = 0
+                    elif content.get("providerPublishTime"):
+                        pub_ts = int(content.get("providerPublishTime") or 0)
+                    summary_txt = str(content.get("summary") or "")
+                    news_items.append(
+                        NewsItemModel(
+                            title=title,
+                            publisher=publisher,
+                            link=link,
+                            published_at=pub_ts,
+                            summary=summary_txt[:220],
+                        )
+                    )
+            except Exception:
+                pass
+
+            return FundamentalsResponse(
+                symbol=sym,
+                period_type=period_type,
+                income=income_periods,
+                balance=balance_periods,
+                cashflow=cashflow_periods,
+                ratings=ratings,
+                news=news_items,
+            )
+
+        async with self._sem:
+            res = await asyncio.to_thread(_sync_fundamentals)
+        self._fundamentals_cache[cache_key] = (time.time(), res)
+        return res

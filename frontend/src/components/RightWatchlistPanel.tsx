@@ -1,8 +1,9 @@
-import { Eye, EyeOff, Info, Layers, List, Lock, Plus, Trash2, Unlock, X } from "lucide-react";
+import { BarChart3, Eye, EyeOff, Info, Layers, List, Lock, Plus, Trash2, Unlock, X } from "lucide-react";
 import { useMemo } from "react";
 import { useActivePane, useAppStore } from "../store/useAppStore";
 import { DRAWING_TOOL_LABELS } from "../utils/drawingMath";
 import { formatPrice, formatVolume } from "../utils/time";
+import { FundamentalsPanel } from "./FundamentalsPanel";
 
 export function RightWatchlistPanel() {
   const pane = useActivePane();
@@ -48,31 +49,42 @@ export function RightWatchlistPanel() {
   };
 
   return (
-    <aside className="w-64 shrink-0 flex flex-col border-l border-[var(--tv-border)] bg-[var(--tv-panel)] overflow-hidden">
-      {/* 顶部双页签：自选观察列表 | 对象树 */}
+    <aside className="w-72 shrink-0 flex flex-col border-l border-[var(--tv-border)] bg-[var(--tv-panel)] overflow-hidden">
+      {/* 顶部三页签：自选列表 | 财务事件 | 对象树 */}
       <div className="h-9 px-2 flex items-center justify-between border-b border-[var(--tv-border)] shrink-0">
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           <button
             onClick={() => setRightPanelTab("watchlist")}
-            className={`flex items-center gap-1 px-2 py-1 rounded text-xs cursor-pointer transition ${
+            className={`flex items-center gap-1 px-1.5 py-1 rounded text-xs cursor-pointer transition ${
               rightPanelTab === "watchlist"
                 ? "bg-[var(--tv-panel-hover)] text-[var(--tv-text)] font-semibold"
                 : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)]"
             }`}
           >
             <List className="w-3.5 h-3.5" />
-            <span>自选列表</span>
+            <span>自选</span>
+          </button>
+          <button
+            onClick={() => setRightPanelTab("fundamentals")}
+            className={`flex items-center gap-1 px-1.5 py-1 rounded text-xs cursor-pointer transition ${
+              rightPanelTab === "fundamentals"
+                ? "bg-[var(--tv-panel-hover)] text-[var(--tv-text)] font-semibold"
+                : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)]"
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>财报</span>
           </button>
           <button
             onClick={() => setRightPanelTab("objects")}
-            className={`flex items-center gap-1 px-2 py-1 rounded text-xs cursor-pointer transition ${
+            className={`flex items-center gap-1 px-1.5 py-1 rounded text-xs cursor-pointer transition ${
               rightPanelTab === "objects"
                 ? "bg-[var(--tv-panel-hover)] text-[var(--tv-text)] font-semibold"
                 : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)]"
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>对象树 ({drawings.length})</span>
+            <span>对象 ({drawings.length})</span>
           </button>
         </div>
 
@@ -150,6 +162,8 @@ export function RightWatchlistPanel() {
             </div>
           ))}
         </div>
+      ) : rightPanelTab === "fundamentals" ? (
+        <FundamentalsPanel />
       ) : (
         <div className="flex-1 overflow-y-auto p-2 space-y-3">
           {/* 画线对象分组 */}

@@ -6,9 +6,12 @@ import {
   HistogramSeries,
   LineSeries,
   createChart,
+  createSeriesMarkers,
   type IChartApi,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type MouseEventParams,
+  type SeriesMarker,
   type SeriesType,
   type Time,
 } from "lightweight-charts";
@@ -27,6 +30,7 @@ import {
   calcVWAP,
   toHeikinAshi,
 } from "../utils/indicators";
+import { sliceReplayBars } from "../utils/replayEngine";
 import { formatPrice, formatUnixTime, formatVolume } from "../utils/time";
 import { chartSyncBus } from "./chartSyncBus";
 import { DrawingPrimitive } from "./DrawingPrimitive";
@@ -51,6 +55,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
+  const markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const extraSeriesRef = useRef<Array<ISeriesApi<SeriesType, Time>>>([]);
   const sessionPrimRef = useRef<SessionHighlightPrimitive>(new SessionHighlightPrimitive());
   const drawingPrimRef = useRef<DrawingPrimitive>(new DrawingPrimitive());
@@ -76,18 +81,27 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const magnetMode = useAppStore((s) => s.magnetMode);
   const allDrawingsVisible = useAppStore((s) => s.allDrawingsVisible);
   const selectedDrawingId = useAppStore((s) => s.selectedDrawingId);
+  const showEventMarkers = useAppStore((s) => s.showEventMarkers);
+  const eventsBySymbol = useAppStore((s) => s.eventsBySymbol);
+  const replay = useAppStore((s) => s.replay);
 
   const setActivePane = useAppStore((s) => s.setActivePane);
   const setActiveTool = useAppStore((s) => s.setActiveTool);
   const setSelectedDrawingId = useAppStore((s) => s.setSelectedDrawingId);
   const addDrawing = useAppStore((s) => s.addDrawing);
   const updateDrawing = useAppStore((s) => s.updateDrawing);
+  const enterReplayAtIndex = useAppStore((s) => s.enterReplayAtIndex);
 
   const [hoverBar, setHoverBar] = useState<Bar | null>(null);
   const [draftCount, setDraftCount] = useState(0);
 
   const isPaneActive = activePaneId === paneId;
-  const { symbol, interval, bars, barsLoading, barsError, chartStyle, indicators, drawings } = pane;
+  const { symbol, interval, bars: rawBars, barsLoading, barsError, chartStyle, indicators, drawings } = pane;
+  const isReplayPane = replay.active && replay.paneId === paneId && replay.cutoffIndex !== null;
+  const bars = useMemo(
+    () => (isReplayPane && replay.cutoffIndex !== null ? sliceReplayBars(rawBars, replay.cutoffIndex) : rawBars),
+    [rawBars, isReplayPane, replay.cutoffIndex]
+  );
   const upColor = colorScheme === "intl" ? "#26a69a" : "#ef5350";
   const downColor = colorScheme === "intl" ? "#ef5350" : "#26a69a";
 
@@ -303,6 +317,12 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
 
     if (mainSeriesRef.current) {
       try {
+        markersPluginRef.current?.detach();
+      } catch {
+        // ignore
+      }
+      markersPluginRef.current = null;
+      try {
         mainSeriesRef.current.detachPrimitive(sessionPrimRef.current);
         mainSeriesRef.current.detachPrimitive(drawingPrimRef.current);
         chart.removeSeries(mainSeriesRef.current);
@@ -355,6 +375,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
 
     mainSeries.attachPrimitive(sessionPrimRef.current);
     mainSeries.attachPrimitive(drawingPrimRef.current);
+    markersPluginRef.current = createSeriesMarkers(mainSeries, []);
     mainSeriesRef.current = mainSeries;
     chartSyncBus.updateSeries(paneId, mainSeries);
 
@@ -480,6 +501,113 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     });
   }, [drawings, bars, selectedDrawingId, allDrawingsVisible, activeTool]);
 
+  // 5. 统一合并 E/D/S 事件徽章与回放交易信号标记（必须严格按 time 升序）
+  useEffect(() => {
+    const plugin = markersPluginRef.current;
+    if (!plugin) return;
+    if (bars.length === 0) {
+      plugin.setMarkers([]);
+      return;
+    }
+
+    const markers: SeriesMarker<Time>[] = [];
+    const firstTs = bars[0].ts;
+    const lastTs = bars[bars.length - 1].ts;
+
+    const findNearestBarTs = (targetTs: number, maxDistSec: number): number | null => {
+      let lo = 0;
+      let hi = bars.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (bars[mid].ts < targetTs) lo = mid + 1;
+        else hi = mid;
+      }
+      let bestIdx = lo;
+      if (lo > 0 && Math.abs(bars[lo - 1].ts - targetTs) < Math.abs(bars[lo].ts - targetTs)) {
+        bestIdx = lo - 1;
+      }
+      const dist = Math.abs(bars[bestIdx].ts - targetTs);
+      return dist <= maxDistSec ? bars[bestIdx].ts : null;
+    };
+
+    if (showEventMarkers) {
+      const symbolEvents = eventsBySymbol[symbol] ?? [];
+      const maxDist = ["1d", "1wk", "1mo"].includes(interval) ? 86400 * 10 : 86400 * 2;
+      const seen = new Set<string>();
+      for (const ev of symbolEvents) {
+        if (ev.ts < firstTs - maxDist || ev.ts > lastTs + maxDist) continue;
+        const matchedTs = findNearestBarTs(ev.ts, maxDist);
+        if (matchedTs === null) continue;
+        const dedupeKey = `${matchedTs}-${ev.event_type}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        if (ev.event_type === "E") {
+          markers.push({
+            time: matchedTs as Time,
+            position: "belowBar",
+            shape: "circle",
+            color: "#3b82f6",
+            text: ev.value !== null ? `E(${ev.value.toFixed(2)})` : "E",
+          });
+        } else if (ev.event_type === "D") {
+          markers.push({
+            time: matchedTs as Time,
+            position: "belowBar",
+            shape: "square",
+            color: "#26a69a",
+            text: ev.value !== null ? `D(${ev.value.toFixed(2)})` : "D",
+          });
+        } else {
+          markers.push({
+            time: matchedTs as Time,
+            position: "belowBar",
+            shape: "arrowUp",
+            color: "#f59e0b",
+            text: "S",
+          });
+        }
+      }
+    }
+
+    if (isReplayPane) {
+      for (const tr of replay.account.trades) {
+        if (tr.entryTime >= firstTs && tr.entryTime <= lastTs) {
+          markers.push({
+            time: tr.entryTime as Time,
+            position: tr.side === "long" ? "belowBar" : "aboveBar",
+            shape: tr.side === "long" ? "arrowUp" : "arrowDown",
+            color: tr.side === "long" ? "#26a69a" : "#ef5350",
+            text: tr.side === "long" ? "买" : "空",
+          });
+        }
+        if (tr.exitTime >= firstTs && tr.exitTime <= lastTs) {
+          markers.push({
+            time: tr.exitTime as Time,
+            position: tr.side === "long" ? "aboveBar" : "belowBar",
+            shape: tr.side === "long" ? "arrowDown" : "arrowUp",
+            color: tr.pnl >= 0 ? "#26a69a" : "#f59e0b",
+            text: tr.reason === "tp" ? "止盈" : tr.reason === "sl" ? "止损" : "平",
+          });
+        }
+      }
+      if (replay.account.position) {
+        const p = replay.account.position;
+        if (p.entryTime >= firstTs && p.entryTime <= lastTs) {
+          markers.push({
+            time: p.entryTime as Time,
+            position: p.side === "long" ? "belowBar" : "aboveBar",
+            shape: p.side === "long" ? "arrowUp" : "arrowDown",
+            color: p.side === "long" ? "#26a69a" : "#ef5350",
+            text: p.side === "long" ? "持多" : "持空",
+          });
+        }
+      }
+    }
+
+    markers.sort((a, b) => Number(a.time) - Number(b.time));
+    plugin.setMarkers(markers);
+  }, [bars, symbol, interval, showEventMarkers, eventsBySymbol, isReplayPane, replay.account]);
+
   const getChartPoint = (clientX: number, clientY: number): DrawingPoint | null => {
     const chart = chartRef.current;
     const series = mainSeriesRef.current;
@@ -508,6 +636,24 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     const rect = el.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+
+    // K 线回放选点切入
+    if (replay.selectingCutPoint && rawBars.length > 0) {
+      const clickedTime = chart.timeScale().coordinateToTime(x);
+      let idx = Math.floor(rawBars.length / 2);
+      if (typeof clickedTime === "number") {
+        let bestDiff = Infinity;
+        rawBars.forEach((b, i) => {
+          const d = Math.abs(b.ts - clickedTime);
+          if (d < bestDiff) {
+            bestDiff = d;
+            idx = i;
+          }
+        });
+      }
+      enterReplayAtIndex(paneId, Math.max(Math.min(5, rawBars.length - 1), idx));
+      return;
+    }
 
     // 测量标尺（不持久化，二次点击或切换取消）
     if (activeTool === "measure") {
@@ -711,7 +857,13 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       </div>
 
       {/* 激活分屏的画线操作提示 */}
-      {isPaneActive && activeTool !== "crosshair" && (
+      {isPaneActive && replay.selectingCutPoint && (
+        <div className="pointer-events-none absolute top-9 left-2.5 z-20 px-2.5 py-1 rounded bg-[#2962ff]/95 text-white text-[11px] shadow">
+          【Bar Replay 回放】点击任意历史 K 线作为起点切入回放（按 Esc 取消）
+        </div>
+      )}
+
+      {isPaneActive && !replay.selectingCutPoint && activeTool !== "crosshair" && (
         <div className="pointer-events-none absolute top-9 left-2.5 z-20 px-2.5 py-1 rounded bg-[#2962ff]/90 text-white text-[11px] shadow">
           {activeTool === "path"
             ? `【${DRAWING_TOOL_LABELS[activeTool]}】连续点击加点（已点 ${draftCount}），双击或按 Enter 完成`

@@ -3,8 +3,10 @@ import type {
   DrawingObject,
   DrawingPoint,
   DrawingStyle,
+  FundamentalsResponse,
   LayoutConfig,
   LayoutRecord,
+  MarketEvent,
   PersistableDrawingTool,
   Quote,
   SearchResult,
@@ -56,6 +58,11 @@ export const api = {
     ),
   getQuote: (symbol: string) => request<Quote>(`/api/quote?symbol=${encodeURIComponent(symbol)}`),
   getSummary: (symbol: string) => request<SymbolSummary>(`/api/summary/${encodeURIComponent(symbol)}`),
+  getEvents: (symbol: string) => request<MarketEvent[]>(`/api/events/${encodeURIComponent(symbol)}`),
+  getFundamentals: (symbol: string, periodType: "annual" | "quarterly" = "annual") =>
+    request<FundamentalsResponse>(
+      `/api/fundamentals/${encodeURIComponent(symbol)}?period_type=${encodeURIComponent(periodType)}`
+    ),
   getCacheStatus: () =>
     request<{ total_bars: number; symbols_cached: number; last_updated: number; last_archive_run_at: number }>(
       "/api/cache/status"

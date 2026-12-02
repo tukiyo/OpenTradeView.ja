@@ -3,7 +3,7 @@
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from app.models import BarsResponse, QuoteModel, SearchResultModel
+from app.models import BarsResponse, FundamentalsResponse, MarketEventModel, QuoteModel, SearchResultModel
 
 router = APIRouter(prefix="/api", tags=["market"])
 
@@ -52,6 +52,28 @@ async def get_summary(request: Request, symbol: str):
         return await provider.fetch_summary(symbol)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"获取 {symbol} 基本面摘要失败: {exc}") from exc
+
+
+@router.get("/events/{symbol}", response_model=list[MarketEventModel])
+async def get_events(request: Request, symbol: str):
+    provider = request.app.state.provider
+    try:
+        return await provider.fetch_events(symbol)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"获取 {symbol} 公司事件失败: {exc}") from exc
+
+
+@router.get("/fundamentals/{symbol}", response_model=FundamentalsResponse)
+async def get_fundamentals(
+    request: Request,
+    symbol: str,
+    period_type: Literal["annual", "quarterly"] = Query(default="annual"),
+):
+    provider = request.app.state.provider
+    try:
+        return await provider.fetch_fundamentals(symbol, period_type=period_type)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"获取 {symbol} 财务数据失败: {exc}") from exc
 
 
 @router.get("/cache/status")
