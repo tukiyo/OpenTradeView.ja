@@ -1,4 +1,8 @@
 import type {
+  AlertChannels,
+  AlertCondition,
+  AlertLogItem,
+  AlertRule,
   BacktestRunRecord,
   BarsResponse,
   DrawingObject,
@@ -152,6 +156,39 @@ export const api = {
   listBacktestRuns: (limit = 20) => request<BacktestRunRecord[]>(`/api/backtest/runs?limit=${limit}`),
   deleteBacktestRun: (id: string) =>
     request<{ deleted: string }>(`/api/backtest/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  listAlerts: () => request<AlertRule[]>("/api/alerts"),
+  listAlertLogs: (limit = 50) => request<AlertLogItem[]>(`/api/alerts/logs?limit=${limit}`),
+  createAlert: (payload: {
+    symbol: string;
+    interval: string;
+    condition: AlertCondition;
+    channels: AlertChannels;
+  }) =>
+    request<AlertRule>("/api/alerts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateAlert: (
+    id: string,
+    payload: { status?: "active" | "paused" | "triggered"; condition?: AlertCondition; channels?: AlertChannels }
+  ) =>
+    request<AlertRule>(`/api/alerts/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteAlert: (id: string) =>
+    request<{ deleted: string }>(`/api/alerts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  evaluateAlertNow: (id: string) =>
+    request<{ triggered: boolean; detail: string; log: AlertLogItem | null }>(
+      `/api/alerts/${encodeURIComponent(id)}/evaluate`,
+      { method: "POST" }
+    ),
+  testFeishu: (payload: { webhook_url?: string; secret?: string; message?: string }) =>
+    request<{ ok: boolean; detail: string }>("/api/alerts/test-feishu", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 export function createQuoteSocket(

@@ -12,7 +12,8 @@ from app.config import settings
 from app.db import init_db
 from app.providers.base import MarketDataProvider
 from app.providers.yahoo import YahooProvider
-from app.routers import backtest, drawings, layouts, market, scripts, watchlist, ws
+from app.routers import alerts, backtest, drawings, layouts, market, scripts, watchlist, ws
+from app.services.alert_engine import AlertEngine
 from app.services.archiver import BackgroundArchiver
 from app.services.bar_store import BarStoreService
 from app.services.streamer import QuoteStreamer
@@ -44,6 +45,12 @@ def create_app(
         bar_store=bar_store,
         poll_interval_sec=settings.openview_stream_interval_sec,
     )
+    alert_engine = AlertEngine(
+        bar_store=bar_store,
+        streamer=streamer,
+        db_path=effective_db_path,
+        interval_sec=settings.openview_alert_interval_sec,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -51,8 +58,10 @@ def create_app(
         if bg_enabled:
             archiver.start()
             streamer.start()
+            alert_engine.start()
         yield
         if bg_enabled:
+            await alert_engine.stop()
             await archiver.stop()
             await streamer.stop()
 
@@ -62,6 +71,7 @@ def create_app(
     app.state.bar_store = bar_store
     app.state.archiver = archiver
     app.state.streamer = streamer
+    app.state.alert_engine = alert_engine
 
     origins = [o.strip() for o in settings.openview_cors_origins.split(",") if o.strip()]
     app.add_middleware(
@@ -91,6 +101,7 @@ def create_app(
     app.include_router(layouts.router)
     app.include_router(scripts.router)
     app.include_router(backtest.router)
+    app.include_router(alerts.router)
     app.include_router(ws.router)
 
     # 若存在同目录构建的前端静态包则自动挂载（单容器部署模式）

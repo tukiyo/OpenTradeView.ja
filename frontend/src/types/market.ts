@@ -312,3 +312,72 @@ export interface ScriptOverlayState {
   plots: ScriptPlotSeries[];
   markers: ScriptTradeMarker[];
 }
+
+export type AlertConditionKind =
+  | "price_above"
+  | "price_below"
+  | "price_cross_up"
+  | "price_cross_down"
+  | "pct_change_above"
+  | "pct_change_below"
+  | "drawing_cross_up"
+  | "drawing_cross_down"
+  | "rsi_above"
+  | "rsi_below"
+  | "ma_cross_up"
+  | "ma_cross_down"
+  | "macd_cross_up"
+  | "macd_cross_down";
+
+export interface AlertCondition {
+  kind: AlertConditionKind;
+  value: number;
+  drawing_id?: string | null;
+  period: number;
+  fast: number;
+  slow: number;
+  signal: number;
+  once: boolean;
+  cooldown_sec: number;
+  note: string;
+}
+
+export interface AlertChannels {
+  popup: boolean;
+  sound: boolean;
+  feishu: boolean;
+  feishu_webhook_url?: string;
+  feishu_webhook_secret?: string;
+}
+
+export interface AlertRule {
+  id: string;
+  symbol: string;
+  interval: Interval | string;
+  condition: AlertCondition;
+  channels: AlertChannels;
+  status: "active" | "paused" | "triggered";
+  last_triggered_at: number | null;
+  created_at: number;
+}
+
+export interface AlertLogItem {
+  id: string;
+  alert_id: string;
+  symbol: string;
+  message: string;
+  payload: Record<string, unknown>;
+  triggered_at: number;
+}
+
+export interface AlertToastPayload {
+  id: string;
+  alert_id: string;
+  symbol: string;
+  interval: string;
+  message: string;
+  price?: number | null;
+  sound?: boolean;
+  triggered_at: number;
+  new_status?: "active" | "paused" | "triggered";
+}

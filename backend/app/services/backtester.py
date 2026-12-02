@@ -38,6 +38,7 @@ def RSI(values: Any, n: int = 14) -> pd.Series:
     loss = (-delta).clip(lower=0.0).ewm(alpha=1.0 / max(1, int(n)), min_periods=max(1, int(n)), adjust=False).mean()
     rs = gain / loss.replace(0.0, np.nan)
     rsi = 100.0 - (100.0 / (1.0 + rs))
+    rsi = rsi.where(loss > 0, np.where(gain > 0, 100.0, 50.0))
     return rsi.fillna(50.0)
 
 

@@ -73,6 +73,16 @@ class QuoteStreamer:
         except Exception:
             return False
 
+    async def broadcast_all(self, payload: dict[str, Any]) -> None:
+        """向全部在线 WebSocket 客户端广播消息（用于告警实时弹窗）。"""
+        dead: list[WebSocket] = []
+        for ws in list(self._clients.keys()):
+            ok = await self._broadcast_payload(ws, payload)
+            if not ok:
+                dead.append(ws)
+        for ws in dead:
+            self.unregister(ws)
+
     async def _tick_once(self) -> None:
         if not self._clients:
             return

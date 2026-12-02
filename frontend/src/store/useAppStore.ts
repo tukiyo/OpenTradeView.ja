@@ -8,6 +8,12 @@ import {
   type ReplayAccountState,
 } from "../utils/replayEngine";
 import type {
+  AlertChannels,
+  AlertCondition,
+  AlertConditionKind,
+  AlertLogItem,
+  AlertRule,
+  AlertToastPayload,
   BacktestRunRecord,
   Bar,
   ChartPaneState,
@@ -129,6 +135,17 @@ interface AppState {
   backtestRuns: BacktestRunRecord[];
   lastBacktestRun: BacktestRunRecord | null;
 
+  alerts: AlertRule[];
+  alertLogs: AlertLogItem[];
+  alertToasts: AlertToastPayload[];
+  alertDraft: {
+    symbol: string;
+    interval: Interval;
+    kind: AlertConditionKind;
+    value: number;
+    drawingId: string | null;
+  } | null;
+
   watchlist: WatchlistItem[];
   quotes: Record<string, Quote>;
   summary: SymbolSummary | null;
@@ -174,6 +191,29 @@ interface AppState {
   loadBacktestRuns: () => Promise<void>;
   setLastBacktestRun: (run: BacktestRunRecord | null) => void;
   deleteBacktestRun: (id: string) => Promise<void>;
+
+  loadAlerts: () => Promise<void>;
+  createAlert: (payload: {
+    symbol: string;
+    interval: string;
+    condition: AlertCondition;
+    channels: AlertChannels;
+  }) => Promise<AlertRule>;
+  updateAlert: (
+    id: string,
+    payload: { status?: "active" | "paused" | "triggered"; condition?: AlertCondition; channels?: AlertChannels }
+  ) => Promise<void>;
+  deleteAlert: (id: string) => Promise<void>;
+  evaluateAlertNow: (id: string) => Promise<{ triggered: boolean; detail: string }>;
+  pushAlertToast: (toast: AlertToastPayload) => void;
+  dismissAlertToast: (id: string) => void;
+  openAlertCreator: (draft?: {
+    symbol?: string;
+    interval?: Interval;
+    kind?: AlertConditionKind;
+    value?: number;
+    drawingId?: string | null;
+  }) => void;
 
   setSymbol: (symbol: string, targetPaneId?: string) => void;
   setInterval: (interval: Interval, targetPaneId?: string) => void;
@@ -270,6 +310,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   scriptOverlay: null,
   backtestRuns: [],
   lastBacktestRun: null,
+
+  alerts: [],
+  alertLogs: [],
+  alertToasts: [],
+  alertDraft: null,
 
   watchlist: [],
   quotes: {},
@@ -575,6 +620,75 @@ export const useAppStore = create<AppState>((set, get) => ({
       backtestRuns: s.backtestRuns.filter((r) => r.id !== id),
       lastBacktestRun: s.lastBacktestRun?.id === id ? null : s.lastBacktestRun,
     }));
+  },
+
+  loadAlerts: async () => {
+    const [rules, logs] = await Promise.all([api.listAlerts(), api.listAlertLogs(50)]);
+    set({ alerts: rules, alertLogs: logs });
+  },
+
+  createAlert: async (payload) => {
+    const created = await api.createAlert(payload);
+    set((s) => ({ alerts: [created, ...s.alerts] }));
+    return created;
+  },
+
+  updateAlert: async (id, payload) => {
+    const updated = await api.updateAlert(id, payload);
+    set((s) => ({
+      alerts: s.alerts.map((a) => (a.id === id ? updated : a)),
+    }));
+  },
+
+  deleteAlert: async (id) => {
+    await api.deleteAlert(id);
+    set((s) => ({
+      alerts: s.alerts.filter((a) => a.id !== id),
+    }));
+  },
+
+  evaluateAlertNow: async (id) => {
+    const res = await api.evaluateAlertNow(id);
+    if (res.triggered) {
+      await get().loadAlerts();
+    }
+    return { triggered: res.triggered, detail: res.detail };
+  },
+
+  pushAlertToast: (toast) => {
+    set((s) => ({
+      alertToasts: [toast, ...s.alertToasts.filter((t) => t.id !== toast.id)].slice(0, 5),
+      alerts:
+        toast.new_status
+          ? s.alerts.map((a) =>
+              a.id === toast.alert_id
+                ? { ...a, status: toast.new_status!, last_triggered_at: toast.triggered_at }
+                : a
+            )
+          : s.alerts,
+    }));
+    void get().loadAlerts();
+  },
+
+  dismissAlertToast: (id) =>
+    set((s) => ({
+      alertToasts: s.alertToasts.filter((t) => t.id !== id),
+    })),
+
+  openAlertCreator: (draft) => {
+    const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+    const lastClose = pane?.bars.length ? pane.bars[pane.bars.length - 1].close : 100;
+    set({
+      bottomDrawerOpen: true,
+      bottomTab: "alerts",
+      alertDraft: {
+        symbol: draft?.symbol ?? pane?.symbol ?? "AAPL",
+        interval: draft?.interval ?? pane?.interval ?? "5m",
+        kind: draft?.kind ?? "price_cross_up",
+        value: draft?.value ?? Number(lastClose.toFixed(2)),
+        drawingId: draft?.drawingId ?? null,
+      },
+    });
   },
 
   setSymbol: (symbol, targetPaneId) => {

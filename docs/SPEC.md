@@ -87,16 +87,25 @@
   - 返回 `{"symbol", "interval", "session_mode", "market_type", "cache_hit", "bars": [...]}`
 - `GET /api/quote?symbol=AAPL` — 单标的实时快照报价与时段状态
 - `GET /api/summary/{symbol}` — 标的基本面摘要（52周高低、市值、PE、交易所等）
+- `GET /api/events/{symbol}` — 公司事件 E(财报)/D(分红)/S(拆股)
+- `GET /api/fundamentals/{symbol}?period_type=annual|quarterly` — 财务三表、分析师评级与关联新闻
 - `GET /api/cache/status` — 本地 SQLite 缓存条数、最后归档时间
 
-### 4.3 自选股与画线持久化
+### 4.3 自选股、画线与布局持久化
 - `GET /api/watchlist` | `POST /api/watchlist` | `DELETE /api/watchlist/{symbol}` | `PUT /api/watchlist/reorder`
-- `GET /api/drawings?symbol=AAPL&layout_id=default` | `POST /api/drawings` | `PUT /api/drawings/{id}` | `DELETE /api/drawings/{id}`
+- `GET /api/drawings?symbol=AAPL&layout_id=default` | `POST /api/drawings` | `PUT /api/drawings/{id}` | `DELETE /api/drawings/{id}` | `DELETE /api/drawings?symbol=...`
+- `GET /api/layouts` | `GET /api/layouts/{id}` | `PUT /api/layouts/{id}` | `DELETE /api/layouts/{id}`
 
-### 4.4 WebSocket 实时订阅
+### 4.4 脚本、回测与 24/7 告警推送（M4–M5）
+- `GET /api/scripts` | `POST /api/scripts` | `PUT /api/scripts/{id}` | `DELETE /api/scripts/{id}`
+- `POST /api/backtest/run` | `GET /api/backtest/runs` | `DELETE /api/backtest/runs/{id}`
+- `GET /api/alerts` | `POST /api/alerts` | `PUT /api/alerts/{id}` | `DELETE /api/alerts/{id}` | `POST /api/alerts/{id}/evaluate`
+- `GET /api/alerts/logs` | `POST /api/alerts/test-feishu`
+
+### 4.5 WebSocket 实时订阅
 - `WS /ws/quotes`
   - 客户端发送：`{"action": "subscribe", "symbols": ["AAPL", "BTC-USD"], "interval": "5m"}`
-  - 服务端推送：`{"type": "quote", "data": {...}}` 与 `{"type": "bar", "symbol": "...", "interval": "...", "bar": {...}}`
+  - 服务端推送：`{"type": "quote", "data": {...}}`、`{"type": "bar", "symbol": "...", "interval": "...", "bar": {...}}` 与 `{"type": "alert", "data": {...}}`
 
 ---
 

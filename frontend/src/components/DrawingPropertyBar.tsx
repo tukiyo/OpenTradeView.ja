@@ -1,4 +1,4 @@
-import { Eye, EyeOff, Lock, Trash2, Unlock } from "lucide-react";
+import { BellPlus, Eye, EyeOff, Lock, Trash2, Unlock } from "lucide-react";
 import { useAppStore, useActivePane } from "../store/useAppStore";
 import { DRAWING_TOOL_LABELS } from "../utils/drawingMath";
 
@@ -18,6 +18,7 @@ export function DrawingPropertyBar() {
   const selectedDrawingId = useAppStore((s) => s.selectedDrawingId);
   const updateDrawing = useAppStore((s) => s.updateDrawing);
   const deleteDrawing = useAppStore((s) => s.deleteDrawing);
+  const openAlertCreator = useAppStore((s) => s.openAlertCreator);
 
   const selected = pane.drawings.find((d) => d.id === selectedDrawingId);
   if (!selected) return null;
@@ -91,6 +92,24 @@ export function DrawingPropertyBar() {
           placeholder="输入文字标注..."
           className="w-36 px-2 py-0.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] text-[var(--tv-text)] outline-none focus:border-[var(--tv-accent)]"
         />
+      )}
+
+      {["horizontal_line", "trend_line", "ray"].includes(selected.tool_type) && (
+        <button
+          onClick={() =>
+            openAlertCreator({
+              symbol: pane.symbol,
+              interval: pane.interval,
+              kind: "drawing_cross_up",
+              drawingId: selected.id,
+            })
+          }
+          className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#f59e0b]/20 text-[#f59e0b] hover:bg-[#f59e0b]/30 cursor-pointer"
+          title="为此画线绑定 24/7 突破告警"
+        >
+          <BellPlus className="w-3.5 h-3.5" />
+          <span>突破告警</span>
+        </button>
       )}
 
       <div className="h-4 w-px bg-[var(--tv-border)]" />

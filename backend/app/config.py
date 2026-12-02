@@ -20,8 +20,11 @@ class Settings(BaseSettings):
     openview_db_path: str = DEFAULT_DB_PATH
     openview_archive_interval_sec: int = 300
     openview_stream_interval_sec: int = 5
+    openview_alert_interval_sec: int = 5
     openview_enable_background_tasks: bool = True
     openview_cors_origins: str = "*"
+    feishu_webhook_url: str = ""
+    feishu_webhook_secret: str = ""
 
 
 settings = Settings()

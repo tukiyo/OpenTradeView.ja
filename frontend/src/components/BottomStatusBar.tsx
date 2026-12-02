@@ -2,6 +2,7 @@ import { Bell, ChevronDown, ChevronUp, Code2, Database, FlaskConical, Maximize2,
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 import { useActivePane, useAppStore } from "../store/useAppStore";
+import { AlertCenterPanel } from "./AlertCenterPanel";
 import { BacktestLabPanel } from "./BacktestLabPanel";
 import { PineEditorPanel } from "./PineEditorPanel";
 
@@ -77,11 +78,7 @@ export function BottomStatusBar() {
 
           {bottomTab === "pine" && <PineEditorPanel />}
           {bottomTab === "backtest" && <BacktestLabPanel />}
-          {bottomTab === "alerts" && (
-            <div className="flex-1 flex items-center justify-center text-xs text-[var(--tv-text-muted)]">
-              告警引擎与飞书推送将在下一步接入。
-            </div>
-          )}
+          {bottomTab === "alerts" && <AlertCenterPanel />}
         </div>
       )}
 

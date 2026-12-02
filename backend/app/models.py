@@ -247,3 +247,83 @@ class BacktestRunModel(BaseModel):
     trades: list[BacktestTradeModel]
     equity_curve: list[BacktestEquityPointModel]
     created_at: int
+
+
+# ==================== M5: 24/7 告警与飞书通知模型 ====================
+
+AlertConditionKind = Literal[
+    "price_above",
+    "price_below",
+    "price_cross_up",
+    "price_cross_down",
+    "pct_change_above",
+    "pct_change_below",
+    "drawing_cross_up",
+    "drawing_cross_down",
+    "rsi_above",
+    "rsi_below",
+    "ma_cross_up",
+    "ma_cross_down",
+    "macd_cross_up",
+    "macd_cross_down",
+]
+
+
+class AlertConditionModel(BaseModel):
+    kind: AlertConditionKind
+    value: float = 0.0
+    drawing_id: str | None = None
+    period: int = 14
+    fast: int = 12
+    slow: int = 26
+    signal: int = 9
+    once: bool = False
+    cooldown_sec: int = 60
+    note: str = ""
+
+
+class AlertChannelsModel(BaseModel):
+    popup: bool = True
+    sound: bool = True
+    feishu: bool = False
+    feishu_webhook_url: str = ""
+    feishu_webhook_secret: str = ""
+
+
+class AlertCreateRequest(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=32)
+    interval: str = Field(default="5m", pattern="^(1m|2m|5m|15m|30m|1h|4h|1d|1wk|1mo)$")
+    condition: AlertConditionModel
+    channels: AlertChannelsModel = Field(default_factory=AlertChannelsModel)
+
+
+class AlertUpdateRequest(BaseModel):
+    status: Literal["active", "paused", "triggered"] | None = None
+    condition: AlertConditionModel | None = None
+    channels: AlertChannelsModel | None = None
+
+
+class AlertModel(BaseModel):
+    id: str
+    symbol: str
+    interval: str
+    condition: AlertConditionModel
+    channels: AlertChannelsModel
+    status: Literal["active", "paused", "triggered"]
+    last_triggered_at: int | None = None
+    created_at: int
+
+
+class AlertLogModel(BaseModel):
+    id: str
+    alert_id: str
+    symbol: str
+    message: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    triggered_at: int
+
+
+class FeishuTestRequest(BaseModel):
+    webhook_url: str = ""
+    secret: str = ""
+    message: str = "OpenView 告警通道连通性测试通知"

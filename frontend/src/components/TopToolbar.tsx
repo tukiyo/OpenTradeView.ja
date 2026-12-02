@@ -2,6 +2,7 @@ import {
   Activity,
   ArrowUpDown,
   BarChart2,
+  Bell,
   Bookmark,
   Calendar,
   Clock,
@@ -63,12 +64,14 @@ export function TopToolbar() {
     colorScheme,
     showEventMarkers,
     replay,
+    alerts,
     setInterval,
     setSessionMode,
     toggleSessionHighlight,
     toggleEventMarkers,
     startReplaySelection,
     exitReplay,
+    openAlertCreator,
     setChartStyle,
     setTimezone,
     toggleTheme,
@@ -186,6 +189,20 @@ export function TopToolbar() {
         >
           <Calendar className="w-3.5 h-3.5" />
           <span>事件</span>
+        </button>
+
+        <button
+          onClick={() => openAlertCreator()}
+          className="flex items-center gap-1 px-2 py-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] cursor-pointer shrink-0"
+          title="创建或管理 24/7 行情告警"
+        >
+          <Bell className="w-3.5 h-3.5 text-[#f59e0b]" />
+          <span>告警</span>
+          {alerts.filter((a) => a.status === "active").length > 0 && (
+            <span className="px-1 rounded-full bg-[#f59e0b]/25 text-[#f59e0b] text-[10px] font-mono">
+              {alerts.filter((a) => a.status === "active").length}
+            </span>
+          )}
         </button>
       </div>
 

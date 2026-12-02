@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { MultiChartGrid } from "./chart/MultiChartGrid";
+import { AlertToastStack } from "./components/AlertToastStack";
 import { BottomStatusBar } from "./components/BottomStatusBar";
 import { DrawingPropertyBar } from "./components/DrawingPropertyBar";
 import { IndicatorModal } from "./components/IndicatorModal";
@@ -11,7 +12,8 @@ import { SymbolSearchModal } from "./components/SymbolSearchModal";
 import { TopToolbar } from "./components/TopToolbar";
 import { createQuoteSocket } from "./services/api";
 import { useActivePane, useAppStore } from "./store/useAppStore";
-import type { Bar } from "./types/market";
+import type { AlertToastPayload, Bar } from "./types/market";
+import { playAlertSound } from "./utils/sound";
 
 export default function App() {
   const activePane = useActivePane();
@@ -25,8 +27,10 @@ export default function App() {
     checkAuth,
     loadWatchlist,
     bootstrapDefaultLayout,
+    loadAlerts,
     upsertQuote,
     upsertLiveBar,
+    pushAlertToast,
     setSearchModalOpen,
     setActiveTool,
     deleteDrawing,
@@ -42,7 +46,8 @@ export default function App() {
     if (authRequired && !authenticated) return;
     void loadWatchlist();
     void bootstrapDefaultLayout();
-  }, [authChecked, authRequired, authenticated, loadWatchlist, bootstrapDefaultLayout]);
+    void loadAlerts();
+  }, [authChecked, authRequired, authenticated, loadWatchlist, bootstrapDefaultLayout, loadAlerts]);
 
   const sockRef = useRef<ReturnType<typeof createQuoteSocket> | null>(null);
 
@@ -59,6 +64,12 @@ export default function App() {
         upsertQuote(msg.data);
       } else if (msg.type === "bar" && msg.symbol && msg.interval && msg.bar) {
         upsertLiveBar(msg.symbol, msg.interval, msg.bar as Bar);
+      } else if (msg.type === "alert" && msg.data) {
+        const alertPayload = msg.data as unknown as AlertToastPayload;
+        pushAlertToast(alertPayload);
+        if (alertPayload.sound !== false) {
+          playAlertSound();
+        }
       }
     });
     sockRef.current = sock;
@@ -68,7 +79,7 @@ export default function App() {
         sockRef.current = null;
       }
     };
-  }, [authChecked, authRequired, authenticated, upsertQuote, upsertLiveBar]);
+  }, [authChecked, authRequired, authenticated, upsertQuote, upsertLiveBar, pushAlertToast]);
 
   // 仅在订阅标的集合或激活分屏周期变化时推送新的 subscribe 指令
   useEffect(() => {
@@ -136,6 +147,7 @@ export default function App() {
         <RightWatchlistPanel />
       </main>
       <BottomStatusBar />
+      <AlertToastStack />
       <SymbolSearchModal />
       <IndicatorModal />
     </div>
