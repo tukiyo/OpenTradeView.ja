@@ -170,3 +170,80 @@ class FundamentalsResponse(BaseModel):
     cashflow: list[FinancialPeriodModel]
     ratings: AnalystRatingsModel
     news: list[NewsItemModel]
+
+
+# ==================== M4: 脚本与回测数据模型 ====================
+
+ScriptEngine = Literal["pine", "python"]
+
+
+class ScriptModel(BaseModel):
+    id: str
+    name: str
+    engine: ScriptEngine
+    code: str
+    params: dict[str, Any] = Field(default_factory=dict)
+    updated_at: int
+
+
+class ScriptCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    engine: ScriptEngine
+    code: str = Field(..., min_length=1, max_length=50000)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class ScriptUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    code: str | None = Field(default=None, min_length=1, max_length=50000)
+    params: dict[str, Any] | None = None
+
+
+class BacktestRequest(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=32)
+    interval: str = Field(default="1d", pattern="^(1m|2m|5m|15m|30m|1h|4h|1d|1wk|1mo)$")
+    session_mode: Literal["eth", "rth"] = "eth"
+    script_id: str | None = None
+    code: str | None = None
+    initial_cash: float = Field(default=100000.0, gt=0, le=100000000)
+    commission: float = Field(default=0.001, ge=0.0, le=0.05)
+    slippage_bps: float = Field(default=0.0, ge=0.0, le=200.0)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class BacktestTradeModel(BaseModel):
+    side: Literal["long", "short"]
+    size: float
+    entry_time: int
+    exit_time: int
+    entry_price: float
+    exit_price: float
+    pnl: float
+    return_pct: float
+
+
+class BacktestEquityPointModel(BaseModel):
+    time: int
+    equity: float
+
+
+class BacktestMetricsModel(BaseModel):
+    total_return_pct: float
+    annual_return_pct: float
+    win_rate_pct: float
+    profit_factor: float
+    max_drawdown_pct: float
+    sharpe_ratio: float
+    total_trades: int
+    final_equity: float
+
+
+class BacktestRunModel(BaseModel):
+    id: str
+    script_id: str | None = None
+    symbol: str
+    interval: str
+    metrics: BacktestMetricsModel
+    trades: list[BacktestTradeModel]
+    equity_curve: list[BacktestEquityPointModel]
+    created_at: int

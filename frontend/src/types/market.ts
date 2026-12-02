@@ -241,3 +241,74 @@ export interface FundamentalsResponse {
   ratings: AnalystRatings;
   news: NewsItem[];
 }
+
+export type ScriptEngine = "pine" | "python";
+
+export interface ScriptRecord {
+  id: string;
+  name: string;
+  engine: ScriptEngine;
+  code: string;
+  params: Record<string, unknown>;
+  updated_at: number;
+}
+
+export interface BacktestTrade {
+  side: "long" | "short";
+  size: number;
+  entry_time: number;
+  exit_time: number;
+  entry_price: number;
+  exit_price: number;
+  pnl: number;
+  return_pct: number;
+}
+
+export interface BacktestEquityPoint {
+  time: number;
+  equity: number;
+}
+
+export interface BacktestMetrics {
+  total_return_pct: number;
+  annual_return_pct: number;
+  win_rate_pct: number;
+  profit_factor: number;
+  max_drawdown_pct: number;
+  sharpe_ratio: number;
+  total_trades: number;
+  final_equity: number;
+}
+
+export interface BacktestRunRecord {
+  id: string;
+  script_id: string | null;
+  symbol: string;
+  interval: string;
+  metrics: BacktestMetrics;
+  trades: BacktestTrade[];
+  equity_curve: BacktestEquityPoint[];
+  created_at: number;
+}
+
+export interface ScriptPlotSeries {
+  title: string;
+  color: string;
+  pane: "main" | "sub";
+  data: Array<{ time: number; value: number }>;
+}
+
+export interface ScriptTradeMarker {
+  time: number;
+  position: "aboveBar" | "belowBar";
+  shape: "arrowUp" | "arrowDown" | "circle";
+  color: string;
+  text: string;
+}
+
+export interface ScriptOverlayState {
+  name: string;
+  visible: boolean;
+  plots: ScriptPlotSeries[];
+  markers: ScriptTradeMarker[];
+}

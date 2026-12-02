@@ -12,6 +12,7 @@
   "dependencies": {
     "lightweight-charts": "^5.0.0",
     "lucide-react": "^0.468.0",
+    "pinets": "^0.13.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zustand": "^5.0.2"

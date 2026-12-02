@@ -1,13 +1,16 @@
-import { Bell, Code2, Database, FlaskConical, ChevronDown, ChevronUp } from "lucide-react";
+import { Bell, ChevronDown, ChevronUp, Code2, Database, FlaskConical, Maximize2, Minimize2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 import { useActivePane, useAppStore } from "../store/useAppStore";
+import { BacktestLabPanel } from "./BacktestLabPanel";
+import { PineEditorPanel } from "./PineEditorPanel";
 
 export function BottomStatusBar() {
   const pane = useActivePane();
   const { timezone, bottomDrawerOpen, bottomTab, setBottomDrawer } = useAppStore();
   const cacheHit = pane.cacheHit;
   const [clock, setClock] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const [cacheStats, setCacheStats] = useState<{ total_bars: number; symbols_cached: number } | null>(null);
 
   useEffect(() => {
@@ -38,35 +41,47 @@ export function BottomStatusBar() {
   }, []);
 
   const tabs = [
-    { id: "pine" as const, icon: Code2, label: "Pine 脚本编辑器 (M4)" },
-    { id: "backtest" as const, icon: FlaskConical, label: "策略回测实验室 (M4)" },
-    { id: "alerts" as const, icon: Bell, label: "24/7 告警与飞书推送 (M5)" },
+    { id: "pine" as const, icon: Code2, label: "Pine 脚本编辑器" },
+    { id: "backtest" as const, icon: FlaskConical, label: "策略回测实验室" },
+    { id: "alerts" as const, icon: Bell, label: "24/7 告警与飞书推送" },
   ];
 
   return (
     <div className="shrink-0 border-t border-[var(--tv-border)] bg-[var(--tv-panel)]">
       {bottomDrawerOpen && (
-        <div className="h-44 border-b border-[var(--tv-border)] p-4 bg-[var(--tv-bg)] flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-semibold text-[var(--tv-text)]">
+        <div
+          className={`${
+            expanded ? "h-[440px]" : "h-72"
+          } border-b border-[var(--tv-border)] p-2.5 bg-[var(--tv-bg)] flex flex-col gap-2 transition-all`}
+        >
+          <div className="flex items-center justify-between shrink-0">
+            <span className="text-xs font-semibold text-[var(--tv-text)]">
               {tabs.find((t) => t.id === bottomTab)?.label}
             </span>
-            <button
-              onClick={() => setBottomDrawer(false)}
-              className="text-xs text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] flex items-center gap-1 cursor-pointer"
-            >
-              收起 <ChevronDown className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setExpanded(!expanded)}
+                className="text-xs text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] flex items-center gap-1 cursor-pointer"
+                title={expanded ? "恢复标准高度" : "放大工作区"}
+              >
+                {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                onClick={() => setBottomDrawer(false)}
+                className="text-xs text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] flex items-center gap-1 cursor-pointer"
+              >
+                收起 <ChevronDown className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
-          <div className="text-xs text-[var(--tv-text-muted)] leading-relaxed">
-            {bottomTab === "pine" &&
-              "将在 M4 里程碑集成 LuxAlgo/PineTS 运行时：支持在浏览器沙箱直接编写与执行 Pine Script v5/v6 自定义指标与快速策略，并实时叠加至当前图表。"}
-            {bottomTab === "backtest" &&
-              "将在 M4 里程碑接入 Python 量化回测引擎（quantjourney-bt / Backtesting.py）：支持参数扫描、手续费滑点建模、净值曲线与买卖点信号回显。"}
-            {bottomTab === "alerts" &&
-              "将在 M5 里程碑启用 VM 102 24/7 后台告警服务：支持价格穿越、画线突破与指标条件触发，并推送页面弹窗、声音与飞书机器人卡片。"}
-          </div>
-          <div className="text-[11px] text-[var(--tv-accent)]">当前处于 M1 核心看盘与本地数据引擎阶段</div>
+
+          {bottomTab === "pine" && <PineEditorPanel />}
+          {bottomTab === "backtest" && <BacktestLabPanel />}
+          {bottomTab === "alerts" && (
+            <div className="flex-1 flex items-center justify-center text-xs text-[var(--tv-text-muted)]">
+              告警引擎与飞书推送将在下一步接入。
+            </div>
+          )}
         </div>
       )}
 

@@ -8,6 +8,7 @@ import {
   type ReplayAccountState,
 } from "../utils/replayEngine";
 import type {
+  BacktestRunRecord,
   Bar,
   ChartPaneState,
   ChartStyle,
@@ -24,6 +25,9 @@ import type {
   MarketEvent,
   PersistableDrawingTool,
   Quote,
+  ScriptEngine,
+  ScriptOverlayState,
+  ScriptRecord,
   SessionMode,
   SplitMode,
   SymbolSummary,
@@ -119,6 +123,12 @@ interface AppState {
     account: ReplayAccountState;
   };
 
+  scripts: ScriptRecord[];
+  activeScriptId: string | null;
+  scriptOverlay: ScriptOverlayState | null;
+  backtestRuns: BacktestRunRecord[];
+  lastBacktestRun: BacktestRunRecord | null;
+
   watchlist: WatchlistItem[];
   quotes: Record<string, Quote>;
   summary: SymbolSummary | null;
@@ -153,6 +163,17 @@ interface AppState {
   replayPlaceOrder: (side: "long" | "short", qty: number, slPct?: number, tpPct?: number) => void;
   replayClosePosition: () => void;
   resetReplayAccount: () => void;
+
+  loadScripts: () => Promise<void>;
+  createScript: (name: string, engine: ScriptEngine, code: string) => Promise<ScriptRecord>;
+  saveScript: (id: string, payload: { name?: string; code?: string }) => Promise<ScriptRecord>;
+  deleteScript: (id: string) => Promise<void>;
+  setActiveScriptId: (id: string | null) => void;
+  setScriptOverlay: (overlay: ScriptOverlayState | null) => void;
+  toggleScriptOverlayVisible: () => void;
+  loadBacktestRuns: () => Promise<void>;
+  setLastBacktestRun: (run: BacktestRunRecord | null) => void;
+  deleteBacktestRun: (id: string) => Promise<void>;
 
   setSymbol: (symbol: string, targetPaneId?: string) => void;
   setInterval: (interval: Interval, targetPaneId?: string) => void;
@@ -243,6 +264,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     speed: 1,
     account: createInitialReplayAccount(100000),
   },
+
+  scripts: [],
+  activeScriptId: null,
+  scriptOverlay: null,
+  backtestRuns: [],
+  lastBacktestRun: null,
 
   watchlist: [],
   quotes: {},
@@ -483,6 +510,72 @@ export const useAppStore = create<AppState>((set, get) => ({
         account: createInitialReplayAccount(100000),
       },
     })),
+
+  loadScripts: async () => {
+    const list = await api.listScripts();
+    set((s) => ({
+      scripts: list,
+      activeScriptId: s.activeScriptId && list.some((x) => x.id === s.activeScriptId)
+        ? s.activeScriptId
+        : list[0]?.id ?? null,
+    }));
+  },
+
+  createScript: async (name, engine, code) => {
+    const created = await api.createScript({ name, engine, code });
+    set((s) => ({
+      scripts: [created, ...s.scripts],
+      activeScriptId: created.id,
+    }));
+    return created;
+  },
+
+  saveScript: async (id, payload) => {
+    const updated = await api.updateScript(id, payload);
+    set((s) => ({
+      scripts: s.scripts.map((sc) => (sc.id === id ? updated : sc)),
+    }));
+    return updated;
+  },
+
+  deleteScript: async (id) => {
+    await api.deleteScript(id);
+    set((s) => {
+      const remaining = s.scripts.filter((sc) => sc.id !== id);
+      return {
+        scripts: remaining,
+        activeScriptId: s.activeScriptId === id ? remaining[0]?.id ?? null : s.activeScriptId,
+      };
+    });
+  },
+
+  setActiveScriptId: (activeScriptId) => set({ activeScriptId }),
+  setScriptOverlay: (scriptOverlay) => set({ scriptOverlay }),
+  toggleScriptOverlayVisible: () =>
+    set((s) => ({
+      scriptOverlay: s.scriptOverlay ? { ...s.scriptOverlay, visible: !s.scriptOverlay.visible } : null,
+    })),
+
+  loadBacktestRuns: async () => {
+    const runs = await api.listBacktestRuns(20);
+    set({ backtestRuns: runs });
+  },
+
+  setLastBacktestRun: (lastBacktestRun) =>
+    set((s) => ({
+      lastBacktestRun,
+      backtestRuns: lastBacktestRun
+        ? [lastBacktestRun, ...s.backtestRuns.filter((r) => r.id !== lastBacktestRun.id)].slice(0, 20)
+        : s.backtestRuns,
+    })),
+
+  deleteBacktestRun: async (id) => {
+    await api.deleteBacktestRun(id);
+    set((s) => ({
+      backtestRuns: s.backtestRuns.filter((r) => r.id !== id),
+      lastBacktestRun: s.lastBacktestRun?.id === id ? null : s.lastBacktestRun,
+    }));
+  },
 
   setSymbol: (symbol, targetPaneId) => {
     const clean = symbol.trim().toUpperCase();

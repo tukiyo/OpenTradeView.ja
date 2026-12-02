@@ -84,6 +84,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const showEventMarkers = useAppStore((s) => s.showEventMarkers);
   const eventsBySymbol = useAppStore((s) => s.eventsBySymbol);
   const replay = useAppStore((s) => s.replay);
+  const scriptOverlay = useAppStore((s) => s.scriptOverlay);
 
   const setActivePane = useAppStore((s) => s.setActivePane);
   const setActiveTool = useAppStore((s) => s.setActiveTool);
@@ -479,10 +480,32 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       }
     }
 
+    // 叠加当前 Pine / 回测脚本计算出的自定义指标曲线
+    if (isPaneActive && scriptOverlay && scriptOverlay.visible && bars.length > 0) {
+      const firstTs = bars[0].ts;
+      const lastTs = bars[bars.length - 1].ts;
+      for (const plt of scriptOverlay.plots) {
+        const filtered = plt.data.filter((pt) => pt.time >= firstTs && pt.time <= lastTs);
+        if (filtered.length === 0) continue;
+        const targetPaneIdx = plt.pane === "main" ? 0 : nextPane++;
+        const s = chart.addSeries(
+          LineSeries,
+          { color: plt.color || "#38bdf8", lineWidth: 2, priceLineVisible: false },
+          targetPaneIdx
+        );
+        s.setData(filtered.map((pt) => ({ time: pt.time as Time, value: pt.value })));
+        added.push(s);
+        if (targetPaneIdx > 0) {
+          const ps = chart.panes();
+          if (ps[targetPaneIdx]) ps[targetPaneIdx].setHeight(subHeight);
+        }
+      }
+    }
+
     extraSeriesRef.current = added;
     setHoverBar(bars.length > 0 ? bars[bars.length - 1] : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode]);
+  }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode, isPaneActive, scriptOverlay]);
 
   // 4. 轻量级同步时段背景与画线重绘（绝不重建 Series）
   useEffect(() => {
@@ -604,9 +627,23 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       }
     }
 
+    if (isPaneActive && scriptOverlay && scriptOverlay.visible) {
+      for (const m of scriptOverlay.markers) {
+        if (m.time >= firstTs && m.time <= lastTs) {
+          markers.push({
+            time: m.time as Time,
+            position: m.position,
+            shape: m.shape,
+            color: m.color,
+            text: m.text,
+          });
+        }
+      }
+    }
+
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     plugin.setMarkers(markers);
-  }, [bars, symbol, interval, showEventMarkers, eventsBySymbol, isReplayPane, replay.account]);
+  }, [bars, symbol, interval, showEventMarkers, eventsBySymbol, isReplayPane, replay.account, isPaneActive, scriptOverlay]);
 
   const getChartPoint = (clientX: number, clientY: number): DrawingPoint | null => {
     const chart = chartRef.current;

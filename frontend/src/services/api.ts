@@ -1,4 +1,5 @@
 import type {
+  BacktestRunRecord,
   BarsResponse,
   DrawingObject,
   DrawingPoint,
@@ -9,6 +10,8 @@ import type {
   MarketEvent,
   PersistableDrawingTool,
   Quote,
+  ScriptEngine,
+  ScriptRecord,
   SearchResult,
   SymbolSummary,
   WatchlistItem,
@@ -116,6 +119,39 @@ export const api = {
     }),
   deleteLayout: (id: string) =>
     request<{ deleted: string }>(`/api/layouts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  listScripts: () => request<ScriptRecord[]>("/api/scripts"),
+  createScript: (payload: { name: string; engine: ScriptEngine; code: string; params?: Record<string, unknown> }) =>
+    request<ScriptRecord>("/api/scripts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateScript: (id: string, payload: { name?: string; code?: string; params?: Record<string, unknown> }) =>
+    request<ScriptRecord>(`/api/scripts/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteScript: (id: string) =>
+    request<{ deleted: string }>(`/api/scripts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  runBacktest: (payload: {
+    symbol: string;
+    interval: string;
+    session_mode?: "eth" | "rth";
+    script_id?: string;
+    code?: string;
+    initial_cash?: number;
+    commission?: number;
+    slippage_bps?: number;
+    params?: Record<string, unknown>;
+  }) =>
+    request<BacktestRunRecord>("/api/backtest/run", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listBacktestRuns: (limit = 20) => request<BacktestRunRecord[]>(`/api/backtest/runs?limit=${limit}`),
+  deleteBacktestRun: (id: string) =>
+    request<{ deleted: string }>(`/api/backtest/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
 
 export function createQuoteSocket(
