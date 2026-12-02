@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { MultiChartGrid } from "./chart/MultiChartGrid";
 import { BottomStatusBar } from "./components/BottomStatusBar";
 import { DrawingPropertyBar } from "./components/DrawingPropertyBar";
@@ -42,7 +42,14 @@ export default function App() {
     void bootstrapDefaultLayout();
   }, [authChecked, authRequired, authenticated, loadWatchlist, bootstrapDefaultLayout]);
 
-  // WebSocket 实时订阅自选列表与所有可见分屏标的
+  const sockRef = useRef<ReturnType<typeof createQuoteSocket> | null>(null);
+
+  const subscribedSymbolsKey = useMemo(() => {
+    const set = new Set([...watchlist.map((w) => w.symbol), ...panes.map((p) => p.symbol)]);
+    return Array.from(set).sort().join(",");
+  }, [watchlist, panes]);
+
+  // 持久维护单条 WebSocket 连接，仅在鉴权状态变更时建连/断开
   useEffect(() => {
     if (!authChecked || (authRequired && !authenticated)) return;
     const sock = createQuoteSocket((msg) => {
@@ -52,11 +59,21 @@ export default function App() {
         upsertLiveBar(msg.symbol, msg.interval, msg.bar as Bar);
       }
     });
+    sockRef.current = sock;
+    return () => {
+      sock.close();
+      if (sockRef.current === sock) {
+        sockRef.current = null;
+      }
+    };
+  }, [authChecked, authRequired, authenticated, upsertQuote, upsertLiveBar]);
 
-    const symbols = Array.from(new Set([...watchlist.map((w) => w.symbol), ...panes.map((p) => p.symbol)]));
-    sock.subscribe(symbols, activePane.symbol, activePane.interval);
-    return () => sock.close();
-  }, [authChecked, authRequired, authenticated, watchlist, panes, activePane.symbol, activePane.interval, upsertQuote, upsertLiveBar]);
+  // 仅在订阅标的集合或激活分屏周期变化时推送新的 subscribe 指令
+  useEffect(() => {
+    if (!sockRef.current) return;
+    const symbols = subscribedSymbolsKey ? subscribedSymbolsKey.split(",") : [];
+    sockRef.current.subscribe(symbols, activePane.symbol, activePane.interval);
+  }, [subscribedSymbolsKey, activePane.symbol, activePane.interval]);
 
   // 全局快捷键
   useEffect(() => {

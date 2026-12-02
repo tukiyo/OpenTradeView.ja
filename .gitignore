@@ -5,11 +5,13 @@ backend/**/__pycache__/
 backend/.pytest_cache/
 *.pyc
 *.pyo
+*.egg-info/
 
 # Node / Frontend
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+tsconfig.tsbuildinfo
 
 # Runtime data & env
 data/
