@@ -1,4 +1,8 @@
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ArrowUpToLine,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -7,6 +11,7 @@ import {
   EyeOff,
   Flag,
   FolderPlus,
+  GripVertical,
   Info,
   Lock,
   Maximize2,
@@ -21,6 +26,7 @@ import { useActivePane, useAppStore } from "../store/useAppStore";
 import type { WatchlistFlagColor } from "../types/market";
 import { DRAWING_TOOL_LABELS } from "../utils/drawingMath";
 import { formatPrice, formatVolume } from "../utils/time";
+import { moveSymbolByStep, moveSymbolRelative } from "../utils/watchlistOrder";
 import { DataWindowPanel } from "./DataWindowPanel";
 import { EarningsCalendarPanel } from "./EarningsCalendarPanel";
 import { FundamentalsPanel } from "./FundamentalsPanel";
@@ -67,6 +73,7 @@ export function RightWatchlistPanel({
     setSymbol,
     setSearchModalOpen,
     removeFromWatchlist,
+    reorderWatchlist,
     createWatchlistGroup,
     renameWatchlistGroup,
     deleteWatchlistGroup,
@@ -89,6 +96,9 @@ export function RightWatchlistPanel({
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [groupDraftName, setGroupDraftName] = useState("");
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  const [sortMode, setSortMode] = useState(false);
+  const [draggingSymbol, setDraggingSymbol] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ symbol: string; position: "before" | "after" } | null>(null);
   const draggingRef = useRef(false);
   const groupTabsRef = useRef<HTMLDivElement | null>(null);
   const groupDragRef = useRef({ active: false, startX: 0, startScrollLeft: 0, dragged: false });
@@ -189,6 +199,12 @@ export function RightWatchlistPanel({
   }, [updateGroupScrollState, watchlistGroups.length, watchlist.length, rightDrawerOpen, rightDrawerWidth, rightPanelTab]);
 
   const grouped = useMemo(() => {
+    if (filteredWatchlist.length === 0) return [];
+    if (activeWatchlistGroupId !== "all") {
+      const grpName =
+        watchlistGroups.find((g) => g.id === activeWatchlistGroupId)?.name ?? "当前分组";
+      return [[grpName, filteredWatchlist] as [string, typeof filteredWatchlist]];
+    }
     const map = new Map<string, typeof filteredWatchlist>();
     for (const item of filteredWatchlist) {
       const group = map.get(item.category) ?? [];
@@ -196,7 +212,7 @@ export function RightWatchlistPanel({
       map.set(item.category, group);
     }
     return Array.from(map.entries());
-  }, [filteredWatchlist]);
+  }, [filteredWatchlist, activeWatchlistGroupId, watchlistGroups]);
 
   const formatMarketCap = (val: number | null | undefined) => {
     if (!val) return "--";
@@ -529,12 +545,12 @@ export function RightWatchlistPanel({
             </div>
           )}
 
-          {/* 四色旗标筛选 */}
+          {/* 四色旗标筛选 + 手动排序开关 */}
           <div className="flex items-center justify-between gap-1 pt-0.5">
-            <span className="flex items-center gap-1 text-[10px] text-[var(--tv-text-muted)]">
-              <Flag className="w-3 h-3" /> 旗标:
-            </span>
             <div className="flex items-center gap-1">
+              <span className="flex items-center gap-1 text-[10px] text-[var(--tv-text-muted)]">
+                <Flag className="w-3 h-3" /> 旗标:
+              </span>
               <button
                 onClick={() => setActiveFlagFilter("all")}
                 className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
@@ -559,6 +575,25 @@ export function RightWatchlistPanel({
                 </button>
               ))}
             </div>
+
+            <button
+              type="button"
+              data-testid="watchlist-sort-mode-btn"
+              onClick={() => {
+                setSortMode((v) => !v);
+                setDraggingSymbol(null);
+                setDropTarget(null);
+              }}
+              title={sortMode ? "完成排序并返回正常浏览" : "开启手动排序（支持拖拽或点按上下/置顶调整顺序）"}
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] cursor-pointer transition shrink-0 ${
+                sortMode
+                  ? "bg-[var(--tv-accent)] border-[var(--tv-accent)] text-white font-semibold"
+                  : "border-[var(--tv-border)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)]"
+              }`}
+            >
+              <ArrowUpDown className="w-2.5 h-2.5" />
+              <span>{sortMode ? "完成" : "排序"}</span>
+            </button>
           </div>
         </div>
 
@@ -569,125 +604,275 @@ export function RightWatchlistPanel({
               当前分组或旗标筛选下暂无自选标的
             </div>
           ) : (
-            grouped.map(([category, items]) => (
-              <div key={category} className="py-1">
-                <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--tv-text-muted)]">
-                  {category}
-                </div>
-                {items.map((item) => {
-                  const q = quotes[item.symbol];
-                  const dirInfo = quoteDirections[item.symbol];
-                  const isFlashing = Boolean(dirInfo && Date.now() - dirInfo.ts < 1200);
-                  const flashClass = !isFlashing
-                    ? ""
-                    : dirInfo.dir === "up"
-                      ? colorScheme === "intl"
-                        ? "animate-flash-up"
-                        : "animate-flash-down"
-                      : colorScheme === "intl"
-                        ? "animate-flash-down"
-                        : "animate-flash-up";
-                  const isSelected = item.symbol === symbol;
-                  const pct = q?.change_percent ?? null;
-                  const isUp = (pct ?? 0) >= 0;
-                  const flagInfo = item.flag_color ? FLAG_META[item.flag_color] : null;
+            grouped.map(([category, items]) => {
+              const sectionSymbols = items.map((it) => it.symbol);
+              return (
+                <div key={category} className="py-1">
+                  <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold tracking-wider text-[var(--tv-text-muted)]">
+                    <span className="truncate">{category}</span>
+                    {sortMode && (
+                      <span className="text-[9px] font-normal text-[var(--tv-accent)]">
+                        拖动或点右侧箭头调序
+                      </span>
+                    )}
+                  </div>
+                  {items.map((item, itemIdx) => {
+                    const q = quotes[item.symbol];
+                    const dirInfo = quoteDirections[item.symbol];
+                    const isFlashing = Boolean(dirInfo && Date.now() - dirInfo.ts < 1200);
+                    const flashClass = !isFlashing
+                      ? ""
+                      : dirInfo.dir === "up"
+                        ? colorScheme === "intl"
+                          ? "animate-flash-up"
+                          : "animate-flash-down"
+                        : colorScheme === "intl"
+                          ? "animate-flash-down"
+                          : "animate-flash-up";
+                    const isSelected = item.symbol === symbol;
+                    const pct = q?.change_percent ?? null;
+                    const isUp = (pct ?? 0) >= 0;
+                    const flagInfo = item.flag_color ? FLAG_META[item.flag_color] : null;
+                    const isDragging = draggingSymbol === item.symbol;
+                    const isDropBefore =
+                      dropTarget?.symbol === item.symbol && dropTarget.position === "before";
+                    const isDropAfter =
+                      dropTarget?.symbol === item.symbol && dropTarget.position === "after";
 
-                  return (
-                    <div
-                      key={item.symbol}
-                      onClick={() => {
-                        setSymbol(item.symbol);
-                        onSelectSymbol?.();
-                      }}
-                      className={`group px-2.5 py-2 lg:py-1.5 flex items-center justify-between cursor-pointer transition ${
-                        isSelected
-                          ? "bg-[#2962ff24] border-l-2 border-[var(--tv-accent)]"
-                          : "hover:bg-[var(--tv-panel-hover)]"
-                      }`}
-                    >
-                      <div className="min-w-0 flex items-center gap-1.5 pr-1.5">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleCycleFlag(item.symbol, item.flag_color);
-                          }}
-                          aria-label={`切换 ${item.symbol} 旗标颜色`}
-                          title="点击循环切换红/橙/绿/蓝旗标"
-                          className="w-4 h-4 rounded flex items-center justify-center shrink-0 hover:bg-[var(--tv-bg)] cursor-pointer"
-                        >
+                    return (
+                      <div
+                        key={item.symbol}
+                        draggable
+                        data-testid={`watchlist-row-${item.symbol}`}
+                        onDragStart={(e) => {
+                          setDraggingSymbol(item.symbol);
+                          e.dataTransfer.effectAllowed = "move";
+                          e.dataTransfer.setData("text/plain", item.symbol);
+                        }}
+                        onDragOver={(e) => {
+                          const src = draggingSymbol;
+                          if (!src || src === item.symbol || !sectionSymbols.includes(src)) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const position: "before" | "after" =
+                            e.clientY - rect.top < rect.height / 2 ? "before" : "after";
+                          setDropTarget((prev) =>
+                            prev && prev.symbol === item.symbol && prev.position === position
+                              ? prev
+                              : { symbol: item.symbol, position }
+                          );
+                        }}
+                        onDragLeave={() => {
+                          setDropTarget((prev) => (prev?.symbol === item.symbol ? null : prev));
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const sourceSym = e.dataTransfer.getData("text/plain") || draggingSymbol;
+                          if (sourceSym && sourceSym !== item.symbol && sectionSymbols.includes(sourceSym)) {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const pos: "before" | "after" =
+                              dropTarget?.symbol === item.symbol
+                                ? dropTarget.position
+                                : e.clientY - rect.top < rect.height / 2
+                                  ? "before"
+                                  : "after";
+                            const nextList = moveSymbolRelative(
+                              watchlist,
+                              sectionSymbols,
+                              sourceSym,
+                              item.symbol,
+                              pos
+                            );
+                            if (nextList !== watchlist) {
+                              void reorderWatchlist(nextList);
+                            }
+                          }
+                          setDraggingSymbol(null);
+                          setDropTarget(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggingSymbol(null);
+                          setDropTarget(null);
+                        }}
+                        onClick={() => {
+                          if (sortMode) return;
+                          setSymbol(item.symbol);
+                          onSelectSymbol?.();
+                        }}
+                        className={`group px-2 py-2 lg:py-1.5 flex items-center justify-between transition border-t-2 border-b-2 ${
+                          isDropBefore
+                            ? "border-t-[var(--tv-accent)] border-b-transparent"
+                            : isDropAfter
+                              ? "border-t-transparent border-b-[var(--tv-accent)]"
+                              : "border-t-transparent border-b-transparent"
+                        } ${isDragging ? "opacity-40" : ""} ${
+                          sortMode ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+                        } ${
+                          isSelected
+                            ? "bg-[#2962ff24] border-l-2 border-l-[var(--tv-accent)]"
+                            : "hover:bg-[var(--tv-panel-hover)]"
+                        }`}
+                      >
+                        <div className="min-w-0 flex items-center gap-1 pr-1.5">
                           <span
-                            className={`w-2.5 h-2.5 rounded-full border ${
-                              flagInfo ? "border-transparent" : "border-[var(--tv-text-muted)]/40"
+                            title="按住上下拖动调整顺序"
+                            className={`shrink-0 cursor-grab active:cursor-grabbing ${
+                              sortMode
+                                ? "text-[var(--tv-accent)]"
+                                : "text-[var(--tv-text-muted)]/40 group-hover:text-[var(--tv-text-muted)]"
                             }`}
-                            style={{ backgroundColor: flagInfo ? flagInfo.color : "transparent" }}
-                          />
-                        </button>
+                          >
+                            <GripVertical className="w-3 h-3" />
+                          </span>
 
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1">
-                            <span className="text-xs font-semibold text-[var(--tv-text)] truncate">{item.symbol}</span>
-                            {q?.session_label && (
-                              <span className="text-[9px] px-1 rounded bg-[var(--tv-bg)] text-[var(--tv-text-muted)] border border-[var(--tv-border)]">
-                                {q.session_label}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[10px] text-[var(--tv-text-muted)] truncate">{item.name}</div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        {watchlistGroups.length > 1 && (
-                          <select
-                            value={item.group_id || "default"}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => {
+                          <button
+                            onClick={(e) => {
                               e.stopPropagation();
-                              void patchWatchlistItem(item.symbol, { group_id: e.target.value });
+                              handleCycleFlag(item.symbol, item.flag_color);
                             }}
-                            aria-label={`更改 ${item.symbol} 所属分组`}
-                            title="移动至分组"
-                            className="hidden group-hover:block max-w-[66px] px-1 py-0.5 rounded border border-[var(--tv-border)] bg-[var(--tv-bg)] text-[9px] text-[var(--tv-text-muted)] cursor-pointer"
+                            aria-label={`切换 ${item.symbol} 旗标颜色`}
+                            title="点击循环切换红/橙/绿/蓝旗标"
+                            className="w-4 h-4 rounded flex items-center justify-center shrink-0 hover:bg-[var(--tv-bg)] cursor-pointer"
                           >
-                            {watchlistGroups.map((g) => (
-                              <option key={g.id} value={g.id}>
-                                {g.name}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                        <div className="text-right">
-                          <div
-                            key={`${item.symbol}-${q?.price ?? "na"}`}
-                            className={`text-xs font-mono text-[var(--tv-text)] px-1 -mx-1 rounded ${flashClass}`}
-                          >
-                            {formatPrice(q?.price)}
-                          </div>
-                          <div
-                            className={`text-[10px] font-mono ${
-                              pct === null ? "text-[var(--tv-text-muted)]" : isUp ? upColor : downColor
-                            }`}
-                          >
-                            {pct === null ? "--" : `${isUp ? "+" : ""}${pct.toFixed(2)}%`}
+                            <span
+                              className={`w-2.5 h-2.5 rounded-full border ${
+                                flagInfo ? "border-transparent" : "border-[var(--tv-text-muted)]/40"
+                              }`}
+                              style={{ backgroundColor: flagInfo ? flagInfo.color : "transparent" }}
+                            />
+                          </button>
+
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1">
+                              <span className="text-xs font-semibold text-[var(--tv-text)] truncate">{item.symbol}</span>
+                              {q?.session_label && (
+                                <span className="text-[9px] px-1 rounded bg-[var(--tv-bg)] text-[var(--tv-text-muted)] border border-[var(--tv-border)]">
+                                  {q.session_label}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-[var(--tv-text-muted)] truncate">{item.name}</div>
                           </div>
                         </div>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void removeFromWatchlist(item.symbol);
-                          }}
-                          aria-label={`将 ${item.symbol} 移出自选`}
-                          className="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 p-1 lg:p-0.5 rounded hover:bg-[var(--tv-bg)] text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer transition"
-                          title="移出自选"
-                        >
-                          <X className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
-                        </button>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          {!sortMode && watchlistGroups.length > 1 && (
+                            <select
+                              value={item.group_id || "default"}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => {
+                                e.stopPropagation();
+                                void patchWatchlistItem(item.symbol, { group_id: e.target.value });
+                              }}
+                              aria-label={`更改 ${item.symbol} 所属分组`}
+                              title="移动至分组"
+                              className="hidden group-hover:block max-w-[66px] px-1 py-0.5 rounded border border-[var(--tv-border)] bg-[var(--tv-bg)] text-[9px] text-[var(--tv-text-muted)] cursor-pointer"
+                            >
+                              {watchlistGroups.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          <div className="text-right">
+                            <div
+                              key={`${item.symbol}-${q?.price ?? "na"}`}
+                              className={`text-xs font-mono text-[var(--tv-text)] px-1 -mx-1 rounded ${flashClass}`}
+                            >
+                              {formatPrice(q?.price)}
+                            </div>
+                            <div
+                              className={`text-[10px] font-mono ${
+                                pct === null ? "text-[var(--tv-text-muted)]" : isUp ? upColor : downColor
+                              }`}
+                            >
+                              {pct === null ? "--" : `${isUp ? "+" : ""}${pct.toFixed(2)}%`}
+                            </div>
+                          </div>
+
+                          {sortMode ? (
+                            <div className="flex items-center gap-0.5 pl-0.5">
+                              <button
+                                type="button"
+                                disabled={itemIdx === 0}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const nextList = moveSymbolByStep(
+                                    watchlist,
+                                    sectionSymbols,
+                                    item.symbol,
+                                    "top"
+                                  );
+                                  if (nextList !== watchlist) void reorderWatchlist(nextList);
+                                }}
+                                aria-label={`将 ${item.symbol} 置顶`}
+                                title="置顶"
+                                className="p-1 rounded hover:bg-[var(--tv-bg)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                <ArrowUpToLine className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={itemIdx === 0}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const nextList = moveSymbolByStep(
+                                    watchlist,
+                                    sectionSymbols,
+                                    item.symbol,
+                                    "up"
+                                  );
+                                  if (nextList !== watchlist) void reorderWatchlist(nextList);
+                                }}
+                                aria-label={`上移 ${item.symbol}`}
+                                title="上移一位"
+                                className="p-1 rounded hover:bg-[var(--tv-bg)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={itemIdx >= items.length - 1}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const nextList = moveSymbolByStep(
+                                    watchlist,
+                                    sectionSymbols,
+                                    item.symbol,
+                                    "down"
+                                  );
+                                  if (nextList !== watchlist) void reorderWatchlist(nextList);
+                                }}
+                                aria-label={`下移 ${item.symbol}`}
+                                title="下移一位"
+                                className="p-1 rounded hover:bg-[var(--tv-bg)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void removeFromWatchlist(item.symbol);
+                              }}
+                              aria-label={`将 ${item.symbol} 移出自选`}
+                              className="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 p-1 lg:p-0.5 rounded hover:bg-[var(--tv-bg)] text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer transition"
+                              title="移出自选"
+                            >
+                              <X className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ))
+                    );
+                  })}
+                </div>
+              );
+            })
           )}
         </div>
       </div>

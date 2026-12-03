@@ -487,6 +487,7 @@ interface AppState {
   loadWatchlist: () => Promise<void>;
   addToWatchlist: (symbol: string, name?: string) => Promise<void>;
   removeFromWatchlist: (symbol: string) => Promise<void>;
+  reorderWatchlist: (nextList: WatchlistItem[]) => Promise<void>;
   loadWatchlistGroups: () => Promise<void>;
   createWatchlistGroup: (name: string) => Promise<WatchlistGroup>;
   renameWatchlistGroup: (id: string, name: string) => Promise<void>;
@@ -1737,6 +1738,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   removeFromWatchlist: async (symbol) => {
     await api.deleteWatchlist(symbol);
     set((s) => ({ watchlist: s.watchlist.filter((w) => w.symbol !== symbol) }));
+  },
+
+  reorderWatchlist: async (nextList) => {
+    const prev = get().watchlist;
+    set({ watchlist: nextList });
+    try {
+      await api.reorderWatchlist(nextList.map((w) => w.symbol));
+    } catch {
+      set({ watchlist: prev });
+      get().showToast("保存自选排序失败，已恢复原顺序");
+    }
   },
 
   loadWatchlistGroups: async () => {

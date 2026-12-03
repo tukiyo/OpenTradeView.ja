@@ -151,16 +151,22 @@ def add_watchlist_item(request: Request, payload: WatchlistCreateRequest):
     db_path = request.app.state.db_path
     sym = payload.symbol.strip().upper()
     name = payload.name.strip() or sym
-    category = payload.category.strip()
-    if not category or category == "自选":
-        category = CATEGORY_MAP.get(detect_market_type(sym), "美股/ETF")
+    raw_category = payload.category.strip()
 
     now_ts = int(time.time())
     with get_db(db_path) as conn:
         grp_id = payload.group_id.strip() or "default"
-        grp_exists = conn.execute("SELECT 1 FROM watchlist_groups WHERE id = ?", (grp_id,)).fetchone()
-        if not grp_exists:
+        grp_row = conn.execute("SELECT id, name FROM watchlist_groups WHERE id = ?", (grp_id,)).fetchone()
+        if not grp_row:
             grp_id = "default"
+
+        if raw_category and raw_category != "自选":
+            category = raw_category
+        elif grp_id != "default" and grp_row:
+            category = str(grp_row["name"])
+        else:
+            category = CATEGORY_MAP.get(detect_market_type(sym), "美股/ETF")
+
         max_row = conn.execute("SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM watchlist").fetchone()
         next_order = int(max_row["max_order"]) + 1 if max_row else 0
         conn.execute(
@@ -192,20 +198,25 @@ def update_watchlist_item(request: Request, symbol: str, payload: WatchlistUpdat
             raise HTTPException(status_code=404, detail=f"自选标的 {sym} 不存在")
 
         new_group_id = str(row["group_id"] or "default")
+        new_category = str(row["category"] or "美股/ETF")
         if "group_id" in fields and payload.group_id is not None:
             candidate = payload.group_id.strip() or "default"
-            exists = conn.execute("SELECT 1 FROM watchlist_groups WHERE id = ?", (candidate,)).fetchone()
-            if not exists:
+            grp_row = conn.execute("SELECT id, name FROM watchlist_groups WHERE id = ?", (candidate,)).fetchone()
+            if not grp_row:
                 raise HTTPException(status_code=404, detail=f"分组 {candidate} 不存在")
             new_group_id = candidate
+            if candidate == "default":
+                new_category = CATEGORY_MAP.get(detect_market_type(sym), "美股/ETF")
+            else:
+                new_category = str(grp_row["name"])
 
         new_flag = row["flag_color"]
         if "flag_color" in fields:
             new_flag = None if not payload.flag_color else payload.flag_color
 
         conn.execute(
-            "UPDATE watchlist SET group_id = ?, flag_color = ? WHERE symbol = ?",
-            (new_group_id, new_flag, sym),
+            "UPDATE watchlist SET group_id = ?, category = ?, flag_color = ? WHERE symbol = ?",
+            (new_group_id, new_category, new_flag, sym),
         )
         updated = conn.execute(
             "SELECT symbol, name, category, sort_order, added_at, group_id, flag_color FROM watchlist WHERE symbol = ?",

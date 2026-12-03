@@ -111,6 +111,11 @@ export const api = {
     }),
   deleteWatchlist: (symbol: string) =>
     request<{ deleted: string }>(`/api/watchlist/${encodeURIComponent(symbol)}`, { method: "DELETE" }),
+  reorderWatchlist: (symbols: string[]) =>
+    request<{ updated: number }>("/api/watchlist/reorder", {
+      method: "PUT",
+      body: JSON.stringify({ symbols }),
+    }),
   listWatchlistGroups: () => request<WatchlistGroup[]>("/api/watchlist/groups"),
   createWatchlistGroup: (name: string) =>
     request<WatchlistGroup>("/api/watchlist/groups", {
