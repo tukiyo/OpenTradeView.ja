@@ -37,7 +37,7 @@ import {
   toHeikinAshi,
 } from "../utils/indicators";
 import { sliceReplayBars } from "../utils/replayEngine";
-import { computeBarCountdown, formatPrice, formatUnixTime, formatVolume } from "../utils/time";
+import { computeBarCountdown, formatBarVolume, formatPrice, formatUnixTime, isVolumeUnavailable } from "../utils/time";
 import { chartSyncBus } from "./chartSyncBus";
 import { DrawingPrimitive } from "./DrawingPrimitive";
 import { PineDrawingPrimitive } from "./PineDrawingPrimitive";
@@ -738,19 +738,27 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       if (ind.kind === "VOL") {
         const s = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceLineVisible: false }, paneIndex);
         s.setData(
-          bars.map((b) => ({
-            time: b.ts as Time,
-            value: b.volume,
-            color: b.close >= b.open ? `${upColor}99` : `${downColor}99`,
-          }))
+          bars.map((b) =>
+            isVolumeUnavailable(b)
+              ? { time: b.ts as Time }
+              : {
+                  time: b.ts as Time,
+                  value: b.volume,
+                  color: b.close >= b.open ? `${upColor}99` : `${downColor}99`,
+                }
+          )
         );
         added.push(s);
         updaters.push((_, lb) => {
-          s.update({
-            time: lb.ts as Time,
-            value: lb.volume,
-            color: lb.close >= lb.open ? `${upColor}99` : `${downColor}99`,
-          });
+          s.update(
+            isVolumeUnavailable(lb)
+              ? { time: lb.ts as Time }
+              : {
+                  time: lb.ts as Time,
+                  value: lb.volume,
+                  color: lb.close >= lb.open ? `${upColor}99` : `${downColor}99`,
+                }
+          );
         });
       } else if (ind.kind === "MACD") {
         const fast = ind.params.fast ?? 12;
@@ -1655,7 +1663,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
             </span>
             {splitMode === "1" && (
               <span className="hidden sm:inline font-mono text-[11px] text-[var(--tv-text-muted)]">
-                量 {formatVolume(hoverBar.volume)}
+                量 {formatBarVolume(hoverBar)}
               </span>
             )}
           </>

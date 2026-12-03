@@ -29,6 +29,20 @@ export function formatPrice(price: number | null | undefined): string {
   return price.toFixed(4);
 }
 
+const NO_VOLUME_SESSIONS = new Set(["pre", "post", "overnight"]);
+
+export function isVolumeUnavailable(
+  bar: { volume: number; session?: string | null } | null | undefined
+): boolean {
+  return Boolean(bar) && !(bar!.volume > 0) && NO_VOLUME_SESSIONS.has(String(bar!.session ?? ""));
+}
+
+export function formatBarVolume(
+  bar: { volume: number; session?: string | null } | null | undefined
+): string {
+  return isVolumeUnavailable(bar) ? "无数据" : formatVolume(bar?.volume);
+}
+
 export function formatVolume(vol: number | null | undefined): string {
   if (vol === null || vol === undefined || Number.isNaN(vol)) return "--";
   if (vol >= 1e9) return `${(vol / 1e9).toFixed(2)}B`;

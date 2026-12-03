@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeBarCountdown, formatPrice, formatVolume } from "../time";
+import { computeBarCountdown, formatBarVolume, formatPrice, formatVolume, isVolumeUnavailable } from "../time";
 
 describe("M8 时间与格式化工具", () => {
   it("可精确计算各周期 K 线收盘倒计时", () => {
@@ -17,5 +17,18 @@ describe("M8 时间与格式化工具", () => {
     expect(formatPrice(1234.56)).toBe("1,234.56");
     expect(formatPrice(18.234)).toBe("18.23");
     expect(formatVolume(2_500_000)).toBe("2.50M");
+  });
+
+  it("盘前盘后夜盘无量时返回无数据，常规时段零值仍显示 0", () => {
+    expect(isVolumeUnavailable({ volume: 0, session: "pre" })).toBe(true);
+    expect(formatBarVolume({ volume: 0, session: "pre" })).toBe("无数据");
+    expect(formatBarVolume({ volume: 0, session: "post" })).toBe("无数据");
+    expect(formatBarVolume({ volume: 0, session: "overnight" })).toBe("无数据");
+
+    expect(isVolumeUnavailable({ volume: 0, session: "regular" })).toBe(false);
+    expect(formatBarVolume({ volume: 0, session: "regular" })).toBe("0");
+
+    expect(isVolumeUnavailable({ volume: 1500, session: "pre" })).toBe(false);
+    expect(formatBarVolume({ volume: 1500, session: "pre" })).toBe("1.50K");
   });
 });

@@ -226,8 +226,19 @@ def get_db(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
 
 
 def _migrate_schema(conn: sqlite3.Connection) -> None:
-    """对历史数据库执行幂等列迁移与冗余索引清理，确保老表结构平滑升级。"""
+    """对历史数据库执行幂等列迁移、冗余索引清理与不对齐零碎 K 线清理。"""
     conn.execute("DROP INDEX IF EXISTS idx_bars_symbol_interval_ts")
+    for iv, step in (
+        ("1m", 60),
+        ("2m", 120),
+        ("3m", 180),
+        ("5m", 300),
+        ("10m", 600),
+        ("15m", 900),
+        ("30m", 1800),
+        ("1h", 1800),
+    ):
+        conn.execute("DELETE FROM bars WHERE interval = ? AND ts % ? != 0", (iv, step))
     cols = {row["name"] for row in conn.execute("PRAGMA table_info(scripts)").fetchall()}
     migrations = [
         ("source_url", "TEXT NOT NULL DEFAULT ''"),

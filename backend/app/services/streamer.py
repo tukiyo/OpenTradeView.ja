@@ -60,6 +60,9 @@ def apply_tick_to_bar(
     if step is None:
         return None
 
+    if step <= 1800 and last_bar.ts % step != 0:
+        last_bar = last_bar.model_copy(update={"ts": (last_bar.ts // step) * step})
+
     bucket_ts = (tick_ts // step) * step
     if bucket_ts < last_bar.ts:
         return None

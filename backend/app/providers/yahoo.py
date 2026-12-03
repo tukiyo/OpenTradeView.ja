@@ -57,6 +57,14 @@ RESAMPLE_SPEC: dict[str, tuple[str, int]] = {
     "12h": ("1h", 43200),
 }
 
+ALIGN_STEP_SECONDS: dict[str, int] = {
+    "1m": 60,
+    "2m": 120,
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+}
+
 FALLBACK_SYMBOLS = [
     SearchResultModel(symbol="AAPL", name="Apple Inc.", exchange="NASDAQ", quote_type="EQUITY", market_type="us_equity"),
     SearchResultModel(symbol="NVDA", name="NVIDIA Corporation", exchange="NASDAQ", quote_type="EQUITY", market_type="us_equity"),
@@ -135,16 +143,17 @@ class YahooProvider(MarketDataProvider):
         self._fundamentals_cache: dict[str, tuple[float, FundamentalsResponse]] = {}
 
     def _df_to_bars(self, sym: str, df: pd.DataFrame, interval_for_session: str) -> list[BarModel]:
-        """将 yfinance DataFrame 统一转换为 BarModel 列表并标注交易时段。"""
+        """将 yfinance DataFrame 统一转换为 BarModel 列表，对齐进行中柱时间戳并标注交易时段。"""
         if df is None or df.empty:
             return []
-        bars: list[BarModel] = []
+        by_ts: dict[int, BarModel] = {}
         idx = df.index
         if idx.tz is None:
             idx = idx.tz_localize("UTC")
         else:
             idx = idx.tz_convert("UTC")
 
+        align_step = ALIGN_STEP_SECONDS.get(interval_for_session)
         for ts_pd, row in zip(idx, df.itertuples(index=False)):
             open_val = getattr(row, "Open", None)
             high_val = getattr(row, "High", None)
@@ -154,20 +163,23 @@ class YahooProvider(MarketDataProvider):
             if pd.isna(open_val) or pd.isna(high_val) or pd.isna(low_val) or pd.isna(close_val):
                 continue
             ts_sec = int(ts_pd.timestamp())
+            if align_step is not None:
+                ts_sec -= ts_sec % align_step
+            elif interval_for_session == "1h" and ts_sec % 1800 != 0:
+                # 美股 1h 柱分布在 :00/:30 两种网格，丢弃进行中不整齐快照避免写库污染
+                continue
             session, trade_date = classify_bar_session(sym, ts_sec, interval=interval_for_session)
-            bars.append(
-                BarModel(
-                    ts=ts_sec,
-                    open=float(open_val),
-                    high=float(high_val),
-                    low=float(low_val),
-                    close=float(close_val),
-                    volume=0.0 if pd.isna(vol_val) else float(vol_val),
-                    session=session,
-                    trade_date=trade_date,
-                )
+            by_ts[ts_sec] = BarModel(
+                ts=ts_sec,
+                open=float(open_val),
+                high=float(high_val),
+                low=float(low_val),
+                close=float(close_val),
+                volume=0.0 if pd.isna(vol_val) else float(vol_val),
+                session=session,
+                trade_date=trade_date,
             )
-        return bars
+        return [by_ts[ts] for ts in sorted(by_ts)]
 
     async def fetch_bars(self, symbol: str, interval: str, period: str | None = None) -> list[BarModel]:
         sym = symbol.strip().upper()

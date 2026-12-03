@@ -11,7 +11,7 @@ import {
   calcVWAP,
   toHeikinAshi,
 } from "../utils/indicators";
-import { formatPrice, formatUnixTime, formatVolume } from "../utils/time";
+import { formatBarVolume, formatPrice, formatUnixTime } from "../utils/time";
 
 const SESSION_LABELS: Record<string, string> = {
   overnight: "夜盘",
@@ -184,7 +184,7 @@ export function DataWindowPanel() {
             v: `${diff >= 0 ? "+" : ""}${diff.toFixed(2)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`,
             cls: valCls,
           },
-          { k: "成交量", v: formatVolume(targetBar.volume), cls: "text-[var(--tv-text)]" },
+          { k: "成交量", v: formatBarVolume(targetBar), cls: "text-[var(--tv-text)]" },
         ].map((row) => (
           <div key={row.k} className="flex items-center justify-between py-0.5">
             <span className="text-[var(--tv-text-muted)]">{row.k}</span>
