@@ -103,6 +103,44 @@ function resolveSizePx(sz?: string): number {
   }
 }
 
+export function computeLabelDrawRect(
+  lb: Pick<ResolvedLabel, "x" | "y" | "style">,
+  bw: number,
+  bh: number,
+  width: number,
+  height: number
+): { bx: number; by: number } | null {
+  let bx = lb.x - bw / 2;
+  let by = lb.y - bh / 2;
+  if (lb.style.includes("label_up")) {
+    by = lb.y + 6;
+  } else if (lb.style.includes("label_down")) {
+    by = lb.y - bh - 6;
+  } else if (lb.style.includes("label_left")) {
+    bx = lb.x + 8;
+  } else if (lb.style.includes("label_right")) {
+    bx = lb.x - bw - 8;
+  }
+
+  const isAnchoredHud =
+    lb.style.includes("label_left") &&
+    lb.x >= 0 &&
+    lb.x <= width + 60 &&
+    lb.y >= -bh &&
+    lb.y <= height + bh;
+
+  if (isAnchoredHud) {
+    bx = Math.max(6, Math.min(width - bw - 6, bx));
+    by = Math.max(6, Math.min(height - bh - 6, by));
+    return { bx, by };
+  }
+
+  if (bx + bw <= 0 || bx >= width || by + bh <= 0 || by >= height) {
+    return null;
+  }
+  return { bx, by };
+}
+
 function setCanvasDash(ctx: CanvasRenderingContext2D, style?: string) {
   if (!style) {
     ctx.setLineDash([]);
@@ -130,10 +168,12 @@ class PineBottomRenderer implements IPrimitivePaneRenderer {
 
     target.useMediaCoordinateSpace((scope) => {
       const ctx = scope.context;
+      const width = scope.mediaSize.width;
       const height = scope.mediaSize.height;
 
       // 1. bgcolor 背景色带
       for (const s of bgStrips) {
+        if (s.x2 < 0 || s.x1 > width) continue;
         ctx.fillStyle = s.color;
         ctx.fillRect(s.x1, 0, Math.max(1, s.x2 - s.x1), height);
       }
@@ -222,12 +262,13 @@ class PineTopRenderer implements IPrimitivePaneRenderer {
 
       // 2. plotshape() / plotchar() 离散信号图形
       for (const sh of shapes) {
+        const cy = sh.y;
+        const cx = sh.x;
+        if (cx < -48 || cx > width + 48 || cy < -48 || cy > height + 48) continue;
         ctx.save();
         const r = Math.max(4, sh.sizePx * 0.45);
         ctx.fillStyle = sh.color;
         ctx.strokeStyle = sh.color;
-        const cy = sh.y;
-        const cx = sh.x;
 
         if (sh.char) {
           ctx.font = `bold ${Math.max(11, sh.sizePx + 2)}px -apple-system, BlinkMacSystemFont, sans-serif`;
@@ -323,21 +364,12 @@ class PineTopRenderer implements IPrimitivePaneRenderer {
         const bw = maxW + padX * 2;
         const bh = linesArr.length * lineHeight + padY * 2;
 
-        let bx = lb.x - bw / 2;
-        let by = lb.y - bh / 2;
-        if (lb.style.includes("label_up")) {
-          by = lb.y + 6;
-        } else if (lb.style.includes("label_down")) {
-          by = lb.y - bh - 6;
-        } else if (lb.style.includes("label_left")) {
-          bx = lb.x + 8;
-        } else if (lb.style.includes("label_right")) {
-          bx = lb.x - bw - 8;
+        const rect = computeLabelDrawRect(lb, bw, bh, width, height);
+        if (!rect) {
+          ctx.restore();
+          continue;
         }
-
-        // 避免贴边 HUD 超出可视画布或覆盖右侧价格坐标轴
-        bx = Math.max(6, Math.min(width - bw - 74, bx));
-        by = Math.max(6, Math.min(height - bh - 26, by));
+        const { bx, by } = rect;
 
         if (!lb.style.includes("none")) {
           ctx.fillStyle = lb.color || "#0f172ae6";

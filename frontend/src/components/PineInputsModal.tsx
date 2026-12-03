@@ -2,6 +2,12 @@ import { RotateCcw, Settings, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useAppStore } from "../store/useAppStore";
 import type { PineInputMeta } from "../types/market";
+import {
+  localizePineGroup,
+  localizePineInput,
+  localizePineOption,
+  localizePineScriptTitle,
+} from "../utils/pineInputI18n";
 import { extractPineInputs } from "../utils/pineRunner";
 
 const COMMON_TIMEFRAMES = [
@@ -117,7 +123,9 @@ export function PineInputsModal() {
         <div className="px-4 py-3 border-b border-[var(--tv-border)] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Settings className="w-4 h-4 text-[var(--tv-accent)] shrink-0" />
-            <span className="font-semibold text-sm truncate">{scriptName} — 参数设置</span>
+            <span className="font-semibold text-sm truncate">
+              {localizePineScriptTitle(scriptName)} — 参数设置
+            </span>
           </div>
           <button
             type="button"
@@ -140,14 +148,15 @@ export function PineInputsModal() {
           ) : (
             Array.from(groups.entries()).map(([groupName, items]) => (
               <div key={groupName} className="space-y-2">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--tv-accent)] border-b border-[var(--tv-border)]/60 pb-1">
-                  {groupName}
+                <div className="text-[11px] font-semibold tracking-wide text-[var(--tv-accent)] border-b border-[var(--tv-border)]/60 pb-1">
+                  {localizePineGroup(groupName)}
                 </div>
                 <div className="space-y-2">
                   {items.map((m) => {
                     const key = m.title || m.name || m.id;
                     const value = draftValues[key] ?? m.defval;
                     const hasOptions = Array.isArray(m.options) && m.options.length > 0;
+                    const localized = localizePineInput(m);
 
                     return (
                       <div
@@ -155,10 +164,10 @@ export function PineInputsModal() {
                         className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-4 py-1"
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="text-[var(--tv-text)] font-medium">{m.title || m.name}</div>
-                          {m.tooltip && (
+                          <div className="text-[var(--tv-text)] font-medium">{localized.label}</div>
+                          {localized.tooltip && (
                             <div className="text-[10px] text-[var(--tv-text-muted)] leading-snug mt-0.5">
-                              {m.tooltip}
+                              {localized.tooltip}
                             </div>
                           )}
                         </div>
@@ -188,7 +197,7 @@ export function PineInputsModal() {
                             >
                               {m.options!.map((opt) => (
                                 <option key={String(opt)} value={String(opt)}>
-                                  {String(opt)}
+                                  {localizePineOption(opt)}
                                 </option>
                               ))}
                             </select>

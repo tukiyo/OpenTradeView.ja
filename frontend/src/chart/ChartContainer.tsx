@@ -846,10 +846,17 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
             targetPaneIdx = scriptSubPaneIdx;
           }
 
+          const lastPt = filtered[filtered.length - 1];
+          const isActiveAtLatest = Boolean(lastPt && lastPt.time === lastTs && lastPt.value !== null);
+
           if (plt.style === "histogram" || plt.style === "columns") {
             const s = chart.addSeries(
               HistogramSeries,
-              { color: plt.color || "#38bdf8", priceLineVisible: false },
+              {
+                color: plt.color || "#38bdf8",
+                priceLineVisible: false,
+                lastValueVisible: isActiveAtLatest,
+              },
               targetPaneIdx
             );
             s.setData(
@@ -867,6 +874,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
                 bottomColor: `${plt.color || "#38bdf8"}05`,
                 lineWidth: (plt.lineWidth ?? 2) as 1 | 2 | 3 | 4,
                 priceLineVisible: false,
+                lastValueVisible: isActiveAtLatest,
               },
               targetPaneIdx
             );
@@ -892,6 +900,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
                 lineStyle: ls,
                 lineType: plt.style === "stepline" ? LineType.WithSteps : LineType.Simple,
                 priceLineVisible: false,
+                lastValueVisible: isActiveAtLatest,
               },
               targetPaneIdx
             );
