@@ -73,6 +73,32 @@ select,
   }
 }
 
+@keyframes tv-flash-up {
+  0% {
+    background-color: rgba(38, 166, 154, 0.32);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes tv-flash-down {
+  0% {
+    background-color: rgba(239, 83, 80, 0.32);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.animate-flash-up {
+  animation: tv-flash-up 650ms ease-out;
+}
+
+.animate-flash-down {
+  animation: tv-flash-down 650ms ease-out;
+}
+
 /* 细滚动条 */
 ::-webkit-scrollbar {
   width: 6px;

@@ -43,6 +43,7 @@ export default function App() {
     loadPaperAccount,
     upsertQuote,
     upsertLiveBar,
+    setStreamStatus,
     pushAlertToast,
     setSearchModalOpen,
     setPineImportModalOpen,
@@ -93,22 +94,49 @@ export default function App() {
     return Array.from(set).sort().join(",");
   }, [watchlist, panes]);
 
+  const activePanesKey = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const p of panes) {
+      const k = `${p.symbol}:${p.interval}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        list.push(k);
+      }
+    }
+    return list.join(",");
+  }, [panes]);
+
   // 持久维护单条 WebSocket 连接，仅在鉴权状态变更时建连/断开
   useEffect(() => {
     if (!authChecked || (authRequired && !authenticated)) return;
-    const sock = createQuoteSocket((msg) => {
-      if (msg.type === "quote" && msg.data) {
-        upsertQuote(msg.data);
-      } else if (msg.type === "bar" && msg.symbol && msg.interval && msg.bar) {
-        upsertLiveBar(msg.symbol, msg.interval, msg.bar as Bar);
-      } else if (msg.type === "alert" && msg.data) {
-        const alertPayload = msg.data as unknown as AlertToastPayload;
-        pushAlertToast(alertPayload);
-        if (alertPayload.sound !== false) {
-          playAlertSound();
+    const sock = createQuoteSocket(
+      (msg) => {
+        if (msg.type === "quote" && msg.data) {
+          upsertQuote(msg.data);
+        } else if (msg.type === "bar" && msg.symbol && msg.interval && msg.bar) {
+          upsertLiveBar(msg.symbol, msg.interval, msg.bar as Bar);
+        } else if (msg.type === "stream_status") {
+          setStreamStatus({
+            ...(msg.mode ? { mode: msg.mode } : {}),
+            ...(msg.provider ? { provider: msg.provider } : {}),
+            ...(typeof msg.connected === "boolean" ? { connected: msg.connected } : {}),
+          });
+        } else if (msg.type === "alert" && msg.data) {
+          const alertPayload = msg.data as unknown as AlertToastPayload;
+          pushAlertToast(alertPayload);
+          if (alertPayload.sound !== false) {
+            playAlertSound();
+          }
         }
+      },
+      (connected) => {
+        setStreamStatus({
+          connected,
+          ...(!connected ? { mode: "reconnecting" } : {}),
+        });
       }
-    });
+    );
     sockRef.current = sock;
     return () => {
       sock.close();
@@ -116,14 +144,20 @@ export default function App() {
         sockRef.current = null;
       }
     };
-  }, [authChecked, authRequired, authenticated, upsertQuote, upsertLiveBar, pushAlertToast]);
+  }, [authChecked, authRequired, authenticated, upsertQuote, upsertLiveBar, setStreamStatus, pushAlertToast]);
 
-  // 仅在订阅标的集合或激活分屏周期变化时推送新的 subscribe 指令
+  // 仅在订阅标的集合或任意分屏周期变化时推送新的 subscribe 指令
   useEffect(() => {
     if (!sockRef.current) return;
     const symbols = subscribedSymbolsKey ? subscribedSymbolsKey.split(",") : [];
-    sockRef.current.subscribe(symbols, activePane.symbol, activePane.interval);
-  }, [subscribedSymbolsKey, activePane.symbol, activePane.interval]);
+    const activePanes = activePanesKey
+      ? activePanesKey.split(",").map((pair) => {
+          const [symbol, interval] = pair.split(":");
+          return { symbol, interval };
+        })
+      : [];
+    sockRef.current.subscribe(symbols, activePane.symbol, activePane.interval, activePanes);
+  }, [subscribedSymbolsKey, activePanesKey, activePane.symbol, activePane.interval]);
 
   // 全局快捷键
   useEffect(() => {

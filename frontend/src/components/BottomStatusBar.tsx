@@ -9,7 +9,7 @@ import { PineEditorPanel } from "./PineEditorPanel";
 
 export function BottomStatusBar() {
   const pane = useActivePane();
-  const { timezone, bottomDrawerOpen, bottomTab, setBottomDrawer } = useAppStore();
+  const { timezone, bottomDrawerOpen, bottomTab, setBottomDrawer, streamStatus } = useAppStore();
   const cacheHit = pane.cacheHit;
   const [clock, setClock] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -126,6 +126,35 @@ export function BottomStatusBar() {
               <span className="w-2 h-2 rounded-xs bg-[#8b5cf6]/40" /> 盘后 16-20
             </span>
           </div>
+
+          <span
+            className="inline-flex items-center gap-1.5"
+            title={
+              streamStatus.connected && streamStatus.mode === "live"
+                ? "已接入 Yahoo Finance WebSocket 实时行情流"
+                : streamStatus.connected && streamStatus.mode === "polling"
+                  ? "Yahoo 实时流不可用，当前自动使用并发轮询兜底"
+                  : "正在连接实时行情流"
+            }
+            data-testid="stream-status-badge"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                streamStatus.connected && streamStatus.mode === "live"
+                  ? "bg-emerald-400"
+                  : streamStatus.connected && streamStatus.mode === "polling"
+                    ? "bg-amber-400"
+                    : "bg-orange-400 animate-pulse"
+              }`}
+            />
+            <span>
+              {streamStatus.connected && streamStatus.mode === "live"
+                ? "Yahoo 实时流"
+                : streamStatus.connected && streamStatus.mode === "polling"
+                  ? "轮询兜底"
+                  : "重连中"}
+            </span>
+          </span>
 
           <span className="inline-flex items-center gap-1" title="SQLite 本地归档统计">
             <Database className="w-3 h-3 text-[var(--tv-accent)]" />

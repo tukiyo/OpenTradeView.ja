@@ -378,19 +378,35 @@ export const api = {
 };
 
 export function createQuoteSocket(
-  onMessage: (msg: { type: string; data?: Quote; symbol?: string; interval?: string; bar?: unknown }) => void
+  onMessage: (msg: {
+    type: string;
+    data?: Quote;
+    symbol?: string;
+    interval?: string;
+    bar?: unknown;
+    mode?: "live" | "polling" | "reconnecting";
+    provider?: string;
+    connected?: boolean;
+  }) => void,
+  onConnectionChange?: (connected: boolean) => void
 ) {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const wsUrl = `${protocol}//${window.location.host}/ws/quotes`;
   let ws: WebSocket | null = null;
   let closedByUser = false;
-  let lastSub: { symbols: string[]; active_symbol: string; interval: string } | null = null;
+  let lastSub: {
+    symbols: string[];
+    active_symbol: string;
+    interval: string;
+    active_panes?: Array<{ symbol: string; interval: string }>;
+  } | null = null;
   let timer: number | undefined;
 
   const connect = () => {
     if (closedByUser) return;
     ws = new WebSocket(wsUrl);
     ws.onopen = () => {
+      onConnectionChange?.(true);
       if (lastSub) {
         ws?.send(JSON.stringify({ action: "subscribe", ...lastSub }));
       }
@@ -403,6 +419,7 @@ export function createQuoteSocket(
       }
     };
     ws.onclose = () => {
+      onConnectionChange?.(false);
       if (!closedByUser) {
         timer = window.setTimeout(connect, 3000);
       }
@@ -412,8 +429,18 @@ export function createQuoteSocket(
   connect();
 
   return {
-    subscribe(symbols: string[], activeSymbol: string, interval: string) {
-      lastSub = { symbols, active_symbol: activeSymbol, interval };
+    subscribe(
+      symbols: string[],
+      activeSymbol: string,
+      interval: string,
+      activePanes?: Array<{ symbol: string; interval: string }>
+    ) {
+      lastSub = {
+        symbols,
+        active_symbol: activeSymbol,
+        interval,
+        ...(activePanes && activePanes.length > 0 ? { active_panes: activePanes } : {}),
+      };
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ action: "subscribe", ...lastSub }));
       }

@@ -52,6 +52,7 @@ export function RightWatchlistPanel({
     activeWatchlistGroupId,
     activeFlagFilter,
     quotes,
+    quoteDirections,
     summary,
     colorScheme,
     rightPanelTab,
@@ -437,6 +438,17 @@ export function RightWatchlistPanel({
                 </div>
                 {items.map((item) => {
                   const q = quotes[item.symbol];
+                  const dirInfo = quoteDirections[item.symbol];
+                  const isFlashing = Boolean(dirInfo && Date.now() - dirInfo.ts < 1200);
+                  const flashClass = !isFlashing
+                    ? ""
+                    : dirInfo.dir === "up"
+                      ? colorScheme === "intl"
+                        ? "animate-flash-up"
+                        : "animate-flash-down"
+                      : colorScheme === "intl"
+                        ? "animate-flash-down"
+                        : "animate-flash-up";
                   const isSelected = item.symbol === symbol;
                   const pct = q?.change_percent ?? null;
                   const isUp = (pct ?? 0) >= 0;
@@ -507,7 +519,12 @@ export function RightWatchlistPanel({
                           </select>
                         )}
                         <div className="text-right">
-                          <div className="text-xs font-mono text-[var(--tv-text)]">{formatPrice(q?.price)}</div>
+                          <div
+                            key={`${item.symbol}-${q?.price ?? "na"}`}
+                            className={`text-xs font-mono text-[var(--tv-text)] px-1 -mx-1 rounded ${flashClass}`}
+                          >
+                            {formatPrice(q?.price)}
+                          </div>
                           <div
                             className={`text-[10px] font-mono ${
                               pct === null ? "text-[var(--tv-text-muted)]" : isUp ? upColor : downColor

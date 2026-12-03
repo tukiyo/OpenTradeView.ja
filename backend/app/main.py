@@ -45,6 +45,8 @@ def create_app(
         provider=effective_provider,
         bar_store=bar_store,
         poll_interval_sec=settings.openview_stream_interval_sec,
+        enable_yahoo_ws=settings.openview_enable_yahoo_ws and isinstance(effective_provider, YahooProvider),
+        bar_sync_interval_sec=settings.openview_bar_sync_interval_sec,
     )
     alert_engine = AlertEngine(
         bar_store=bar_store,

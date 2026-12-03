@@ -300,6 +300,13 @@ interface AppState {
   activeFlagFilter: WatchlistFlagColor | "all";
   heatmapPresets: HeatmapPreset[];
   quotes: Record<string, Quote>;
+  quoteDirections: Record<string, { dir: "up" | "down"; ts: number }>;
+  streamStatus: {
+    connected: boolean;
+    mode: "live" | "polling" | "reconnecting";
+    provider: string;
+    lastTickAt: number;
+  };
   summary: SymbolSummary | null;
 
   searchModalOpen: boolean;
@@ -497,6 +504,14 @@ interface AppState {
   loadAllPanesData: (refresh?: boolean) => Promise<void>;
   upsertLiveBar: (symbol: string, interval: string, bar: Bar) => void;
   upsertQuote: (quote: Quote) => void;
+  setStreamStatus: (
+    patch: Partial<{
+      connected: boolean;
+      mode: "live" | "polling" | "reconnecting";
+      provider: string;
+      lastTickAt: number;
+    }>
+  ) => void;
 
   toggleIndicator: (id: string) => void;
   addIndicator: (kind: IndicatorConfig["kind"]) => void;
@@ -590,6 +605,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeFlagFilter: "all",
   heatmapPresets: [],
   quotes: {},
+  quoteDirections: {},
+  streamStatus: {
+    connected: false,
+    mode: "reconnecting",
+    provider: "yahoo_ws",
+    lastTickAt: 0,
+  },
   summary: null,
 
   searchModalOpen: false,
@@ -1827,10 +1849,36 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
-  upsertQuote: (quote) => {
+  setStreamStatus: (patch) => {
     set((s) => ({
-      quotes: { ...s.quotes, [quote.symbol]: quote },
+      streamStatus: { ...s.streamStatus, ...patch },
     }));
+  },
+
+  upsertQuote: (quote) => {
+    const now = Date.now();
+    set((s) => {
+      const prevPrice = s.quotes[quote.symbol]?.price;
+      const nextPrice = quote.price;
+      let nextDirections = s.quoteDirections;
+      if (
+        prevPrice !== null &&
+        prevPrice !== undefined &&
+        nextPrice !== null &&
+        nextPrice !== undefined &&
+        prevPrice !== nextPrice
+      ) {
+        nextDirections = {
+          ...s.quoteDirections,
+          [quote.symbol]: { dir: nextPrice > prevPrice ? "up" : "down", ts: now },
+        };
+      }
+      return {
+        quotes: { ...s.quotes, [quote.symbol]: quote },
+        quoteDirections: nextDirections,
+        streamStatus: { ...s.streamStatus, lastTickAt: now },
+      };
+    });
     const snap = get().paperSnapshot;
     const price = quote.price;
     if (!snap || price === null || price <= 0) return;
@@ -1839,7 +1887,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       snap.orders.some((o) => o.symbol === quote.symbol && o.status === "pending");
     if (!hasActive) return;
 
-    const now = Date.now();
     const lastTs = paperEvalLastRun.get(quote.symbol) ?? 0;
     if (now - lastTs < 3000) return;
     paperEvalLastRun.set(quote.symbol, now);

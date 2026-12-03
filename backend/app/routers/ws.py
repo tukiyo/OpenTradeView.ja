@@ -29,11 +29,18 @@ async def ws_quotes(websocket: WebSocket):
                 symbols = msg.get("symbols") or []
                 active_symbol = msg.get("active_symbol")
                 interval = msg.get("interval")
+                raw_panes = msg.get("active_panes") or []
+                active_panes: list[tuple[str, str]] = []
+                if isinstance(raw_panes, list):
+                    for p in raw_panes:
+                        if isinstance(p, dict) and p.get("symbol"):
+                            active_panes.append((str(p["symbol"]), str(p.get("interval") or "5m")))
                 streamer.update_subscription(
                     websocket,
                     symbols=symbols,
                     active_symbol=active_symbol,
                     interval=interval,
+                    active_panes=active_panes or None,
                 )
             elif msg.get("action") == "ping":
                 await websocket.send_json({"type": "pong"})

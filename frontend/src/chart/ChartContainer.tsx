@@ -136,6 +136,10 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
 
   const paperPriceLinesRef = useRef<IPriceLine[]>([]);
   const lastScreenshotIdRef = useRef<number>(0);
+  const seriesStructKeyRef = useRef<string>("");
+  const lastBarCountRef = useRef<number>(0);
+  const lastBarTsRef = useRef<number | null>(null);
+  const builtinUpdatersRef = useRef<Array<(nextBars: Bar[], lastBar: Bar) => void>>([]);
 
   const [hoverBar, setHoverBar] = useState<Bar | null>(null);
   const [draftCount, setDraftCount] = useState(0);
@@ -452,10 +456,95 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     }
   }, [isPaneActive, screenshotRequest, symbol, interval, bars, theme, showToast]);
 
-  // 3. 仅在数据/图表类型/指标变更时重建 Series（不再受画线/选线影响）
+  // 3. 数据/图表类型/指标变更时渲染 Series：尾部实时跳动走增量 update()，结构变化时全量重建
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
+
+    const barColorMap = new Map<number, string>();
+    if (isPaneActive && visibilityLayers.scriptsAndPositions) {
+      for (const sc of mountedScripts) {
+        if (!sc.visible) continue;
+        for (const bc of sc.barcolors) {
+          barColorMap.set(bc.time, bc.color);
+        }
+      }
+    }
+
+    const structKey = JSON.stringify({
+      symbol,
+      interval,
+      chartStyle,
+      upColor,
+      downColor,
+      splitMode,
+      isPaneActive,
+      isReplayPane,
+      replayCutoff: isReplayPane ? replay.cutoffIndex : null,
+      firstTs: bars[0]?.ts ?? null,
+      indicators: indicators.map((i) => ({
+        id: i.id,
+        kind: i.kind,
+        pane: i.pane,
+        visible: i.visible,
+        params: i.params,
+      })),
+      mountedScripts: mountedScripts.map((sc) => ({
+        id: sc.id,
+        visible: sc.visible,
+        plots: sc.plots.length,
+        bc: sc.barcolors.length,
+      })),
+      visibilityLayers,
+      compareSymbols: compareSymbols.map((c) => `${c.symbol}:${c.color}:${c.bars.length}`),
+    });
+
+    const prevCount = lastBarCountRef.current;
+    const prevLastTs = lastBarTsRef.current;
+    const lastBar = bars.length > 0 ? bars[bars.length - 1] : null;
+    const lastDisplayBar = displayBars.length > 0 ? displayBars[displayBars.length - 1] : null;
+    const canIncremental =
+      mainSeriesRef.current !== null &&
+      seriesStructKeyRef.current === structKey &&
+      chartStyle !== "heikin_ashi" &&
+      lastBar !== null &&
+      lastDisplayBar !== null &&
+      prevCount > 0 &&
+      prevLastTs !== null &&
+      (bars.length === prevCount || bars.length === prevCount + 1) &&
+      lastBar.ts >= prevLastTs &&
+      !barColorMap.has(lastBar.ts);
+
+    if (canIncremental) {
+      try {
+        const series = mainSeriesRef.current!;
+        if (chartStyle === "line" || chartStyle === "area") {
+          (series as ISeriesApi<"Line" | "Area", Time>).update({
+            time: lastDisplayBar.ts as Time,
+            value: lastDisplayBar.close,
+          });
+        } else {
+          (series as ISeriesApi<"Candlestick", Time>).update({
+            time: lastDisplayBar.ts as Time,
+            open: lastDisplayBar.open,
+            high: lastDisplayBar.high,
+            low: lastDisplayBar.low,
+            close: lastDisplayBar.close,
+          });
+        }
+        for (const updater of builtinUpdatersRef.current) {
+          updater(bars, lastBar);
+        }
+        lastBarCountRef.current = bars.length;
+        lastBarTsRef.current = lastBar.ts;
+        setHoverBar((prev) =>
+          prev === null || prev.ts === prevLastTs || prev.ts === lastBar.ts ? lastBar : prev
+        );
+        return;
+      } catch {
+        // 增量更新若遇边界冲突则自动回退到全量重建
+      }
+    }
 
     for (const s of extraSeriesRef.current) {
       try {
@@ -465,6 +554,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       }
     }
     extraSeriesRef.current = [];
+    builtinUpdatersRef.current = [];
 
     if (mainSeriesRef.current) {
       paperPriceLinesRef.current = [];
@@ -483,16 +573,6 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
         // ignore
       }
       mainSeriesRef.current = null;
-    }
-
-    const barColorMap = new Map<number, string>();
-    if (isPaneActive && visibilityLayers.scriptsAndPositions) {
-      for (const sc of mountedScripts) {
-        if (!sc.visible) continue;
-        for (const bc of sc.barcolors) {
-          barColorMap.set(bc.time, bc.color);
-        }
-      }
     }
 
     let mainSeries: ISeriesApi<SeriesType, Time>;
@@ -564,6 +644,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     });
 
     const added: Array<ISeriesApi<SeriesType, Time>> = [];
+    const updaters: Array<(nextBars: Bar[], lastBar: Bar) => void> = [];
     const visibleIndicators = visibilityLayers.indicators ? indicators.filter((i) => i.visible) : [];
 
     for (const ind of visibleIndicators.filter((i) => i.pane === "main")) {
@@ -573,6 +654,9 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
           const s = chart.addSeries(LineSeries, { color: colors[idx % colors.length], lineWidth: 1, priceLineVisible: false }, 0);
           s.setData(calcSMA(bars, p).map((pt) => ({ time: pt.time as Time, value: pt.value })));
           added.push(s);
+          updaters.push((nextBars) => {
+            s.setData(calcSMA(nextBars, p).map((pt) => ({ time: pt.time as Time, value: pt.value })));
+          });
         });
       } else if (ind.kind === "EMA") {
         const colors = ["#22c55e", "#eab308", "#f97316"];
@@ -580,9 +664,14 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
           const s = chart.addSeries(LineSeries, { color: colors[idx % colors.length], lineWidth: 1, priceLineVisible: false }, 0);
           s.setData(calcEMA(bars, p).map((pt) => ({ time: pt.time as Time, value: pt.value })));
           added.push(s);
+          updaters.push((nextBars) => {
+            s.setData(calcEMA(nextBars, p).map((pt) => ({ time: pt.time as Time, value: pt.value })));
+          });
         });
       } else if (ind.kind === "BOLL") {
-        const boll = calcBollinger(bars, ind.params.period ?? 20, ind.params.mult ?? 2);
+        const period = ind.params.period ?? 20;
+        const mult = ind.params.mult ?? 2;
+        const boll = calcBollinger(bars, period, mult);
         const sU = chart.addSeries(LineSeries, { color: "#06b6d4", lineWidth: 1, priceLineVisible: false }, 0);
         const sM = chart.addSeries(LineSeries, { color: "#f59e0b", lineWidth: 1, priceLineVisible: false }, 0);
         const sL = chart.addSeries(LineSeries, { color: "#06b6d4", lineWidth: 1, priceLineVisible: false }, 0);
@@ -590,10 +679,19 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
         sM.setData(boll.middle.map((pt) => ({ time: pt.time as Time, value: pt.value })));
         sL.setData(boll.lower.map((pt) => ({ time: pt.time as Time, value: pt.value })));
         added.push(sU, sM, sL);
+        updaters.push((nextBars) => {
+          const nextBoll = calcBollinger(nextBars, period, mult);
+          sU.setData(nextBoll.upper.map((pt) => ({ time: pt.time as Time, value: pt.value })));
+          sM.setData(nextBoll.middle.map((pt) => ({ time: pt.time as Time, value: pt.value })));
+          sL.setData(nextBoll.lower.map((pt) => ({ time: pt.time as Time, value: pt.value })));
+        });
       } else if (ind.kind === "VWAP") {
         const s = chart.addSeries(LineSeries, { color: "#eab308", lineWidth: 2, priceLineVisible: false }, 0);
         s.setData(calcVWAP(bars).map((pt) => ({ time: pt.time as Time, value: pt.value })));
         added.push(s);
+        updaters.push((nextBars) => {
+          s.setData(calcVWAP(nextBars).map((pt) => ({ time: pt.time as Time, value: pt.value })));
+        });
       }
     }
 
@@ -611,8 +709,18 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
           }))
         );
         added.push(s);
+        updaters.push((_, lb) => {
+          s.update({
+            time: lb.ts as Time,
+            value: lb.volume,
+            color: lb.close >= lb.open ? `${upColor}99` : `${downColor}99`,
+          });
+        });
       } else if (ind.kind === "MACD") {
-        const macd = calcMACD(bars, ind.params.fast ?? 12, ind.params.slow ?? 26, ind.params.signal ?? 9);
+        const fast = ind.params.fast ?? 12;
+        const slow = ind.params.slow ?? 26;
+        const sig = ind.params.signal ?? 9;
+        const macd = calcMACD(bars, fast, slow, sig);
         const hist = chart.addSeries(HistogramSeries, { priceLineVisible: false }, paneIndex);
         hist.setData(
           macd.hist.map((pt) => ({
@@ -626,13 +734,32 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
         const dea = chart.addSeries(LineSeries, { color: "#f59e0b", lineWidth: 1, priceLineVisible: false }, paneIndex);
         dea.setData(macd.dea.map((pt) => ({ time: pt.time as Time, value: pt.value })));
         added.push(hist, dif, dea);
+        updaters.push((nextBars) => {
+          const nextMacd = calcMACD(nextBars, fast, slow, sig);
+          hist.setData(
+            nextMacd.hist.map((pt) => ({
+              time: pt.time as Time,
+              value: pt.value,
+              color: pt.value >= 0 ? `${upColor}aa` : `${downColor}aa`,
+            }))
+          );
+          dif.setData(nextMacd.dif.map((pt) => ({ time: pt.time as Time, value: pt.value })));
+          dea.setData(nextMacd.dea.map((pt) => ({ time: pt.time as Time, value: pt.value })));
+        });
       } else if (ind.kind === "RSI") {
-        const rsi = calcRSI(bars, ind.params.period ?? 14);
+        const period = ind.params.period ?? 14;
+        const rsi = calcRSI(bars, period);
         const s = chart.addSeries(LineSeries, { color: "#a855f7", lineWidth: 2, priceLineVisible: false }, paneIndex);
         s.setData(rsi.map((pt) => ({ time: pt.time as Time, value: pt.value })));
         added.push(s);
+        updaters.push((nextBars) => {
+          s.setData(calcRSI(nextBars, period).map((pt) => ({ time: pt.time as Time, value: pt.value })));
+        });
       } else if (ind.kind === "KDJ") {
-        const kdj = calcKDJ(bars, ind.params.n ?? 9, ind.params.m1 ?? 3, ind.params.m2 ?? 3);
+        const n = ind.params.n ?? 9;
+        const m1 = ind.params.m1 ?? 3;
+        const m2 = ind.params.m2 ?? 3;
+        const kdj = calcKDJ(bars, n, m1, m2);
         const sk = chart.addSeries(LineSeries, { color: "#facc15", lineWidth: 1, priceLineVisible: false }, paneIndex);
         const sd = chart.addSeries(LineSeries, { color: "#38bdf8", lineWidth: 1, priceLineVisible: false }, paneIndex);
         const sj = chart.addSeries(LineSeries, { color: "#ec4899", lineWidth: 1, priceLineVisible: false }, paneIndex);
@@ -640,11 +767,21 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
         sd.setData(kdj.d.map((pt) => ({ time: pt.time as Time, value: pt.value })));
         sj.setData(kdj.j.map((pt) => ({ time: pt.time as Time, value: pt.value })));
         added.push(sk, sd, sj);
+        updaters.push((nextBars) => {
+          const nextKdj = calcKDJ(nextBars, n, m1, m2);
+          sk.setData(nextKdj.k.map((pt) => ({ time: pt.time as Time, value: pt.value })));
+          sd.setData(nextKdj.d.map((pt) => ({ time: pt.time as Time, value: pt.value })));
+          sj.setData(nextKdj.j.map((pt) => ({ time: pt.time as Time, value: pt.value })));
+        });
       } else if (ind.kind === "ATR") {
-        const atr = calcATR(bars, ind.params.period ?? 14);
+        const period = ind.params.period ?? 14;
+        const atr = calcATR(bars, period);
         const s = chart.addSeries(LineSeries, { color: "#f97316", lineWidth: 2, priceLineVisible: false }, paneIndex);
         s.setData(atr.map((pt) => ({ time: pt.time as Time, value: pt.value })));
         added.push(s);
+        updaters.push((nextBars) => {
+          s.setData(calcATR(nextBars, period).map((pt) => ({ time: pt.time as Time, value: pt.value })));
+        });
       }
 
       const panes = chart.panes();
@@ -756,6 +893,10 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     }
 
     extraSeriesRef.current = added;
+    builtinUpdatersRef.current = updaters;
+    seriesStructKeyRef.current = structKey;
+    lastBarCountRef.current = bars.length;
+    lastBarTsRef.current = bars.length > 0 ? bars[bars.length - 1].ts : null;
     setHoverBar(bars.length > 0 ? bars[bars.length - 1] : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode, isPaneActive, mountedScripts, visibilityLayers, compareSymbols]);
