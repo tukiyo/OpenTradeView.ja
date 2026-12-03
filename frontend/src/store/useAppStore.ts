@@ -1709,7 +1709,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (now - lastAt < 60_000) continue;
       groupQuoteLastPrefetch.set(sym, now);
       candidates.push(sym);
-      if (candidates.length >= 25) break;
+      if (candidates.length >= 40) break;
     }
     if (candidates.length === 0) return;
 

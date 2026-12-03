@@ -1,6 +1,27 @@
 import { describe, expect, it } from "vitest";
-import type { WatchlistItem } from "../../types/market";
-import { moveSymbolByStep, moveSymbolRelative, reorderSubsetInWatchlist } from "../watchlistOrder";
+import type { Quote, WatchlistItem } from "../../types/market";
+import {
+  moveSymbolByStep,
+  moveSymbolRelative,
+  reorderSubsetInWatchlist,
+  sortWatchlistByQuotes,
+} from "../watchlistOrder";
+
+function makeQuote(symbol: string, change: number | null, change_percent: number | null): Quote {
+  return {
+    symbol,
+    name: symbol,
+    price: 100,
+    prev_close: 100,
+    change,
+    change_percent,
+    market_type: "us_equity",
+    session: "regular",
+    session_label: "盘中",
+    currency: "USD",
+    updated_at: 1700000000,
+  };
+}
 
 function makeItem(symbol: string, group_id: string, sort_order: number): WatchlistItem {
   return {
@@ -62,5 +83,32 @@ describe("watchlistOrder", () => {
   it("子集参数异常时安全返回原数组", () => {
     expect(reorderSubsetInWatchlist(sample, ["QQQ"], ["QQQ", "SPY"])).toBe(sample);
     expect(reorderSubsetInWatchlist(sample, [], [])).toBe(sample);
+  });
+
+  it("支持按涨跌幅和涨跌额升降序排序，无报价标的始终排在最后且不改原数组", () => {
+    const quotes: Record<string, Quote> = {
+      QQQ: makeQuote("QQQ", 8.1, 1.21),
+      NVDA: makeQuote("NVDA", -2.5, -1.5),
+      SPY: makeQuote("SPY", 0.5, 0.08),
+      SOXL: makeQuote("SOXL", 6.26, 14.87),
+      // TSLA 故意缺少报价
+    };
+
+    expect(sortWatchlistByQuotes(sample, quotes, "manual")).toBe(sample);
+
+    const byPctDesc = sortWatchlistByQuotes(sample, quotes, "change_percent_desc");
+    expect(byPctDesc.map((w) => w.symbol)).toEqual(["SOXL", "QQQ", "SPY", "NVDA", "TSLA"]);
+
+    const byPctAsc = sortWatchlistByQuotes(sample, quotes, "change_percent_asc");
+    expect(byPctAsc.map((w) => w.symbol)).toEqual(["NVDA", "SPY", "QQQ", "SOXL", "TSLA"]);
+
+    const byChgDesc = sortWatchlistByQuotes(sample, quotes, "change_desc");
+    expect(byChgDesc.map((w) => w.symbol)).toEqual(["QQQ", "SOXL", "SPY", "NVDA", "TSLA"]);
+
+    const byChgAsc = sortWatchlistByQuotes(sample, quotes, "change_asc");
+    expect(byChgAsc.map((w) => w.symbol)).toEqual(["NVDA", "SPY", "SOXL", "QQQ", "TSLA"]);
+
+    // 确认未改动原数组顺序
+    expect(sample.map((w) => w.symbol)).toEqual(["QQQ", "NVDA", "SPY", "TSLA", "SOXL"]);
   });
 });

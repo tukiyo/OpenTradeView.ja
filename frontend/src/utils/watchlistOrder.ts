@@ -1,4 +1,39 @@
-import type { WatchlistItem } from "../types/market";
+import type { Quote, WatchlistItem } from "../types/market";
+
+export type WatchlistSortKey =
+  | "manual"
+  | "change_percent_desc"
+  | "change_percent_asc"
+  | "change_desc"
+  | "change_asc";
+
+export function sortWatchlistByQuotes(
+  items: WatchlistItem[],
+  quotes: Record<string, Quote>,
+  sortKey: WatchlistSortKey
+): WatchlistItem[] {
+  if (sortKey === "manual" || items.length <= 1) return items;
+
+  const isPercent = sortKey === "change_percent_desc" || sortKey === "change_percent_asc";
+  const isDesc = sortKey === "change_percent_desc" || sortKey === "change_desc";
+
+  const getMetric = (symbol: string): number | null => {
+    const q = quotes[symbol];
+    if (!q) return null;
+    const raw = isPercent ? q.change_percent : q.change;
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+  };
+
+  return [...items].sort((a, b) => {
+    const va = getMetric(a.symbol);
+    const vb = getMetric(b.symbol);
+    if (va === null && vb === null) return a.sort_order - b.sort_order;
+    if (va === null) return 1;
+    if (vb === null) return -1;
+    if (va === vb) return a.sort_order - b.sort_order;
+    return isDesc ? vb - va : va - vb;
+  });
+}
 
 /**
  * 仅在指定可见子集的原槽位内部重排标的顺序，其余分组标的槽位保持不变并统一重编 sort_order。

@@ -26,7 +26,26 @@ import { useActivePane, useAppStore } from "../store/useAppStore";
 import type { WatchlistFlagColor } from "../types/market";
 import { DRAWING_TOOL_LABELS } from "../utils/drawingMath";
 import { formatPrice, formatVolume } from "../utils/time";
-import { moveSymbolByStep, moveSymbolRelative } from "../utils/watchlistOrder";
+import {
+  type WatchlistSortKey,
+  moveSymbolByStep,
+  moveSymbolRelative,
+  sortWatchlistByQuotes,
+} from "../utils/watchlistOrder";
+
+const SORT_OPTIONS: Array<{ key: WatchlistSortKey; label: string; shortLabel: string }> = [
+  { key: "manual", label: "手动顺序（默认）", shortLabel: "排序" },
+  { key: "change_percent_desc", label: "涨幅从高到低 (%)", shortLabel: "涨幅↓" },
+  { key: "change_percent_asc", label: "跌幅从大到小 (%)", shortLabel: "涨幅↑" },
+  { key: "change_desc", label: "上涨数值从高到低", shortLabel: "涨跌额↓" },
+  { key: "change_asc", label: "上涨数值从低到高", shortLabel: "涨跌额↑" },
+];
+
+function formatChangeAmount(val: number): string {
+  const sign = val >= 0 ? "+" : "-";
+  const abs = Math.abs(val);
+  return `${sign}${abs >= 1 ? abs.toFixed(2) : abs.toFixed(4)}`;
+}
 import { DataWindowPanel } from "./DataWindowPanel";
 import { EarningsCalendarPanel } from "./EarningsCalendarPanel";
 import { FundamentalsPanel } from "./FundamentalsPanel";
@@ -97,6 +116,9 @@ export function RightWatchlistPanel({
   const [groupDraftName, setGroupDraftName] = useState("");
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState(false);
+  const [sortKey, setSortKey] = useState<WatchlistSortKey>("manual");
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const sortMenuRef = useRef<HTMLDivElement | null>(null);
   const [draggingSymbol, setDraggingSymbol] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ symbol: string; position: "before" | "after" } | null>(null);
   const draggingRef = useRef(false);
@@ -198,12 +220,28 @@ export function RightWatchlistPanel({
     };
   }, [updateGroupScrollState, watchlistGroups.length, watchlist.length, rightDrawerOpen, rightDrawerWidth, rightPanelTab]);
 
+  useEffect(() => {
+    if (!sortMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (sortMenuRef.current && !sortMenuRef.current.contains(e.target as Node)) {
+        setSortMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [sortMenuOpen]);
+
   const grouped = useMemo(() => {
     if (filteredWatchlist.length === 0) return [];
     if (activeWatchlistGroupId !== "all") {
       const grpName =
         watchlistGroups.find((g) => g.id === activeWatchlistGroupId)?.name ?? "当前分组";
-      return [[grpName, filteredWatchlist] as [string, typeof filteredWatchlist]];
+      return [
+        [grpName, sortWatchlistByQuotes(filteredWatchlist, quotes, sortKey)] as [
+          string,
+          typeof filteredWatchlist,
+        ],
+      ];
     }
     const map = new Map<string, typeof filteredWatchlist>();
     for (const item of filteredWatchlist) {
@@ -211,8 +249,10 @@ export function RightWatchlistPanel({
       group.push(item);
       map.set(item.category, group);
     }
-    return Array.from(map.entries());
-  }, [filteredWatchlist, activeWatchlistGroupId, watchlistGroups]);
+    return Array.from(map.entries()).map(
+      ([cat, items]) => [cat, sortWatchlistByQuotes(items, quotes, sortKey)] as const
+    );
+  }, [filteredWatchlist, activeWatchlistGroupId, watchlistGroups, quotes, sortKey]);
 
   const formatMarketCap = (val: number | null | undefined) => {
     if (!val) return "--";
@@ -576,24 +616,85 @@ export function RightWatchlistPanel({
               ))}
             </div>
 
-            <button
-              type="button"
-              data-testid="watchlist-sort-mode-btn"
-              onClick={() => {
-                setSortMode((v) => !v);
-                setDraggingSymbol(null);
-                setDropTarget(null);
-              }}
-              title={sortMode ? "完成排序并返回正常浏览" : "开启手动排序（支持拖拽或点按上下/置顶调整顺序）"}
-              className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] cursor-pointer transition shrink-0 ${
-                sortMode
-                  ? "bg-[var(--tv-accent)] border-[var(--tv-accent)] text-white font-semibold"
-                  : "border-[var(--tv-border)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)]"
-              }`}
-            >
-              <ArrowUpDown className="w-2.5 h-2.5" />
-              <span>{sortMode ? "完成" : "排序"}</span>
-            </button>
+            <div className="relative shrink-0" ref={sortMenuRef}>
+              <button
+                type="button"
+                data-testid="watchlist-sort-mode-btn"
+                onClick={() => {
+                  if (sortMode) {
+                    setSortMode(false);
+                    setDraggingSymbol(null);
+                    setDropTarget(null);
+                    return;
+                  }
+                  setSortMenuOpen((v) => !v);
+                }}
+                title={
+                  sortMode
+                    ? "完成手动调序并返回正常浏览"
+                    : "选择排序方式（涨幅 / 上涨数值 / 手动顺序）"
+                }
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] cursor-pointer transition shrink-0 ${
+                  sortMode
+                    ? "bg-[var(--tv-accent)] border-[var(--tv-accent)] text-white font-semibold"
+                    : sortKey !== "manual"
+                      ? "bg-[#2962ff24] border-[var(--tv-accent)] text-[var(--tv-accent)] font-medium"
+                      : "border-[var(--tv-border)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)]"
+                }`}
+              >
+                <ArrowUpDown className="w-2.5 h-2.5" />
+                <span>
+                  {sortMode
+                    ? "完成"
+                    : (SORT_OPTIONS.find((o) => o.key === sortKey)?.shortLabel ?? "排序")}
+                </span>
+              </button>
+
+              {sortMenuOpen && !sortMode && (
+                <div
+                  data-testid="watchlist-sort-menu"
+                  className="absolute right-0 top-full mt-1 w-44 rounded-md border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-xl py-1 z-40"
+                >
+                  {SORT_OPTIONS.map((opt) => {
+                    const active = sortKey === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        data-testid={`watchlist-sort-opt-${opt.key}`}
+                        onClick={() => {
+                          setSortKey(opt.key);
+                          setSortMenuOpen(false);
+                        }}
+                        className={`w-full px-2.5 py-1.5 text-left text-[11px] flex items-center justify-between gap-2 cursor-pointer transition ${
+                          active
+                            ? "bg-[#2962ff24] text-[var(--tv-accent)] font-medium"
+                            : "text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)]"
+                        }`}
+                      >
+                        <span className="truncate">{opt.label}</span>
+                        {active && <Check className="w-3 h-3 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                  <div className="my-1 border-t border-[var(--tv-border)]/70" />
+                  <button
+                    type="button"
+                    data-testid="watchlist-sort-opt-reorder"
+                    onClick={() => {
+                      setSortKey("manual");
+                      setSortMenuOpen(false);
+                      setSortMode(true);
+                      setDraggingSymbol(null);
+                      setDropTarget(null);
+                    }}
+                    className="w-full px-2.5 py-1.5 text-left text-[11px] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)] cursor-pointer"
+                  >
+                    手动调整顺序（置顶/上移/下移）
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -606,14 +707,26 @@ export function RightWatchlistPanel({
           ) : (
             grouped.map(([category, items]) => {
               const sectionSymbols = items.map((it) => it.symbol);
+              const isManualSort = sortKey === "manual";
+              const isChangeAmountSort = sortKey === "change_desc" || sortKey === "change_asc";
               return (
                 <div key={category} className="py-1">
                   <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold tracking-wider text-[var(--tv-text-muted)]">
                     <span className="truncate">{category}</span>
-                    {sortMode && (
+                    {sortMode ? (
                       <span className="text-[9px] font-normal text-[var(--tv-accent)]">
                         拖动或点右侧箭头调序
                       </span>
+                    ) : (
+                      !isManualSort && (
+                        <button
+                          type="button"
+                          onClick={() => setSortKey("manual")}
+                          className="text-[9px] font-normal text-[var(--tv-accent)] hover:underline cursor-pointer shrink-0"
+                        >
+                          恢复手动顺序
+                        </button>
+                      )
                     )}
                   </div>
                   {items.map((item, itemIdx) => {
@@ -631,7 +744,8 @@ export function RightWatchlistPanel({
                           : "animate-flash-up";
                     const isSelected = item.symbol === symbol;
                     const pct = q?.change_percent ?? null;
-                    const isUp = (pct ?? 0) >= 0;
+                    const chg = q?.change ?? null;
+                    const isUp = isChangeAmountSort ? (chg ?? 0) >= 0 : (pct ?? 0) >= 0;
                     const flagInfo = item.flag_color ? FLAG_META[item.flag_color] : null;
                     const isDragging = draggingSymbol === item.symbol;
                     const isDropBefore =
@@ -642,14 +756,16 @@ export function RightWatchlistPanel({
                     return (
                       <div
                         key={item.symbol}
-                        draggable
+                        draggable={isManualSort}
                         data-testid={`watchlist-row-${item.symbol}`}
                         onDragStart={(e) => {
+                          if (!isManualSort) return;
                           setDraggingSymbol(item.symbol);
                           e.dataTransfer.effectAllowed = "move";
                           e.dataTransfer.setData("text/plain", item.symbol);
                         }}
                         onDragOver={(e) => {
+                          if (!isManualSort) return;
                           const src = draggingSymbol;
                           if (!src || src === item.symbol || !sectionSymbols.includes(src)) return;
                           e.preventDefault();
@@ -664,9 +780,11 @@ export function RightWatchlistPanel({
                           );
                         }}
                         onDragLeave={() => {
+                          if (!isManualSort) return;
                           setDropTarget((prev) => (prev?.symbol === item.symbol ? null : prev));
                         }}
                         onDrop={(e) => {
+                          if (!isManualSort) return;
                           e.preventDefault();
                           const sourceSym = e.dataTransfer.getData("text/plain") || draggingSymbol;
                           if (sourceSym && sourceSym !== item.symbol && sectionSymbols.includes(sourceSym)) {
@@ -715,16 +833,18 @@ export function RightWatchlistPanel({
                         }`}
                       >
                         <div className="min-w-0 flex items-center gap-1 pr-1.5">
-                          <span
-                            title="按住上下拖动调整顺序"
-                            className={`shrink-0 cursor-grab active:cursor-grabbing ${
-                              sortMode
-                                ? "text-[var(--tv-accent)]"
-                                : "text-[var(--tv-text-muted)]/40 group-hover:text-[var(--tv-text-muted)]"
-                            }`}
-                          >
-                            <GripVertical className="w-3 h-3" />
-                          </span>
+                          {isManualSort && (
+                            <span
+                              title="按住上下拖动调整顺序"
+                              className={`shrink-0 cursor-grab active:cursor-grabbing ${
+                                sortMode
+                                  ? "text-[var(--tv-accent)]"
+                                  : "text-[var(--tv-text-muted)]/40 group-hover:text-[var(--tv-text-muted)]"
+                              }`}
+                            >
+                              <GripVertical className="w-3 h-3" />
+                            </span>
+                          )}
 
                           <button
                             onClick={(e) => {
@@ -786,10 +906,22 @@ export function RightWatchlistPanel({
                             </div>
                             <div
                               className={`text-[10px] font-mono ${
-                                pct === null ? "text-[var(--tv-text-muted)]" : isUp ? upColor : downColor
+                                (isChangeAmountSort ? chg : pct) === null
+                                  ? "text-[var(--tv-text-muted)]"
+                                  : isUp
+                                    ? upColor
+                                    : downColor
                               }`}
                             >
-                              {pct === null ? "--" : `${isUp ? "+" : ""}${pct.toFixed(2)}%`}
+                              {isChangeAmountSort
+                                ? chg === null
+                                  ? "--"
+                                  : pct === null
+                                    ? formatChangeAmount(chg)
+                                    : `${formatChangeAmount(chg)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`
+                                : pct === null
+                                  ? "--"
+                                  : `${isUp ? "+" : ""}${pct.toFixed(2)}%`}
                             </div>
                           </div>
 
