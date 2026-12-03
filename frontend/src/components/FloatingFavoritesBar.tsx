@@ -58,7 +58,10 @@ const SHORT_LABEL_MAP: Record<string, string> = {
  */
 export function FloatingFavoritesBar() {
   const { activeTool, favoriteTools, showFavoritesBar, setActiveTool, toggleFavoritesBar } = useAppStore();
-  const [pos, setPos] = useState({ x: 84, y: 54 });
+  const [pos, setPos] = useState(() => ({
+    x: 240,
+    y: typeof window !== "undefined" ? Math.max(60, window.innerHeight - 96) : 560,
+  }));
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; origX: number; origY: number } | null>(
     null
   );

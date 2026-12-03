@@ -12,7 +12,7 @@ from app.config import settings
 from app.db import init_db
 from app.providers.base import MarketDataProvider
 from app.providers.yahoo import YahooProvider
-from app.routers import alerts, backtest, drawings, layouts, market, scripts, watchlist, ws
+from app.routers import alerts, backtest, drawings, layouts, market, paper, scripts, templates, watchlist, ws
 from app.services.alert_engine import AlertEngine
 from app.services.archiver import BackgroundArchiver
 from app.services.bar_store import BarStoreService
@@ -102,6 +102,8 @@ def create_app(
     app.include_router(scripts.router)
     app.include_router(backtest.router)
     app.include_router(alerts.router)
+    app.include_router(templates.router)
+    app.include_router(paper.router)
     app.include_router(ws.router)
 
     # 若存在同目录构建的前端静态包则自动挂载（单容器部署模式）

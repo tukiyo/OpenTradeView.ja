@@ -116,7 +116,65 @@ CREATE TABLE IF NOT EXISTS alert_logs (
     payload_json TEXT NOT NULL DEFAULT '{}',
     triggered_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS indicator_templates (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    indicators_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS paper_accounts (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    initial_cash REAL NOT NULL,
+    cash REAL NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS paper_positions (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    qty REAL NOT NULL,
+    avg_price REAL NOT NULL,
+    stop_loss REAL,
+    take_profit REAL,
+    opened_at INTEGER NOT NULL,
+    UNIQUE(account_id, symbol)
+);
+
+CREATE TABLE IF NOT EXISTS paper_orders (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    order_type TEXT NOT NULL,
+    qty REAL NOT NULL,
+    limit_price REAL,
+    stop_loss REAL,
+    take_profit REAL,
+    status TEXT NOT NULL,
+    filled_price REAL,
+    realized_pnl REAL,
+    created_at INTEGER NOT NULL,
+    filled_at INTEGER
+);
 """
+
+DEFAULT_INDICATOR_TEMPLATES = [
+    (
+        "tpl-ind-trend",
+        "趋势均线套 (EMA + BOLL + VOL)",
+        '[{"id":"vol-tpl","kind":"VOL","name":"成交量 VOL","pane":"sub","visible":true,"params":{}},{"id":"ema-tpl","kind":"EMA","name":"指数移动平均 EMA","pane":"main","visible":true,"params":{"p1":12,"p2":26,"p3":200}},{"id":"boll-tpl","kind":"BOLL","name":"布林带 BOLL","pane":"main","visible":true,"params":{"period":20,"mult":2}}]',
+    ),
+    (
+        "tpl-ind-momentum",
+        "短线动量套 (MA + VWAP + MACD + RSI)",
+        '[{"id":"vol-tpl2","kind":"VOL","name":"成交量 VOL","pane":"sub","visible":true,"params":{}},{"id":"ma-tpl2","kind":"MA","name":"移动平均线 MA","pane":"main","visible":true,"params":{"p1":5,"p2":10,"p3":20,"p4":60}},{"id":"vwap-tpl2","kind":"VWAP","name":"成交量加权均价 VWAP","pane":"main","visible":true,"params":{}},{"id":"macd-tpl2","kind":"MACD","name":"MACD","pane":"sub","visible":true,"params":{"fast":12,"slow":26,"signal":9}},{"id":"rsi-tpl2","kind":"RSI","name":"相对强弱指标 RSI","pane":"sub","visible":true,"params":{"period":14}}]',
+    ),
+]
 
 
 def _connect(db_path: str | None = None) -> sqlite3.Connection:
@@ -171,4 +229,18 @@ def init_db(db_path: str | None = None) -> None:
                     (sym, name, cat, idx, now_ts)
                     for idx, (sym, name, cat) in enumerate(DEFAULT_WATCHLIST)
                 ],
+            )
+        now_ts = int(time.time())
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO paper_accounts (id, name, initial_cash, cash, updated_at)
+            VALUES ('default', '默认模拟账户', 100000.0, 100000.0, ?)
+            """,
+            (now_ts,),
+        )
+        tpl_row = conn.execute("SELECT COUNT(*) AS cnt FROM indicator_templates").fetchone()
+        if tpl_row and tpl_row["cnt"] == 0:
+            conn.executemany(
+                "INSERT OR IGNORE INTO indicator_templates (id, name, indicators_json, updated_at) VALUES (?, ?, ?, ?)",
+                [(tid, name, cfg, now_ts) for tid, name, cfg in DEFAULT_INDICATOR_TEMPLATES],
             )

@@ -7,9 +7,11 @@ import {
   LineSeries,
   LineStyle,
   LineType,
+  PriceScaleMode,
   createChart,
   createSeriesMarkers,
   type IChartApi,
+  type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type MouseEventParams,
@@ -35,7 +37,7 @@ import {
   toHeikinAshi,
 } from "../utils/indicators";
 import { sliceReplayBars } from "../utils/replayEngine";
-import { formatPrice, formatUnixTime, formatVolume } from "../utils/time";
+import { computeBarCountdown, formatPrice, formatUnixTime, formatVolume } from "../utils/time";
 import { chartSyncBus } from "./chartSyncBus";
 import { DrawingPrimitive } from "./DrawingPrimitive";
 import { PineDrawingPrimitive } from "./PineDrawingPrimitive";
@@ -110,6 +112,15 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const eventsBySymbol = useAppStore((s) => s.eventsBySymbol);
   const replay = useAppStore((s) => s.replay);
   const mountedScripts = useAppStore((s) => s.mountedScripts);
+  const chartSettings = useAppStore((s) => s.chartSettings);
+  const compareSymbols = useAppStore((s) => s.compareSymbols);
+  const removeCompareSymbol = useAppStore((s) => s.removeCompareSymbol);
+  const paperSnapshot = useAppStore((s) => s.paperSnapshot);
+  const quotes = useAppStore((s) => s.quotes);
+  const placePaperOrder = useAppStore((s) => s.placePaperOrder);
+  const closePaperPosition = useAppStore((s) => s.closePaperPosition);
+  const screenshotRequest = useAppStore((s) => s.screenshotRequest);
+  const showToast = useAppStore((s) => s.showToast);
   const toggleMountedScriptVisible = useAppStore((s) => s.toggleMountedScriptVisible);
   const unmountScript = useAppStore((s) => s.unmountScript);
   const setEditingInputsScriptId = useAppStore((s) => s.setEditingInputsScriptId);
@@ -123,10 +134,15 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const enterReplayAtIndex = useAppStore((s) => s.enterReplayAtIndex);
   const exitReplay = useAppStore((s) => s.exitReplay);
 
+  const paperPriceLinesRef = useRef<IPriceLine[]>([]);
+  const lastScreenshotIdRef = useRef<number>(0);
+
   const [hoverBar, setHoverBar] = useState<Bar | null>(null);
   const [draftCount, setDraftCount] = useState(0);
   const [fileDropActive, setFileDropActive] = useState(false);
   const [isBoxZoomed, setIsBoxZoomed] = useState(false);
+  const [quickQty, setQuickQty] = useState("10");
+  const [countdownText, setCountdownText] = useState<string | null>(null);
 
   const isPaneActive = activePaneId === paneId;
   const { symbol, interval, bars: rawBars, barsLoading, barsError, chartStyle, indicators, drawings } = pane;
@@ -135,8 +151,8 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     () => (isReplayPane && replay.cutoffIndex !== null ? sliceReplayBars(rawBars, replay.cutoffIndex) : rawBars),
     [rawBars, isReplayPane, replay.cutoffIndex]
   );
-  const upColor = colorScheme === "intl" ? "#26a69a" : "#ef5350";
-  const downColor = colorScheme === "intl" ? "#ef5350" : "#26a69a";
+  const upColor = chartSettings.customUpColor || (colorScheme === "intl" ? "#26a69a" : "#ef5350");
+  const downColor = chartSettings.customDownColor || (colorScheme === "intl" ? "#ef5350" : "#26a69a");
 
   const barMap = useMemo(() => {
     const map = new Map<number, Bar>();
@@ -307,20 +323,45 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneId]);
 
-  // 2. 动态同步主题与时间轴格式
+  // 2. 动态同步主题、价格轴模式、网格、十字光标与时间轴格式
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
+    const gridColor = theme === "dark" ? "rgba(42, 46, 57, 0.55)" : "rgba(224, 227, 235, 0.8)";
+    const scaleMode =
+      chartSettings.priceScaleMode === "logarithmic"
+        ? PriceScaleMode.Logarithmic
+        : chartSettings.priceScaleMode === "percentage"
+          ? PriceScaleMode.Percentage
+          : PriceScaleMode.Normal;
+    const crossLineStyle =
+      chartSettings.crosshairStyle === "solid" ? LineStyle.Solid : LineStyle.Dashed;
+
     chart.applyOptions({
       layout: {
         background: { type: ColorType.Solid, color: theme === "dark" ? "#131722" : "#ffffff" },
         textColor: theme === "dark" ? "#d1d4dc" : "#131722",
       },
       grid: {
-        vertLines: { color: theme === "dark" ? "rgba(42, 46, 57, 0.55)" : "rgba(224, 227, 235, 0.8)" },
-        horzLines: { color: theme === "dark" ? "rgba(42, 46, 57, 0.55)" : "rgba(224, 227, 235, 0.8)" },
+        vertLines: {
+          color: gridColor,
+          visible: chartSettings.gridMode === "both",
+        },
+        horzLines: {
+          color: gridColor,
+          visible: chartSettings.gridMode !== "none",
+        },
       },
-      rightPriceScale: { borderColor: theme === "dark" ? "#2a2e39" : "#e0e3eb" },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+        vertLine: { style: crossLineStyle },
+        horzLine: { style: crossLineStyle },
+      },
+      rightPriceScale: {
+        borderColor: theme === "dark" ? "#2a2e39" : "#e0e3eb",
+        mode: scaleMode,
+        invertScale: chartSettings.invertScale,
+      },
       timeScale: {
         borderColor: theme === "dark" ? "#2a2e39" : "#e0e3eb",
         timeVisible: !["1d", "1wk", "1mo"].includes(interval),
@@ -332,7 +373,75 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
         },
       },
     });
-  }, [theme, timezone, interval]);
+  }, [theme, timezone, interval, chartSettings]);
+
+  // 2b. K 线收盘倒计时刷新
+  useEffect(() => {
+    if (!isPaneActive || !chartSettings.showBarCountdown) {
+      setCountdownText(null);
+      return;
+    }
+    const tick = () => setCountdownText(computeBarCountdown(interval, Date.now()));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [isPaneActive, interval, chartSettings.showBarCountdown]);
+
+  // 2c. 响应高清 PNG 快照截图导出/复制请求
+  useEffect(() => {
+    if (!isPaneActive || !screenshotRequest || screenshotRequest.id === lastScreenshotIdRef.current) {
+      return;
+    }
+    lastScreenshotIdRef.current = screenshotRequest.id;
+    const chart = chartRef.current;
+    if (!chart) return;
+    try {
+      const rawCanvas = chart.takeScreenshot();
+      const out = document.createElement("canvas");
+      const headerH = 38;
+      out.width = rawCanvas.width;
+      out.height = rawCanvas.height + headerH;
+      const c2d = out.getContext("2d");
+      if (!c2d) return;
+      c2d.fillStyle = theme === "dark" ? "#131722" : "#ffffff";
+      c2d.fillRect(0, 0, out.width, out.height);
+      c2d.fillStyle = theme === "dark" ? "#1e222d" : "#f1f5f9";
+      c2d.fillRect(0, 0, out.width, headerH);
+      c2d.fillStyle = theme === "dark" ? "#e2e8f0" : "#0f172a";
+      c2d.font = "bold 14px -apple-system, BlinkMacSystemFont, sans-serif";
+      const lastClose = bars.length > 0 ? formatPrice(bars[bars.length - 1].close) : "--";
+      c2d.fillText(`OpenView · ${symbol} (${interval})  最新 ${lastClose}`, 14, 24);
+      c2d.fillStyle = "#64748b";
+      c2d.font = "12px ui-monospace, SFMono-Regular, monospace";
+      const tsStr = new Date().toLocaleString("zh-CN");
+      c2d.fillText(tsStr, Math.max(16, out.width - 185), 23);
+      c2d.drawImage(rawCanvas, 0, headerH);
+
+      if (screenshotRequest.mode === "copy" && navigator.clipboard && typeof ClipboardItem !== "undefined") {
+        out.toBlob(async (blob) => {
+          if (!blob) return;
+          try {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+            showToast("图表高清快照已复制到剪贴板");
+          } catch {
+            const link = document.createElement("a");
+            link.download = `openview_${symbol}_${interval}_${Date.now()}.png`;
+            link.href = out.toDataURL("image/png");
+            link.click();
+            showToast("剪贴板受限，已自动下载 PNG 截图");
+          }
+        }, "image/png");
+      } else {
+        const link = document.createElement("a");
+        link.download = `openview_${symbol}_${interval}_${Date.now()}.png`;
+        link.href = out.toDataURL("image/png");
+        link.click();
+        showToast("已导出高清 PNG 截图");
+      }
+    } catch {
+      showToast("图表截图导出失败");
+    }
+  }, [isPaneActive, screenshotRequest, symbol, interval, bars, theme, showToast]);
 
   // 3. 仅在数据/图表类型/指标变更时重建 Series（不再受画线/选线影响）
   useEffect(() => {
@@ -349,6 +458,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     extraSeriesRef.current = [];
 
     if (mainSeriesRef.current) {
+      paperPriceLinesRef.current = [];
       try {
         markersPluginRef.current?.detach();
       } catch {
@@ -619,10 +729,101 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       }
     }
 
+    // 叠加标的对比曲线（M8 Compare）
+    if (isPaneActive && compareSymbols.length > 0 && bars.length > 0) {
+      const firstTs = bars[0].ts;
+      const lastTs = bars[bars.length - 1].ts;
+      for (const cmp of compareSymbols) {
+        const filtered = cmp.bars.filter((b) => b.ts >= firstTs && b.ts <= lastTs);
+        if (filtered.length === 0) continue;
+        const s = chart.addSeries(
+          LineSeries,
+          { color: cmp.color, lineWidth: 2, priceLineVisible: false },
+          0
+        );
+        s.setData(filtered.map((b) => ({ time: b.ts as Time, value: b.close })));
+        added.push(s);
+      }
+    }
+
     extraSeriesRef.current = added;
     setHoverBar(bars.length > 0 ? bars[bars.length - 1] : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode, isPaneActive, mountedScripts, visibilityLayers]);
+  }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode, isPaneActive, mountedScripts, visibilityLayers, compareSymbols]);
+
+  // 3b. 主图实时模拟盘持仓线、SL/TP 止损止盈线与挂单线可视化
+  useEffect(() => {
+    const series = mainSeriesRef.current;
+    if (!series) return;
+    for (const pl of paperPriceLinesRef.current) {
+      try {
+        series.removePriceLine(pl);
+      } catch {
+        // ignore
+      }
+    }
+    paperPriceLinesRef.current = [];
+
+    if (!isPaneActive || !visibilityLayers.scriptsAndPositions || !paperSnapshot) return;
+    const activePos = paperSnapshot.positions.find((p) => p.symbol === symbol);
+    const liveMark = quotes[symbol]?.price ?? (bars.length > 0 ? bars[bars.length - 1].close : null);
+
+    if (activePos) {
+      const signedQty = activePos.side === "long" ? activePos.qty : -activePos.qty;
+      const pnl = liveMark !== null ? (liveMark - activePos.avg_price) * signedQty : 0;
+      const pnlPct = activePos.avg_price > 0 && liveMark !== null ? (pnl / (activePos.avg_price * activePos.qty)) * 100 : 0;
+      const posColor = activePos.side === "long" ? "#2962ff" : "#ef5350";
+      paperPriceLinesRef.current.push(
+        series.createPriceLine({
+          price: activePos.avg_price,
+          color: posColor,
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: `${activePos.side === "long" ? "持多" : "持空"} ${activePos.qty} (${pnl >= 0 ? "+" : ""}${pnl.toFixed(1)} / ${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(2)}%)`,
+        })
+      );
+      if (activePos.stop_loss) {
+        paperPriceLinesRef.current.push(
+          series.createPriceLine({
+            price: activePos.stop_loss,
+            color: "#ef5350",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: "止损 SL",
+          })
+        );
+      }
+      if (activePos.take_profit) {
+        paperPriceLinesRef.current.push(
+          series.createPriceLine({
+            price: activePos.take_profit,
+            color: "#26a69a",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: "止盈 TP",
+          })
+        );
+      }
+    }
+
+    for (const ord of paperSnapshot.orders) {
+      if (ord.symbol === symbol && ord.status === "pending" && ord.limit_price) {
+        paperPriceLinesRef.current.push(
+          series.createPriceLine({
+            price: ord.limit_price,
+            color: "#f59e0b",
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: `限价${ord.side === "buy" ? "买" : "卖"} ${ord.qty}`,
+          })
+        );
+      }
+    }
+  }, [isPaneActive, symbol, paperSnapshot, quotes, bars, visibilityLayers.scriptsAndPositions, chartStyle, displayBars]);
 
   // 4. 轻量级同步时段背景、手动画线与 Pine 矢量图形重绘（绝不重建 Series）
   useEffect(() => {
@@ -1255,16 +1456,99 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
         )}
       </div>
 
-      {/* TradingView 风格已挂载脚本图例行（支持单独显隐、参数齿轮与移除） */}
-      {isPaneActive && mountedScripts.length > 0 && (
+      {/* TradingView 风格左上角悬浮区块：快捷买卖条 + 对比标的 + 脚本图例（纵列有序排布） */}
+      {isPaneActive && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute top-7 left-2 max-w-[calc(100%-5.5rem)] z-20 flex flex-col items-start gap-1"
+          className="pointer-events-none absolute top-7 left-2 max-w-[calc(100%-5.5rem)] z-20 flex flex-col items-start gap-1"
         >
+          {/* 左上角快捷买卖直投条 */}
+          {chartSettings.showQuickOrderBar && (
+            <div className="pointer-events-auto flex items-center gap-1 text-[11px] bg-[var(--tv-bg)]/88 backdrop-blur-[2px] border border-[var(--tv-border)]/80 rounded px-1 py-0.5 shadow-sm">
+              <button
+                type="button"
+                onClick={() => {
+                  const qty = Math.max(0.01, Number(quickQty) || 10);
+                  const refP = quotes[symbol]?.price ?? (bars.length > 0 ? bars[bars.length - 1].close : undefined);
+                  void placePaperOrder({ symbol, side: "sell", order_type: "market", qty, reference_price: refP });
+                }}
+                className="px-2 py-0.5 rounded bg-[#ef5350] text-white font-medium hover:opacity-90 cursor-pointer flex items-center gap-1"
+                title="按当前市价一键卖出/做空"
+              >
+                <span className="font-mono">
+                  {formatPrice(quotes[symbol]?.price ?? (bars.length > 0 ? bars[bars.length - 1].close : null))}
+                </span>
+                <span className="text-[10px]">卖</span>
+              </button>
+              <input
+                type="number"
+                min="0.01"
+                step="any"
+                value={quickQty}
+                onChange={(e) => setQuickQty(e.target.value)}
+                aria-label="快捷下单数量"
+                className="w-11 text-center font-mono bg-[var(--tv-panel)] border border-[var(--tv-border)] rounded py-0.5 text-[11px] text-[var(--tv-text)] outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const qty = Math.max(0.01, Number(quickQty) || 10);
+                  const refP = quotes[symbol]?.price ?? (bars.length > 0 ? bars[bars.length - 1].close : undefined);
+                  void placePaperOrder({ symbol, side: "buy", order_type: "market", qty, reference_price: refP });
+                }}
+                className="px-2 py-0.5 rounded bg-[#2962ff] text-white font-medium hover:opacity-90 cursor-pointer flex items-center gap-1"
+                title="按当前市价一键买入/做多"
+              >
+                <span className="font-mono">
+                  {formatPrice(quotes[symbol]?.price ?? (bars.length > 0 ? bars[bars.length - 1].close : null))}
+                </span>
+                <span className="text-[10px]">买</span>
+              </button>
+
+              {paperSnapshot?.positions.some((p) => p.symbol === symbol) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const refP = quotes[symbol]?.price ?? (bars.length > 0 ? bars[bars.length - 1].close : undefined);
+                    void closePaperPosition(symbol, refP);
+                  }}
+                  className="ml-0.5 px-1.5 py-0.5 rounded border border-[#ef5350]/60 text-[#ef5350] hover:bg-[#ef5350] hover:text-white text-[10px] cursor-pointer"
+                  title="一键平掉当前标的持仓"
+                >
+                  平仓
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* 对比标的叠加图例 */}
+          {compareSymbols.length > 0 && (
+            <div className="pointer-events-auto flex flex-wrap items-center gap-1">
+              {compareSymbols.map((cmp) => (
+                <div
+                  key={cmp.symbol}
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--tv-bg)]/88 border border-[var(--tv-border)] text-[11px]"
+                >
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: cmp.color }} />
+                  <span className="font-medium">{cmp.symbol}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeCompareSymbol(cmp.symbol)}
+                    className="text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer"
+                    title={`移除对比 ${cmp.symbol}`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 已挂载 Pine 脚本图例行 */}
           {mountedScripts.map((sc) => (
             <div
               key={sc.id}
-              className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--tv-bg)]/85 border border-[var(--tv-border)]/80 backdrop-blur-[2px] text-[11px] shadow-sm max-w-full"
+              className="pointer-events-auto flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--tv-bg)]/85 border border-[var(--tv-border)]/80 backdrop-blur-[2px] text-[11px] shadow-sm max-w-full"
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -1309,6 +1593,17 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
         </div>
       )}
 
+      {/* K 线实时收盘倒计时徽章 */}
+      {isPaneActive && countdownText && (
+        <div
+          aria-label="K线收盘倒计时"
+          className="pointer-events-none absolute top-1.5 right-[74px] z-20 px-1.5 py-0.5 rounded bg-[var(--tv-panel)]/90 border border-[var(--tv-border)] text-[10px] font-mono text-[var(--tv-accent)] shadow-sm"
+          title="距离当前周期 K 线收盘剩余时间"
+        >
+          ⏱ {countdownText}
+        </div>
+      )}
+
       {/* Pine 9 宫格浮动仪表盘 */}
       {isPaneActive && visibilityLayers.scriptsAndPositions && <PineTableOverlay scripts={mountedScripts} />}
 
@@ -1341,7 +1636,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       {isPaneActive && replay.selectingCutPoint && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute top-9 left-2 right-2 sm:right-auto z-20 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962ff]/95 text-white text-[11px] shadow"
+          className="pointer-events-auto absolute top-16 left-2 right-2 sm:right-auto z-20 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962ff]/95 text-white text-[11px] shadow"
         >
           <span className="truncate">【回放选点】点击任意历史 K 线切入回放</span>
           <button
@@ -1356,7 +1651,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       {isPaneActive && !replay.selectingCutPoint && activeTool !== "crosshair" && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute top-9 left-2 right-2 sm:right-auto z-20 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962ff]/92 text-white text-[11px] shadow"
+          className="pointer-events-auto absolute top-16 left-2 right-2 sm:right-auto z-20 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962ff]/92 text-white text-[11px] shadow"
         >
           <span className="truncate">
             {activeTool === "path"

@@ -12,11 +12,16 @@ from app.sessions import detect_market_type
 TTL_BY_INTERVAL: dict[str, int] = {
     "1m": 20,
     "2m": 30,
+    "3m": 30,
     "5m": 30,
+    "10m": 45,
     "15m": 60,
     "30m": 120,
     "1h": 180,
+    "2h": 240,
     "4h": 300,
+    "6h": 300,
+    "12h": 600,
     "1d": 600,
     "1wk": 1800,
     "1mo": 3600,
@@ -130,11 +135,11 @@ class BarStoreService:
         if not has_cache:
             return None
         # 已有本地缓存时仅拉取最近窗口做增量合并，减轻 Yahoo 负载并保留更早历史
-        if interval == "1m":
+        if interval in ("1m", "3m"):
             return "5d"
-        if interval in ("2m", "5m", "15m", "30m"):
+        if interval in ("2m", "5m", "10m", "15m", "30m"):
             return "5d"
-        if interval in ("1h", "4h"):
+        if interval in ("1h", "2h", "4h", "6h", "12h"):
             return "1mo"
         if interval == "1d":
             return "3mo"

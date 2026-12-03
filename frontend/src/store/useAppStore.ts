@@ -17,21 +17,25 @@ import type {
   AlertToastPayload,
   BacktestRunRecord,
   Bar,
+  ChartAppearanceSettings,
   ChartPaneState,
   ChartStyle,
   ColorScheme,
+  CompareSymbolSeries,
   DrawingObject,
   DrawingPoint,
   DrawingStyle,
   DrawingTool,
   FundamentalsResponse,
   IndicatorConfig,
+  IndicatorTemplateRecord,
   Interval,
   LayoutConfig,
   LayoutRecord,
   MagnetMode,
   MarketEvent,
   MountedScriptOverlay,
+  PaperAccountSnapshot,
   PersistableDrawingTool,
   Quote,
   ScriptEngine,
@@ -48,6 +52,49 @@ import type {
 } from "../types/market";
 
 const FAVORITE_TOOLS_KEY = "openview_favorite_tools";
+const FAVORITE_INTERVALS_KEY = "openview_favorite_intervals";
+const CHART_SETTINGS_KEY = "openview_chart_settings";
+const COMPARE_COLORS = ["#f59e0b", "#a855f7", "#06b6d4", "#ec4899", "#22c55e"];
+
+const DEFAULT_FAVORITE_INTERVALS: Interval[] = ["3m", "5m", "15m", "1h", "1d"];
+const DEFAULT_CHART_SETTINGS: ChartAppearanceSettings = {
+  priceScaleMode: "normal",
+  invertScale: false,
+  showBarCountdown: true,
+  showQuickOrderBar: true,
+  gridMode: "both",
+  crosshairStyle: "dashed",
+  customUpColor: undefined,
+  customDownColor: undefined,
+};
+
+function loadFavoriteIntervals(): Interval[] {
+  try {
+    const raw = window.localStorage.getItem(FAVORITE_INTERVALS_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length > 0) return arr as Interval[];
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_FAVORITE_INTERVALS;
+}
+
+function loadChartSettings(): ChartAppearanceSettings {
+  try {
+    const raw = window.localStorage.getItem(CHART_SETTINGS_KEY);
+    if (raw) {
+      return { ...DEFAULT_CHART_SETTINGS, ...JSON.parse(raw) };
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_CHART_SETTINGS;
+}
+
+const paperEvalLastRun = new Map<string, number>();
+
 const DEFAULT_FAVORITES: DrawingTool[] = [
   "trend_line",
   "horizontal_line",
@@ -222,10 +269,20 @@ interface AppState {
 
   searchModalOpen: boolean;
   indicatorModalOpen: boolean;
+  chartSettingsModalOpen: boolean;
+  compareModalOpen: boolean;
   bottomDrawerOpen: boolean;
-  bottomTab: "pine" | "backtest" | "alerts";
+  bottomTab: "pine" | "backtest" | "alerts" | "paper";
   mobileSheet: "none" | "watchlist" | "fundamentals" | "objects" | "drawing";
   layoutToast: string | null;
+
+  favoriteIntervals: Interval[];
+  chartSettings: ChartAppearanceSettings;
+  compareSymbols: CompareSymbolSeries[];
+  indicatorTemplates: IndicatorTemplateRecord[];
+  paperSnapshot: PaperAccountSnapshot | null;
+  paperLoading: boolean;
+  screenshotRequest: { id: number; mode: "download" | "copy" } | null;
 
   authRequired: boolean;
   authenticated: boolean;
@@ -337,8 +394,42 @@ interface AppState {
 
   setSearchModalOpen: (open: boolean) => void;
   setIndicatorModalOpen: (open: boolean) => void;
-  setBottomDrawer: (open: boolean, tab?: "pine" | "backtest" | "alerts") => void;
+  setChartSettingsModalOpen: (open: boolean) => void;
+  setCompareModalOpen: (open: boolean) => void;
+  setBottomDrawer: (open: boolean, tab?: "pine" | "backtest" | "alerts" | "paper") => void;
   setMobileSheet: (sheet: "none" | "watchlist" | "fundamentals" | "objects" | "drawing") => void;
+  showToast: (msg: string) => void;
+
+  toggleFavoriteInterval: (iv: Interval) => void;
+  updateChartSettings: (patch: Partial<ChartAppearanceSettings>) => void;
+  resetChartSettings: () => void;
+  addCompareSymbol: (symbol: string) => Promise<void>;
+  removeCompareSymbol: (symbol: string) => void;
+  refreshCompareSymbols: () => Promise<void>;
+  loadIndicatorTemplates: () => Promise<void>;
+  saveIndicatorTemplate: (name: string) => Promise<IndicatorTemplateRecord>;
+  applyIndicatorTemplate: (id: string) => void;
+  deleteIndicatorTemplate: (id: string) => Promise<void>;
+
+  loadPaperAccount: () => Promise<void>;
+  placePaperOrder: (payload: {
+    symbol: string;
+    side: "buy" | "sell";
+    order_type: "market" | "limit";
+    qty: number;
+    limit_price?: number;
+    stop_loss?: number;
+    take_profit?: number;
+    reference_price?: number;
+  }) => Promise<void>;
+  cancelPaperOrder: (orderId: string) => Promise<void>;
+  closePaperPosition: (symbol: string, referencePrice?: number) => Promise<void>;
+  updatePaperPositionSlTp: (
+    symbol: string,
+    payload: { stop_loss?: number | null; take_profit?: number | null; clear_stop_loss?: boolean; clear_take_profit?: boolean }
+  ) => Promise<void>;
+  resetPaperAccount: (initialCash?: number) => Promise<void>;
+  requestChartScreenshot: (mode: "download" | "copy") => void;
 
   checkAuth: () => Promise<void>;
   login: (password: string) => Promise<boolean>;
@@ -440,10 +531,20 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   searchModalOpen: false,
   indicatorModalOpen: false,
+  chartSettingsModalOpen: false,
+  compareModalOpen: false,
   bottomDrawerOpen: false,
   bottomTab: "pine",
   mobileSheet: "none",
   layoutToast: null,
+
+  favoriteIntervals: loadFavoriteIntervals(),
+  chartSettings: loadChartSettings(),
+  compareSymbols: [],
+  indicatorTemplates: [],
+  paperSnapshot: null,
+  paperLoading: false,
+  screenshotRequest: null,
 
   authRequired: false,
   authenticated: true,
@@ -1209,12 +1310,202 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setSearchModalOpen: (searchModalOpen) => set({ searchModalOpen }),
   setIndicatorModalOpen: (indicatorModalOpen) => set({ indicatorModalOpen }),
+  setChartSettingsModalOpen: (chartSettingsModalOpen) => set({ chartSettingsModalOpen }),
+  setCompareModalOpen: (compareModalOpen) => set({ compareModalOpen }),
   setBottomDrawer: (open, tab) =>
     set((s) => ({
       bottomDrawerOpen: open,
       bottomTab: tab ?? s.bottomTab,
       mobileSheet: open ? "none" : s.mobileSheet,
     })),
+
+  showToast: (msg) => {
+    set({ layoutToast: msg });
+    window.setTimeout(() => {
+      if (get().layoutToast === msg) set({ layoutToast: null });
+    }, 2800);
+  },
+
+  toggleFavoriteInterval: (iv) =>
+    set((s) => {
+      const exists = s.favoriteIntervals.includes(iv);
+      const next = exists
+        ? s.favoriteIntervals.length > 1
+          ? s.favoriteIntervals.filter((i) => i !== iv)
+          : s.favoriteIntervals
+        : [...s.favoriteIntervals, iv];
+      try {
+        window.localStorage.setItem(FAVORITE_INTERVALS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return { favoriteIntervals: next };
+    }),
+
+  updateChartSettings: (patch) =>
+    set((s) => {
+      const next = { ...s.chartSettings, ...patch };
+      try {
+        window.localStorage.setItem(CHART_SETTINGS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return { chartSettings: next };
+    }),
+
+  resetChartSettings: () => {
+    try {
+      window.localStorage.removeItem(CHART_SETTINGS_KEY);
+    } catch {
+      // ignore
+    }
+    set({ chartSettings: DEFAULT_CHART_SETTINGS });
+  },
+
+  addCompareSymbol: async (symbol) => {
+    const clean = symbol.trim().toUpperCase();
+    if (!clean) return;
+    const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+    if (!pane || clean === pane.symbol) return;
+    if (get().compareSymbols.some((c) => c.symbol === clean)) return;
+    const color = COMPARE_COLORS[get().compareSymbols.length % COMPARE_COLORS.length];
+    set((s) => ({
+      compareSymbols: [...s.compareSymbols, { symbol: clean, color, bars: [], loading: true }],
+    }));
+    try {
+      const res = await api.getBars(clean, pane.interval, pane.sessionMode, false);
+      set((s) => ({
+        compareSymbols: s.compareSymbols.map((c) =>
+          c.symbol === clean ? { ...c, bars: res.bars, loading: false } : c
+        ),
+        chartSettings:
+          s.chartSettings.priceScaleMode === "normal"
+            ? { ...s.chartSettings, priceScaleMode: "percentage" }
+            : s.chartSettings,
+      }));
+    } catch {
+      set((s) => ({
+        compareSymbols: s.compareSymbols.map((c) => (c.symbol === clean ? { ...c, loading: false } : c)),
+      }));
+    }
+  },
+
+  removeCompareSymbol: (symbol) =>
+    set((s) => ({
+      compareSymbols: s.compareSymbols.filter((c) => c.symbol !== symbol),
+    })),
+
+  refreshCompareSymbols: async () => {
+    const list = get().compareSymbols;
+    if (list.length === 0) return;
+    const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+    if (!pane) return;
+    const results = await Promise.all(
+      list.map(async (c) => {
+        try {
+          const res = await api.getBars(c.symbol, pane.interval, pane.sessionMode, false);
+          return { ...c, bars: res.bars, loading: false };
+        } catch {
+          return { ...c, loading: false };
+        }
+      })
+    );
+    set({ compareSymbols: results });
+  },
+
+  loadIndicatorTemplates: async () => {
+    try {
+      const list = await api.listIndicatorTemplates();
+      set({ indicatorTemplates: list });
+    } catch {
+      // ignore
+    }
+  },
+
+  saveIndicatorTemplate: async (name) => {
+    const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+    const created = await api.createIndicatorTemplate(name, pane?.indicators ?? []);
+    set((s) => ({ indicatorTemplates: [created, ...s.indicatorTemplates] }));
+    get().showToast(`已保存指标模板「${created.name}」`);
+    return created;
+  },
+
+  applyIndicatorTemplate: (id) => {
+    const tpl = get().indicatorTemplates.find((t) => t.id === id);
+    if (!tpl) return;
+    const pid = get().activePaneId;
+    set((s) => ({
+      panes: s.panes.map((p) =>
+        p.id === pid
+          ? {
+              ...p,
+              indicators: tpl.indicators.map((ind, idx) => ({
+                ...ind,
+                id: `${ind.kind.toLowerCase()}-tpl-${Date.now()}-${idx}`,
+                params: { ...ind.params },
+              })),
+            }
+          : p
+      ),
+    }));
+    get().showToast(`已应用指标模板「${tpl.name}」`);
+  },
+
+  deleteIndicatorTemplate: async (id) => {
+    await api.deleteIndicatorTemplate(id);
+    set((s) => ({ indicatorTemplates: s.indicatorTemplates.filter((t) => t.id !== id) }));
+  },
+
+  loadPaperAccount: async () => {
+    try {
+      const snap = await api.getPaperAccount();
+      set({ paperSnapshot: snap });
+    } catch {
+      // ignore
+    }
+  },
+
+  placePaperOrder: async (payload) => {
+    set({ paperLoading: true });
+    try {
+      const snap = await api.createPaperOrder(payload);
+      set({ paperSnapshot: snap, paperLoading: false });
+      const actLabel = payload.order_type === "limit" ? "挂限价单" : payload.side === "buy" ? "市价买入" : "市价卖出";
+      get().showToast(`${payload.symbol} ${actLabel} ${payload.qty} 股已提交`);
+    } catch (err) {
+      set({ paperLoading: false });
+      throw err;
+    }
+  },
+
+  cancelPaperOrder: async (orderId) => {
+    const snap = await api.cancelPaperOrder(orderId);
+    set({ paperSnapshot: snap });
+    get().showToast("已撤回限价挂单");
+  },
+
+  closePaperPosition: async (symbol, referencePrice) => {
+    const snap = await api.closePaperPosition(symbol, referencePrice);
+    set({ paperSnapshot: snap });
+    get().showToast(`已一键平仓 ${symbol}`);
+  },
+
+  updatePaperPositionSlTp: async (symbol, payload) => {
+    const snap = await api.updatePaperPosition(symbol, payload);
+    set({ paperSnapshot: snap });
+    get().showToast(`已更新 ${symbol} 止损止盈`);
+  },
+
+  resetPaperAccount: async (initialCash = 100000) => {
+    const snap = await api.resetPaperAccount(initialCash);
+    set({ paperSnapshot: snap });
+    get().showToast(`模拟盘已重置（初始 $${initialCash.toLocaleString()}）`);
+  },
+
+  requestChartScreenshot: (mode) =>
+    set({
+      screenshotRequest: { id: Date.now(), mode },
+    }),
 
   setMobileSheet: (sheet) => {
     if (sheet === "watchlist" || sheet === "fundamentals" || sheet === "objects") {
@@ -1304,6 +1595,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           if (get().activePaneId === paneId) set({ summary: sum });
         }).catch(() => undefined);
         void get().rerunMountedScripts();
+        void get().refreshCompareSymbols();
       }
       if (!get().eventsBySymbol[symbol]) {
         void get().loadEvents(symbol);
@@ -1347,10 +1639,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
-  upsertQuote: (quote) =>
+  upsertQuote: (quote) => {
     set((s) => ({
       quotes: { ...s.quotes, [quote.symbol]: quote },
-    })),
+    }));
+    const snap = get().paperSnapshot;
+    const price = quote.price;
+    if (!snap || price === null || price <= 0) return;
+    const hasActive =
+      snap.positions.some((p) => p.symbol === quote.symbol) ||
+      snap.orders.some((o) => o.symbol === quote.symbol && o.status === "pending");
+    if (!hasActive) return;
+
+    const now = Date.now();
+    const lastTs = paperEvalLastRun.get(quote.symbol) ?? 0;
+    if (now - lastTs < 3000) return;
+    paperEvalLastRun.set(quote.symbol, now);
+    api
+      .evaluatePaperPrice(quote.symbol, price)
+      .then((nextSnap) => {
+        set({ paperSnapshot: nextSnap });
+        if (nextSnap.triggered_events.length > 0) {
+          get().showToast(nextSnap.triggered_events[0]);
+        }
+      })
+      .catch(() => undefined);
+  },
 
   toggleIndicator: (id) => {
     const pid = get().activePaneId;
@@ -1646,9 +1960,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   bootstrapDefaultLayout: async () => {
     await get().loadLayoutsList();
     try {
-      const layout = await api.getLayout("default");
-      const cfg = layout.config;
-      if (cfg && cfg.panes && cfg.panes.length > 0) {
+      const hasDefault = get().savedLayouts.some((l) => l.id === "default");
+      const layout = hasDefault ? await api.getLayout("default") : null;
+      const cfg = layout?.config;
+      if (layout && cfg && cfg.panes && cfg.panes.length > 0) {
         const restoredPanes = cfg.panes.map((pc) =>
           makePane(pc.id, pc.symbol, pc.interval, pc.indicators?.length ? pc.indicators : undefined)
         );

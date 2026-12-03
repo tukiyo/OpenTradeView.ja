@@ -255,7 +255,7 @@ class ScriptImportUrlResponse(BaseModel):
 
 class BacktestRequest(BaseModel):
     symbol: str = Field(..., min_length=1, max_length=32)
-    interval: str = Field(default="1d", pattern="^(1m|2m|5m|15m|30m|1h|4h|1d|1wk|1mo)$")
+    interval: str = Field(default="1d", pattern="^(1m|2m|3m|5m|10m|15m|30m|1h|2h|4h|6h|12h|1d|1wk|1mo)$")
     session_mode: Literal["eth", "rth"] = "eth"
     script_id: str | None = None
     code: str | None = None
@@ -346,7 +346,7 @@ class AlertChannelsModel(BaseModel):
 
 class AlertCreateRequest(BaseModel):
     symbol: str = Field(..., min_length=1, max_length=32)
-    interval: str = Field(default="5m", pattern="^(1m|2m|5m|15m|30m|1h|4h|1d|1wk|1mo)$")
+    interval: str = Field(default="5m", pattern="^(1m|2m|3m|5m|10m|15m|30m|1h|2h|4h|6h|12h|1d|1wk|1mo)$")
     condition: AlertConditionModel
     channels: AlertChannelsModel = Field(default_factory=AlertChannelsModel)
 
@@ -381,3 +381,93 @@ class FeishuTestRequest(BaseModel):
     webhook_url: str = ""
     secret: str = ""
     message: str = "OpenView 告警通道连通性测试通知"
+
+
+# ==================== M8: 指标模板与实时纸面模拟交易模型 ====================
+
+
+class IndicatorTemplateModel(BaseModel):
+    id: str
+    name: str
+    indicators: list[dict[str, Any]]
+    updated_at: int
+
+
+class IndicatorTemplateCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    indicators: list[dict[str, Any]] = Field(..., min_length=1)
+
+
+class PaperAccountModel(BaseModel):
+    id: str
+    name: str
+    initial_cash: float
+    cash: float
+    updated_at: int
+
+
+class PaperPositionModel(BaseModel):
+    id: str
+    account_id: str
+    symbol: str
+    side: Literal["long", "short"]
+    qty: float
+    avg_price: float
+    stop_loss: float | None = None
+    take_profit: float | None = None
+    opened_at: int
+
+
+class PaperOrderModel(BaseModel):
+    id: str
+    account_id: str
+    symbol: str
+    side: Literal["buy", "sell"]
+    order_type: Literal["market", "limit"]
+    qty: float
+    limit_price: float | None = None
+    stop_loss: float | None = None
+    take_profit: float | None = None
+    status: Literal["pending", "filled", "cancelled"]
+    filled_price: float | None = None
+    realized_pnl: float | None = None
+    created_at: int
+    filled_at: int | None = None
+
+
+class PaperOrderCreateRequest(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=32)
+    side: Literal["buy", "sell"]
+    order_type: Literal["market", "limit"] = "market"
+    qty: float = Field(..., gt=0, le=1000000)
+    limit_price: float | None = Field(default=None, gt=0)
+    stop_loss: float | None = Field(default=None, gt=0)
+    take_profit: float | None = Field(default=None, gt=0)
+    reference_price: float | None = Field(default=None, gt=0)
+
+
+class PaperPositionPatchRequest(BaseModel):
+    stop_loss: float | None = Field(default=None, gt=0)
+    take_profit: float | None = Field(default=None, gt=0)
+    clear_stop_loss: bool = False
+    clear_take_profit: bool = False
+
+
+class PaperCloseRequest(BaseModel):
+    reference_price: float | None = Field(default=None, gt=0)
+
+
+class PaperResetRequest(BaseModel):
+    initial_cash: float = Field(default=100000.0, gt=0, le=100000000)
+
+
+class PaperEvaluateRequest(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=32)
+    price: float = Field(..., gt=0)
+
+
+class PaperAccountSnapshot(BaseModel):
+    account: PaperAccountModel
+    positions: list[PaperPositionModel]
+    orders: list[PaperOrderModel]
+    triggered_events: list[str] = Field(default_factory=list)

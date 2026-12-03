@@ -36,3 +36,39 @@ export function formatVolume(vol: number | null | undefined): string {
   if (vol >= 1e3) return `${(vol / 1e3).toFixed(2)}K`;
   return vol.toFixed(0);
 }
+
+const INTERVAL_SECONDS: Record<string, number> = {
+  "1m": 60,
+  "2m": 120,
+  "3m": 180,
+  "5m": 300,
+  "10m": 600,
+  "15m": 900,
+  "30m": 1800,
+  "1h": 3600,
+  "2h": 7200,
+  "4h": 14400,
+  "6h": 21600,
+  "12h": 43200,
+  "1d": 86400,
+};
+
+/**
+ * 计算当前时间距离本根 K 线周期收盘还剩的倒计时字符串（如 02:41 或 01:15:08）。
+ */
+export function computeBarCountdown(interval: string, nowMs = Date.now()): string | null {
+  const stepSec = INTERVAL_SECONDS[interval];
+  if (!stepSec) return null;
+  const nowSec = Math.floor(nowMs / 1000);
+  const rem = stepSec - (nowSec % stepSec);
+  const left = rem === 0 ? stepSec : rem;
+  const hrs = Math.floor(left / 3600);
+  const mins = Math.floor((left % 3600) / 60);
+  const secs = left % 60;
+  const mm = String(mins).padStart(2, "0");
+  const ss = String(secs).padStart(2, "0");
+  if (hrs > 0) {
+    return `${String(hrs).padStart(2, "0")}:${mm}:${ss}`;
+  }
+  return `${mm}:${ss}`;
+}

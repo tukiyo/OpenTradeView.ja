@@ -1,9 +1,10 @@
-import { Bell, ChevronDown, ChevronUp, Code2, Database, FlaskConical, Maximize2, Minimize2 } from "lucide-react";
+import { Bell, ChevronDown, ChevronUp, Code2, Database, FlaskConical, Maximize2, Minimize2, TrendingUp } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 import { useActivePane, useAppStore } from "../store/useAppStore";
 import { AlertCenterPanel } from "./AlertCenterPanel";
 import { BacktestLabPanel } from "./BacktestLabPanel";
+import { PaperTradingPanel } from "./PaperTradingPanel";
 import { PineEditorPanel } from "./PineEditorPanel";
 
 export function BottomStatusBar() {
@@ -45,6 +46,7 @@ export function BottomStatusBar() {
     { id: "pine" as const, icon: Code2, label: "Pine 脚本编辑器" },
     { id: "backtest" as const, icon: FlaskConical, label: "策略回测实验室" },
     { id: "alerts" as const, icon: Bell, label: "24/7 告警与飞书推送" },
+    { id: "paper" as const, icon: TrendingUp, label: "实时模拟交易" },
   ];
 
   return (
@@ -79,6 +81,7 @@ export function BottomStatusBar() {
           {bottomTab === "pine" && <PineEditorPanel />}
           {bottomTab === "backtest" && <BacktestLabPanel />}
           {bottomTab === "alerts" && <AlertCenterPanel />}
+          {bottomTab === "paper" && <PaperTradingPanel />}
         </div>
       )}
 

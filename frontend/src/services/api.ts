@@ -9,9 +9,12 @@ import type {
   DrawingPoint,
   DrawingStyle,
   FundamentalsResponse,
+  IndicatorConfig,
+  IndicatorTemplateRecord,
   LayoutConfig,
   LayoutRecord,
   MarketEvent,
+  PaperAccountSnapshot,
   PersistableDrawingTool,
   Quote,
   ScriptEngine,
@@ -217,6 +220,70 @@ export const api = {
     request<{ ok: boolean; detail: string }>("/api/alerts/test-feishu", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+
+  listIndicatorTemplates: () => request<IndicatorTemplateRecord[]>("/api/indicator-templates"),
+  createIndicatorTemplate: (name: string, indicators: IndicatorConfig[]) =>
+    request<IndicatorTemplateRecord>("/api/indicator-templates", {
+      method: "POST",
+      body: JSON.stringify({ name, indicators }),
+    }),
+  deleteIndicatorTemplate: (id: string) =>
+    request<{ deleted: string }>(`/api/indicator-templates/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  getPaperAccount: () => request<PaperAccountSnapshot>("/api/paper/account"),
+  resetPaperAccount: (initial_cash = 100000) =>
+    request<PaperAccountSnapshot>("/api/paper/reset", {
+      method: "POST",
+      body: JSON.stringify({ initial_cash }),
+    }),
+  createPaperOrder: (payload: {
+    symbol: string;
+    side: "buy" | "sell";
+    order_type: "market" | "limit";
+    qty: number;
+    limit_price?: number;
+    stop_loss?: number;
+    take_profit?: number;
+    reference_price?: number;
+  }) =>
+    request<PaperAccountSnapshot>("/api/paper/orders", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cancelPaperOrder: (orderId: string) =>
+    request<PaperAccountSnapshot>(`/api/paper/orders/${encodeURIComponent(orderId)}`, {
+      method: "DELETE",
+    }),
+  closePaperPosition: (symbol: string, reference_price?: number) =>
+    request<PaperAccountSnapshot>(`/api/paper/positions/${encodeURIComponent(symbol)}/close`, {
+      method: "POST",
+      body: JSON.stringify({ reference_price }),
+    }),
+  updatePaperPosition: (
+    symbol: string,
+    payload: {
+      stop_loss?: number | null;
+      take_profit?: number | null;
+      clear_stop_loss?: boolean;
+      clear_take_profit?: boolean;
+    }
+  ) =>
+    request<PaperAccountSnapshot>(`/api/paper/positions/${encodeURIComponent(symbol)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        stop_loss: payload.stop_loss ?? undefined,
+        take_profit: payload.take_profit ?? undefined,
+        clear_stop_loss: payload.clear_stop_loss ?? false,
+        clear_take_profit: payload.clear_take_profit ?? false,
+      }),
+    }),
+  evaluatePaperPrice: (symbol: string, price: number) =>
+    request<PaperAccountSnapshot>("/api/paper/evaluate", {
+      method: "POST",
+      body: JSON.stringify({ symbol, price }),
     }),
 };
 

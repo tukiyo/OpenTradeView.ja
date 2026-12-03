@@ -18,7 +18,7 @@ async def search_symbols(request: Request, q: str = Query(default="", max_length
 async def get_bars(
     request: Request,
     symbol: str = Query(..., min_length=1, max_length=32),
-    interval: str = Query(default="5m", pattern="^(1m|2m|5m|15m|30m|1h|4h|1d|1wk|1mo)$"),
+    interval: str = Query(default="5m", pattern="^(1m|2m|3m|5m|10m|15m|30m|1h|2h|4h|6h|12h|1d|1wk|1mo)$"),
     session_mode: Literal["eth", "rth"] = Query(default="eth"),
     limit: int = Query(default=800, ge=10, le=5000),
     refresh: bool = Query(default=False),

@@ -33,14 +33,28 @@ from app.sessions import classify_bar_session, detect_market_type, get_current_m
 DEFAULT_PERIOD_MAP: dict[str, str] = {
     "1m": "7d",
     "2m": "30d",
+    "3m": "7d",
     "5m": "60d",
+    "10m": "60d",
     "15m": "60d",
     "30m": "60d",
     "1h": "730d",
+    "2h": "730d",
     "4h": "730d",
+    "6h": "730d",
+    "12h": "730d",
     "1d": "10y",
     "1wk": "max",
     "1mo": "max",
+}
+
+RESAMPLE_SPEC: dict[str, tuple[str, int]] = {
+    "3m": ("1m", 180),
+    "10m": ("5m", 600),
+    "2h": ("1h", 7200),
+    "4h": ("1h", 14400),
+    "6h": ("1h", 21600),
+    "12h": ("1h", 43200),
 }
 
 FALLBACK_SYMBOLS = [
@@ -72,20 +86,24 @@ _NORMALIZED_FALLBACK: list[SearchResultModel] = [
 ]
 
 
-def aggregate_bars_4h(symbol: str, hourly_bars: list[BarModel]) -> list[BarModel]:
-    """将 1h K 线按 4 小时对齐桶精确合成为 4h K 线。"""
-    if not hourly_bars:
+def aggregate_bars(
+    symbol: str,
+    base_bars: list[BarModel],
+    bucket_sec: int,
+    target_interval: str,
+) -> list[BarModel]:
+    """将细粒度 K 线按指定秒数桶聚合合成为自定义周期 K 线。"""
+    if not base_bars:
         return []
-    bucket_sec = 4 * 3600
     buckets: dict[int, list[BarModel]] = {}
-    for bar in sorted(hourly_bars, key=lambda b: b.ts):
+    for bar in sorted(base_bars, key=lambda b: b.ts):
         bucket_ts = (bar.ts // bucket_sec) * bucket_sec
         buckets.setdefault(bucket_ts, []).append(bar)
 
     result: list[BarModel] = []
     for bucket_ts in sorted(buckets):
         group = buckets[bucket_ts]
-        session, trade_date = classify_bar_session(symbol, bucket_ts, interval="4h")
+        session, trade_date = classify_bar_session(symbol, bucket_ts, interval=target_interval)
         result.append(
             BarModel(
                 ts=bucket_ts,
@@ -101,6 +119,11 @@ def aggregate_bars_4h(symbol: str, hourly_bars: list[BarModel]) -> list[BarModel
     return result
 
 
+def aggregate_bars_4h(symbol: str, hourly_bars: list[BarModel]) -> list[BarModel]:
+    """将 1h K 线按 4 小时对齐桶精确合成为 4h K 线。"""
+    return aggregate_bars(symbol, hourly_bars, 4 * 3600, "4h")
+
+
 class YahooProvider(MarketDataProvider):
     """基于 yfinance 与 Yahoo Search REST API 的免费数据适配器。"""
 
@@ -113,7 +136,8 @@ class YahooProvider(MarketDataProvider):
 
     async def fetch_bars(self, symbol: str, interval: str, period: str | None = None) -> list[BarModel]:
         sym = symbol.strip().upper()
-        fetch_interval = "1h" if interval == "4h" else interval
+        spec = RESAMPLE_SPEC.get(interval)
+        fetch_interval = spec[0] if spec else interval
         fetch_period = period or DEFAULT_PERIOD_MAP.get(interval, "60d")
 
         def _sync_history() -> list[BarModel]:
@@ -163,8 +187,8 @@ class YahooProvider(MarketDataProvider):
         async with self._sem:
             raw_bars = await asyncio.to_thread(_sync_history)
 
-        if interval == "4h":
-            return aggregate_bars_4h(sym, raw_bars)
+        if spec is not None:
+            return aggregate_bars(sym, raw_bars, spec[1], interval)
         return raw_bars
 
     async def fetch_quote(self, symbol: str) -> QuoteModel:

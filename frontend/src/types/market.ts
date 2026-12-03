@@ -1,4 +1,19 @@
-export type Interval = "1m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1d" | "1wk" | "1mo";
+export type Interval =
+  | "1m"
+  | "2m"
+  | "3m"
+  | "5m"
+  | "10m"
+  | "15m"
+  | "30m"
+  | "1h"
+  | "2h"
+  | "4h"
+  | "6h"
+  | "12h"
+  | "1d"
+  | "1wk"
+  | "1mo";
 
 export type SessionMode = "eth" | "rth";
 export type ChartStyle = "candles" | "hollow" | "heikin_ashi" | "line" | "area";
@@ -593,4 +608,73 @@ export interface AlertToastPayload {
   sound?: boolean;
   triggered_at: number;
   new_status?: "active" | "paused" | "triggered";
+}
+
+export interface ChartAppearanceSettings {
+  priceScaleMode: "normal" | "logarithmic" | "percentage";
+  invertScale: boolean;
+  showBarCountdown: boolean;
+  showQuickOrderBar: boolean;
+  gridMode: "both" | "horz" | "none";
+  crosshairStyle: "dashed" | "solid";
+  customUpColor?: string;
+  customDownColor?: string;
+}
+
+export interface CompareSymbolSeries {
+  symbol: string;
+  color: string;
+  bars: Bar[];
+  loading?: boolean;
+}
+
+export interface IndicatorTemplateRecord {
+  id: string;
+  name: string;
+  indicators: IndicatorConfig[];
+  updated_at: number;
+}
+
+export interface PaperAccount {
+  id: string;
+  name: string;
+  initial_cash: number;
+  cash: number;
+  updated_at: number;
+}
+
+export interface PaperPosition {
+  id: string;
+  account_id: string;
+  symbol: string;
+  side: "long" | "short";
+  qty: number;
+  avg_price: number;
+  stop_loss: number | null;
+  take_profit: number | null;
+  opened_at: number;
+}
+
+export interface PaperOrder {
+  id: string;
+  account_id: string;
+  symbol: string;
+  side: "buy" | "sell";
+  order_type: "market" | "limit";
+  qty: number;
+  limit_price: number | null;
+  stop_loss: number | null;
+  take_profit: number | null;
+  status: "pending" | "filled" | "cancelled";
+  filled_price: number | null;
+  realized_pnl: number | null;
+  created_at: number;
+  filled_at: number | null;
+}
+
+export interface PaperAccountSnapshot {
+  account: PaperAccount;
+  positions: PaperPosition[];
+  orders: PaperOrder[];
+  triggered_events: string[];
 }

@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { MultiChartGrid } from "./chart/MultiChartGrid";
 import { AlertToastStack } from "./components/AlertToastStack";
 import { BottomStatusBar } from "./components/BottomStatusBar";
+import { ChartSettingsModal } from "./components/ChartSettingsModal";
+import { CompareSymbolModal } from "./components/CompareSymbolModal";
 import { DrawingPropertyBar } from "./components/DrawingPropertyBar";
 import { FloatingFavoritesBar } from "./components/FloatingFavoritesBar";
 import { IndicatorModal } from "./components/IndicatorModal";
@@ -33,12 +35,16 @@ export default function App() {
     bootstrapDefaultLayout,
     loadAlerts,
     loadScripts,
+    loadIndicatorTemplates,
+    loadPaperAccount,
     upsertQuote,
     upsertLiveBar,
     pushAlertToast,
     setSearchModalOpen,
     setPineImportModalOpen,
     setEditingInputsScriptId,
+    setChartSettingsModalOpen,
+    setCompareModalOpen,
     setActiveTool,
     deleteDrawing,
     undoDrawing,
@@ -57,7 +63,19 @@ export default function App() {
     void bootstrapDefaultLayout();
     void loadAlerts();
     void loadScripts();
-  }, [authChecked, authRequired, authenticated, loadWatchlist, bootstrapDefaultLayout, loadAlerts, loadScripts]);
+    void loadIndicatorTemplates();
+    void loadPaperAccount();
+  }, [
+    authChecked,
+    authRequired,
+    authenticated,
+    loadWatchlist,
+    bootstrapDefaultLayout,
+    loadAlerts,
+    loadScripts,
+    loadIndicatorTemplates,
+    loadPaperAccount,
+  ]);
 
   const sockRef = useRef<ReturnType<typeof createQuoteSocket> | null>(null);
 
@@ -130,6 +148,8 @@ export default function App() {
         setSearchModalOpen(false);
         setPineImportModalOpen(false);
         setEditingInputsScriptId(null);
+        setChartSettingsModalOpen(false);
+        setCompareModalOpen(false);
         if (useAppStore.getState().replay.selectingCutPoint) {
           exitReplay();
         }
@@ -146,6 +166,8 @@ export default function App() {
     setSearchModalOpen,
     setPineImportModalOpen,
     setEditingInputsScriptId,
+    setChartSettingsModalOpen,
+    setCompareModalOpen,
     setActiveTool,
     deleteDrawing,
     undoDrawing,
@@ -187,6 +209,8 @@ export default function App() {
       <IndicatorModal />
       <PineImportModal />
       <PineInputsModal />
+      <ChartSettingsModal />
+      <CompareSymbolModal />
     </div>
   );
 }

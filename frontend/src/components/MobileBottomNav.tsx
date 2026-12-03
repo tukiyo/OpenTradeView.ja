@@ -16,6 +16,7 @@ import {
   Redo2,
   Ruler,
   Trash2,
+  TrendingUp,
   Undo2,
   Unlock,
   X,
@@ -25,6 +26,7 @@ import { useActivePane, useAppStore } from "../store/useAppStore";
 import { AlertCenterPanel } from "./AlertCenterPanel";
 import { BacktestLabPanel } from "./BacktestLabPanel";
 import { TOOL_GROUPS } from "./LeftDrawingBar";
+import { PaperTradingPanel } from "./PaperTradingPanel";
 import { PineEditorPanel } from "./PineEditorPanel";
 import { RightWatchlistPanel } from "./RightWatchlistPanel";
 
@@ -322,6 +324,7 @@ export function MobileBottomNav() {
                   { id: "pine" as const, icon: Code2, label: "Pine 脚本" },
                   { id: "backtest" as const, icon: FlaskConical, label: "策略回测" },
                   { id: "alerts" as const, icon: Bell, label: "24/7 告警" },
+                  { id: "paper" as const, icon: TrendingUp, label: "模拟交易" },
                 ].map((tab) => {
                   const Icon = tab.icon;
                   const active = bottomTab === tab.id;
@@ -355,6 +358,7 @@ export function MobileBottomNav() {
               {bottomTab === "pine" && <PineEditorPanel />}
               {bottomTab === "backtest" && <BacktestLabPanel />}
               {bottomTab === "alerts" && <AlertCenterPanel />}
+              {bottomTab === "paper" && <PaperTradingPanel />}
             </div>
           </div>
         </div>
