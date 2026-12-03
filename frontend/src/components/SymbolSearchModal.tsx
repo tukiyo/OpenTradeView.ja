@@ -45,15 +45,15 @@ export function SymbolSearchModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/60 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-start justify-center p-2 pt-4 sm:p-4 sm:pt-20 bg-black/60 backdrop-blur-[1px]"
       onClick={() => setSearchModalOpen(false)}
     >
       <div
-        className="w-full max-w-xl rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-2xl overflow-hidden"
+        className="w-full max-w-xl max-h-[85dvh] flex flex-col rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center px-3 py-2.5 border-b border-[var(--tv-border)] gap-2">
-          <Search className="w-4 h-4 text-[var(--tv-text-muted)]" />
+        <div className="flex items-center px-3 py-2.5 border-b border-[var(--tv-border)] gap-2 shrink-0">
+          <Search className="w-4 h-4 text-[var(--tv-text-muted)] shrink-0" />
           <input
             autoFocus
             value={query}
@@ -66,22 +66,23 @@ export function SymbolSearchModal() {
               }
             }}
             placeholder="输入美股、期货(GC=F)、外汇(EURUSD=X)或加密货币(BTC-USD)代码..."
-            className="flex-1 bg-transparent text-sm text-[var(--tv-text)] outline-none placeholder:text-[var(--tv-text-muted)]"
+            className="flex-1 min-w-0 bg-transparent text-base sm:text-sm text-[var(--tv-text)] outline-none placeholder:text-[var(--tv-text-muted)]"
           />
           <button
             onClick={() => setSearchModalOpen(false)}
-            className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] cursor-pointer"
+            aria-label="关闭搜索"
+            className="p-1.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex items-center gap-1 px-3 py-1.5 border-b border-[var(--tv-border)] text-xs">
+        <div className="flex items-center gap-1 px-3 py-1.5 border-b border-[var(--tv-border)] text-xs overflow-x-auto no-scrollbar whitespace-nowrap shrink-0">
           {MARKET_FILTERS.map((f) => (
             <button
               key={f.id}
               onClick={() => setFilter(f.id)}
-              className={`px-2 py-0.5 rounded cursor-pointer transition ${
+              className={`px-2.5 py-1 rounded shrink-0 cursor-pointer transition ${
                 filter === f.id
                   ? "bg-[var(--tv-accent)] text-white"
                   : "text-[var(--tv-text-muted)] hover:bg-[var(--tv-panel-hover)]"
@@ -92,7 +93,7 @@ export function SymbolSearchModal() {
           ))}
         </div>
 
-        <div className="max-h-80 overflow-y-auto divide-y divide-[var(--tv-border)]/40">
+        <div className="flex-1 min-h-0 max-h-[60dvh] sm:max-h-80 overflow-y-auto divide-y divide-[var(--tv-border)]/40">
           {loading && <div className="p-4 text-xs text-center text-[var(--tv-text-muted)]">正在检索 Yahoo 行情库...</div>}
           {!loading && filtered.length === 0 && (
             <div className="p-6 text-xs text-center text-[var(--tv-text-muted)]">未找到匹配标的</div>

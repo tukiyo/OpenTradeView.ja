@@ -35,6 +35,7 @@ export function ReplayControlBar() {
   const [slPct, setSlPct] = useState("2");
   const [tpPct, setTpPct] = useState("4");
   const [showTrades, setShowTrades] = useState(false);
+  const [mobileTradeOpen, setMobileTradeOpen] = useState(false);
 
   // 自动播放定时器
   useEffect(() => {
@@ -52,14 +53,14 @@ export function ReplayControlBar() {
 
   if (replay.selectingCutPoint) {
     return (
-      <div className="shrink-0 h-10 px-4 border-t border-[var(--tv-accent)]/60 bg-[#2962ff18] flex items-center justify-between text-xs z-30">
-        <div className="flex items-center gap-2 text-[var(--tv-text)]">
-          <span className="w-2 h-2 rounded-full bg-[var(--tv-accent)] animate-pulse" />
-          <span>回放选点模式：请在图表中点击任意历史 K 线作为回放切入起点（严格截断未来数据）</span>
+      <div className="shrink-0 min-h-10 px-3 py-1.5 border-t border-[var(--tv-accent)]/60 bg-[#2962ff18] flex items-center justify-between gap-2 text-xs z-30">
+        <div className="flex items-center gap-2 text-[var(--tv-text)] min-w-0">
+          <span className="w-2 h-2 rounded-full bg-[var(--tv-accent)] animate-pulse shrink-0" />
+          <span className="truncate">回放选点：请在图表中点击任意历史 K 线作为起点</span>
         </div>
         <button
           onClick={exitReplay}
-          className="px-2.5 py-1 rounded border border-[var(--tv-border)] bg-[var(--tv-panel)] hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] cursor-pointer"
+          className="px-2.5 py-1 rounded border border-[var(--tv-border)] bg-[var(--tv-panel)] hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] cursor-pointer shrink-0"
         >
           取消选点
         </button>
@@ -80,12 +81,12 @@ export function ReplayControlBar() {
   };
 
   return (
-    <div className="shrink-0 border-t border-[var(--tv-border)] bg-[var(--tv-panel)] px-3 py-2 space-y-2 z-30 text-xs">
+    <div className="shrink-0 border-t border-[var(--tv-border)] bg-[var(--tv-panel)] px-2.5 sm:px-3 py-2 space-y-2 z-30 text-xs max-h-[45dvh] overflow-y-auto">
       {/* 上行：回放控制 + 模拟下单 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* 左侧播放控制 */}
-        <div className="flex items-center gap-1.5">
-          <span className="px-1.5 py-0.5 rounded bg-[var(--tv-accent)]/20 text-[var(--tv-accent)] font-semibold">
+        <div className="flex flex-wrap items-center gap-1.5 w-full md:w-auto">
+          <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-[var(--tv-accent)]/20 text-[var(--tv-accent)] font-semibold">
             Bar Replay ({pane?.symbol})
           </span>
 
@@ -105,11 +106,11 @@ export function ReplayControlBar() {
             title="步进下一根 K 线"
           >
             <SkipForward className="w-3.5 h-3.5" />
-            <span>+1 根</span>
+            <span>+1</span>
           </button>
 
           <div className="flex items-center bg-[var(--tv-bg)] rounded border border-[var(--tv-border)] p-0.5">
-            <FastForward className="w-3 h-3 text-[var(--tv-text-muted)] mx-1" />
+            <FastForward className="hidden sm:block w-3 h-3 text-[var(--tv-text-muted)] mx-1" />
             {SPEEDS.map((sp) => (
               <button
                 key={sp}
@@ -131,17 +132,37 @@ export function ReplayControlBar() {
             max={Math.max(0, totalBars - 1)}
             value={cutoff}
             onChange={(e) => setReplayCutoffIndex(Number(e.target.value))}
-            className="w-28 md:w-44 accent-[var(--tv-accent)] cursor-pointer"
+            className="w-24 sm:w-32 md:w-44 accent-[var(--tv-accent)] cursor-pointer"
             title="拖动调整回放进度"
           />
 
           <span className="font-mono text-[11px] text-[var(--tv-text-muted)]">
             {cutoff + 1}/{totalBars} · {currentBar ? formatUnixTime(currentBar.ts, timezone, true) : "--"}
           </span>
+
+          <div className="flex md:hidden items-center gap-1 ml-auto">
+            <button
+              onClick={() => setMobileTradeOpen(!mobileTradeOpen)}
+              className={`px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                mobileTradeOpen
+                  ? "border-[var(--tv-accent)] text-[var(--tv-accent)] bg-[#2962ff1a]"
+                  : "border-[var(--tv-border)] text-[var(--tv-text)]"
+              }`}
+            >
+              {mobileTradeOpen ? "收起下单" : "模拟下单"}
+            </button>
+            <button
+              onClick={exitReplay}
+              className="p-1 rounded border border-[var(--tv-border)] text-[#ef5350] cursor-pointer"
+              title="退出回放"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
-        {/* 右侧模拟交易下单 */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* 右侧模拟交易下单（桌面常显，手机端折叠开关） */}
+        <div className={`${mobileTradeOpen ? "flex" : "hidden"} md:flex flex-wrap items-center gap-1.5 w-full md:w-auto`}>
           <label className="flex items-center gap-1 text-[11px] text-[var(--tv-text-muted)]">
             数量
             <input
@@ -180,14 +201,14 @@ export function ReplayControlBar() {
             className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#26a69a] text-white hover:opacity-90 cursor-pointer"
           >
             <TrendingUp className="w-3.5 h-3.5" />
-            <span>买入做多</span>
+            <span>做多</span>
           </button>
           <button
             onClick={() => replayPlaceOrder("short", parseNum(qty) ?? 10, parseNum(slPct), parseNum(tpPct))}
             className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#ef5350] text-white hover:opacity-90 cursor-pointer"
           >
             <TrendingDown className="w-3.5 h-3.5" />
-            <span>卖出做空</span>
+            <span>做空</span>
           </button>
 
           {pos && (
@@ -209,7 +230,7 @@ export function ReplayControlBar() {
 
           <button
             onClick={exitReplay}
-            className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--tv-border)] hover:bg-[#ef5350]/20 hover:text-[#ef5350] cursor-pointer"
+            className="hidden md:flex items-center gap-1 px-2 py-1 rounded border border-[var(--tv-border)] hover:bg-[#ef5350]/20 hover:text-[#ef5350] cursor-pointer"
             title="退出回放恢复实时图表"
           >
             <X className="w-3.5 h-3.5" />
@@ -219,7 +240,7 @@ export function ReplayControlBar() {
       </div>
 
       {/* 下行：模拟账户绩效统计与成交记录开关 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-[var(--tv-border)]/60 text-[11px]">
+      <div className={`${mobileTradeOpen ? "flex" : "hidden"} md:flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-[var(--tv-border)]/60 text-[11px]`}>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span>
             总权益：<strong className="font-mono">{stats.totalEquity.toFixed(2)}</strong>

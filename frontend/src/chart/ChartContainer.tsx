@@ -62,8 +62,10 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
 
   const draftPointsRef = useRef<DrawingPoint[]>([]);
   const measurePointsRef = useRef<DrawingPoint[]>([]);
+  const activePointersRef = useRef<Set<number>>(new Set());
   const draggingRef = useRef<{
     id: string;
+    pointerId: number;
     anchorIndex: number | null;
     startPoint: DrawingPoint;
     origPoints: DrawingPoint[];
@@ -92,6 +94,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const addDrawing = useAppStore((s) => s.addDrawing);
   const updateDrawing = useAppStore((s) => s.updateDrawing);
   const enterReplayAtIndex = useAppStore((s) => s.enterReplayAtIndex);
+  const exitReplay = useAppStore((s) => s.exitReplay);
 
   const [hoverBar, setHoverBar] = useState<Bar | null>(null);
   const [draftCount, setDraftCount] = useState(0);
@@ -663,7 +666,28 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     return snapToBar(bars, t, rawPrice, magnetMode, (p) => series.priceToCoordinate(p), y);
   };
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+  const finishPathDrawing = () => {
+    if (activeTool === "path" && draftPointsRef.current.length >= 2) {
+      const pts = [...draftPointsRef.current];
+      draftPointsRef.current = [];
+      setDraftCount(0);
+      void addDrawing(paneId, "path", pts);
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+
+    activePointersRef.current.add(e.pointerId);
+    // 多指触控（如双指捏合缩放）立即放行图表原生手势并取消单指画线拖拽
+    if (activePointersRef.current.size > 1) {
+      if (draggingRef.current) {
+        draggingRef.current = null;
+        chartRef.current?.applyOptions({ handleScroll: true, handleScale: true });
+      }
+      return;
+    }
+
     setActivePane(paneId);
     const chart = chartRef.current;
     const series = mainSeriesRef.current;
@@ -764,9 +788,10 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       return;
     }
 
-    // 十字光标模式：点击选中或拖拽既有画线
+    // 十字光标模式：点击选中或拖拽既有画线（触屏自动放大命中容差）
     measurePointsRef.current = [];
-    const hit = drawingPrimRef.current.hitTestDrawing(x, y);
+    const hitTolerance = e.pointerType === "touch" ? 18 : 8;
+    const hit = drawingPrimRef.current.hitTestDrawing(x, y, hitTolerance);
     if (hit) {
       setSelectedDrawingId(hit.id);
       const target = drawings.find((d) => d.id === hit.id);
@@ -774,11 +799,17 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       if (target && !target.locked && startPt) {
         draggingRef.current = {
           id: hit.id,
+          pointerId: e.pointerId,
           anchorIndex: hit.anchorIndex,
           startPoint: startPt,
           origPoints: target.points.map((p) => ({ ...p })),
         };
         chart.applyOptions({ handleScroll: false, handleScale: false });
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // 忽略部分环境下的指针捕获异常
+        }
       }
     } else {
       setSelectedDrawingId(null);
@@ -786,12 +817,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   };
 
   const handleDoubleClick = () => {
-    if (activeTool === "path" && draftPointsRef.current.length >= 2) {
-      const pts = [...draftPointsRef.current];
-      draftPointsRef.current = [];
-      setDraftCount(0);
-      void addDrawing(paneId, "path", pts);
-    }
+    finishPathDrawing();
   };
 
   const computeDraggedPoints = (clientX: number, clientY: number): DrawingPoint[] | null => {
@@ -820,31 +846,49 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     return drag.origPoints.map((pt) => ({ time: Math.round(pt.time + dt), price: pt.price + dp }));
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!draggingRef.current) return;
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = draggingRef.current;
+    if (!drag || drag.pointerId !== e.pointerId || activePointersRef.current.size > 1) return;
     const nextPoints = computeDraggedPoints(e.clientX, e.clientY);
     if (!nextPoints) return;
-    const dragId = draggingRef.current.id;
     drawingPrimRef.current.setState({
-      drawings: drawings.map((d) => (d.id === dragId ? { ...d, points: nextPoints } : d)),
+      drawings: drawings.map((d) => (d.id === drag.id ? { ...d, points: nextPoints } : d)),
       bars,
       selectedId: selectedDrawingId,
       allVisible: allDrawingsVisible,
     });
   };
 
-  const handleMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+  const releasePointerAndFinishDrag = (e: React.PointerEvent<HTMLDivElement>, commitDrag: boolean) => {
+    activePointersRef.current.delete(e.pointerId);
     const drag = draggingRef.current;
     const chart = chartRef.current;
-    if (!drag || !chart) return;
+    if (!drag || drag.pointerId !== e.pointerId || !chart) return;
 
     draggingRef.current = null;
     chart.applyOptions({ handleScroll: true, handleScale: true });
-
-    const nextPoints = computeDraggedPoints(e.clientX, e.clientY);
-    if (nextPoints) {
-      void updateDrawing(drag.id, { points: nextPoints });
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // 忽略已释放的指针异常
     }
+
+    if (commitDrag) {
+      const nextPoints = computeDraggedPoints(e.clientX, e.clientY);
+      if (nextPoints) {
+        void updateDrawing(drag.id, { points: nextPoints });
+      }
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    releasePointerAndFinishDrag(e, true);
+  };
+
+  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    releasePointerAndFinishDrag(e, false);
   };
 
   const changePct = hoverBar && hoverBar.open > 0 ? ((hoverBar.close - hoverBar.open) / hoverBar.open) * 100 : 0;
@@ -856,13 +900,14 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       className={`relative w-full h-full overflow-hidden bg-[var(--tv-bg)] ${
         splitMode !== "1" && isPaneActive ? "ring-1 ring-inset ring-[var(--tv-accent)]" : ""
       }`}
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
       onDoubleClick={handleDoubleClick}
     >
       {/* TradingView 左上角悬浮 OHLCV 读数条 */}
-      <div className="pointer-events-none absolute top-1.5 left-2.5 z-20 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs bg-[var(--tv-bg)]/75 backdrop-blur-[2px] px-2 py-0.5 rounded">
+      <div className="pointer-events-none absolute top-1.5 left-2 max-w-[calc(100%-5.2rem)] z-20 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs bg-[var(--tv-bg)]/80 backdrop-blur-[2px] px-2 py-0.5 rounded">
         <span className="font-bold text-[var(--tv-text)]">{symbol}</span>
         <span className="text-[var(--tv-text-muted)]">{interval}</span>
         {hoverBar && (
@@ -870,41 +915,74 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
             <span className="px-1 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] text-[10px] text-[var(--tv-text-muted)]">
               {SESSION_BADGE_MAP[hoverBar.session] ?? hoverBar.session}
             </span>
-            <span className="font-mono text-[11px]">
+            <span className="hidden sm:inline font-mono text-[11px]">
               开 <span className={isHoverUp ? "text-[#26a69a]" : "text-[#ef5350]"}>{formatPrice(hoverBar.open)}</span>
             </span>
-            <span className="font-mono text-[11px]">
+            <span className="hidden sm:inline font-mono text-[11px]">
               高 <span className={isHoverUp ? "text-[#26a69a]" : "text-[#ef5350]"}>{formatPrice(hoverBar.high)}</span>
             </span>
-            <span className="font-mono text-[11px]">
+            <span className="hidden sm:inline font-mono text-[11px]">
               低 <span className={isHoverUp ? "text-[#26a69a]" : "text-[#ef5350]"}>{formatPrice(hoverBar.low)}</span>
             </span>
             <span className="font-mono text-[11px]">
-              收 <span className={isHoverUp ? "text-[#26a69a]" : "text-[#ef5350]"}>{formatPrice(hoverBar.close)}</span>
+              <span className="hidden sm:inline">收 </span>
+              <span className={isHoverUp ? "text-[#26a69a]" : "text-[#ef5350]"}>{formatPrice(hoverBar.close)}</span>
             </span>
             <span className={`font-mono text-[11px] ${isHoverUp ? "text-[#26a69a]" : "text-[#ef5350]"}`}>
               ({changePct >= 0 ? "+" : ""}
               {changePct.toFixed(2)}%)
             </span>
             {splitMode === "1" && (
-              <span className="font-mono text-[11px] text-[var(--tv-text-muted)]">量 {formatVolume(hoverBar.volume)}</span>
+              <span className="hidden sm:inline font-mono text-[11px] text-[var(--tv-text-muted)]">
+                量 {formatVolume(hoverBar.volume)}
+              </span>
             )}
           </>
         )}
       </div>
 
-      {/* 激活分屏的画线操作提示 */}
+      {/* 激活分屏的画线/回放操作提示与移动端触控按钮 */}
       {isPaneActive && replay.selectingCutPoint && (
-        <div className="pointer-events-none absolute top-9 left-2.5 z-20 px-2.5 py-1 rounded bg-[#2962ff]/95 text-white text-[11px] shadow">
-          【Bar Replay 回放】点击任意历史 K 线作为起点切入回放（按 Esc 取消）
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute top-9 left-2 right-2 sm:right-auto z-20 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962ff]/95 text-white text-[11px] shadow"
+        >
+          <span className="truncate">【回放选点】点击任意历史 K 线切入回放</span>
+          <button
+            onClick={exitReplay}
+            className="px-2 py-0.5 rounded bg-black/25 hover:bg-black/40 text-white shrink-0 cursor-pointer"
+          >
+            取消
+          </button>
         </div>
       )}
 
       {isPaneActive && !replay.selectingCutPoint && activeTool !== "crosshair" && (
-        <div className="pointer-events-none absolute top-9 left-2.5 z-20 px-2.5 py-1 rounded bg-[#2962ff]/90 text-white text-[11px] shadow">
-          {activeTool === "path"
-            ? `【${DRAWING_TOOL_LABELS[activeTool]}】连续点击加点（已点 ${draftCount}），双击或按 Enter 完成`
-            : `【${DRAWING_TOOL_LABELS[activeTool]}】点击定位锚点（${draftCount}/${requiredPts}，Esc 取消）`}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute top-9 left-2 right-2 sm:right-auto z-20 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962ff]/92 text-white text-[11px] shadow"
+        >
+          <span className="truncate">
+            {activeTool === "path"
+              ? `【${DRAWING_TOOL_LABELS[activeTool]}】点击加点（已点 ${draftCount}）`
+              : `【${DRAWING_TOOL_LABELS[activeTool]}】点击图表定位（${draftCount}/${requiredPts}）`}
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            {activeTool === "path" && draftCount >= 2 && (
+              <button
+                onClick={finishPathDrawing}
+                className="px-2 py-0.5 rounded bg-[#26a69a] text-white font-medium cursor-pointer"
+              >
+                完成
+              </button>
+            )}
+            <button
+              onClick={() => setActiveTool("crosshair")}
+              className="px-2 py-0.5 rounded bg-black/25 hover:bg-black/40 text-white cursor-pointer"
+            >
+              退出
+            </button>
+          </div>
         </div>
       )}
 

@@ -20,7 +20,7 @@ export function PasswordGate() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--tv-bg)]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--tv-bg)]">
       <form
         onSubmit={handleSubmit}
         className="w-full max-w-sm p-6 rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-2xl space-y-4"
@@ -36,7 +36,7 @@ export function PasswordGate() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="请输入访问密码"
-          className="w-full px-3 py-2 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] text-sm text-[var(--tv-text)] outline-none focus:border-[var(--tv-accent)]"
+          className="w-full px-3 py-2 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] text-base sm:text-sm text-[var(--tv-text)] outline-none focus:border-[var(--tv-accent)]"
         />
         {error && <div className="text-xs text-[#ef5350]">{error}</div>}
         <button

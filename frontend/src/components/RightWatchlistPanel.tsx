@@ -5,7 +5,13 @@ import { DRAWING_TOOL_LABELS } from "../utils/drawingMath";
 import { formatPrice, formatVolume } from "../utils/time";
 import { FundamentalsPanel } from "./FundamentalsPanel";
 
-export function RightWatchlistPanel() {
+export function RightWatchlistPanel({
+  embedded = false,
+  onSelectSymbol,
+}: {
+  embedded?: boolean;
+  onSelectSymbol?: () => void;
+} = {}) {
   const pane = useActivePane();
   const {
     watchlist,
@@ -48,8 +54,13 @@ export function RightWatchlistPanel() {
     return String(val);
   };
 
+  const WrapperTag = embedded ? "div" : "aside";
+  const wrapperClass = embedded
+    ? "flex-1 min-h-0 w-full flex flex-col bg-[var(--tv-panel)] overflow-hidden"
+    : "hidden lg:flex w-72 shrink-0 flex-col border-l border-[var(--tv-border)] bg-[var(--tv-panel)] overflow-hidden";
+
   return (
-    <aside className="w-72 shrink-0 flex flex-col border-l border-[var(--tv-border)] bg-[var(--tv-panel)] overflow-hidden">
+    <WrapperTag className={wrapperClass}>
       {/* 顶部三页签：自选列表 | 财务事件 | 对象树 */}
       <div className="h-9 px-2 flex items-center justify-between border-b border-[var(--tv-border)] shrink-0">
         <div className="flex items-center gap-0.5">
@@ -115,8 +126,11 @@ export function RightWatchlistPanel() {
                 return (
                   <div
                     key={item.symbol}
-                    onClick={() => setSymbol(item.symbol)}
-                    className={`group px-3 py-1.5 flex items-center justify-between cursor-pointer transition ${
+                    onClick={() => {
+                      setSymbol(item.symbol);
+                      onSelectSymbol?.();
+                    }}
+                    className={`group px-3 py-2 lg:py-1.5 flex items-center justify-between cursor-pointer transition ${
                       isSelected
                         ? "bg-[#2962ff24] border-l-2 border-[var(--tv-accent)]"
                         : "hover:bg-[var(--tv-panel-hover)]"
@@ -150,10 +164,11 @@ export function RightWatchlistPanel() {
                           e.stopPropagation();
                           void removeFromWatchlist(item.symbol);
                         }}
-                        className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-[var(--tv-bg)] text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer transition"
+                        aria-label={`将 ${item.symbol} 移出自选`}
+                        className="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 p-1 lg:p-0.5 rounded hover:bg-[var(--tv-bg)] text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer transition"
                         title="移出自选"
                       >
-                        <X className="w-3 h-3" />
+                        <X className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
                       </button>
                     </div>
                   </div>
@@ -321,6 +336,6 @@ export function RightWatchlistPanel() {
           </div>
         </div>
       </div>
-    </aside>
+    </WrapperTag>
   );
 }

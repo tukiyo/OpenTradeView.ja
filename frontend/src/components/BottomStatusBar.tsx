@@ -48,7 +48,7 @@ export function BottomStatusBar() {
   ];
 
   return (
-    <div className="shrink-0 border-t border-[var(--tv-border)] bg-[var(--tv-panel)]">
+    <div className="hidden lg:block shrink-0 border-t border-[var(--tv-border)] bg-[var(--tv-panel)]">
       {bottomDrawerOpen && (
         <div
           className={`${

@@ -20,19 +20,19 @@ import { useState, type ComponentType } from "react";
 import { useAppStore, useActivePane } from "../store/useAppStore";
 import type { DrawingTool } from "../types/market";
 
-interface ToolItem {
+export interface ToolItem {
   id: DrawingTool;
   label: string;
 }
 
-interface ToolGroup {
+export interface ToolGroup {
   key: string;
   title: string;
   icon: ComponentType<{ className?: string }>;
   items: ToolItem[];
 }
 
-const TOOL_GROUPS: ToolGroup[] = [
+export const TOOL_GROUPS: ToolGroup[] = [
   {
     key: "lines",
     title: "趋势线与通道",
@@ -125,7 +125,7 @@ export function LeftDrawingBar() {
       : "强磁吸：强制吸附最近 K 线 OHLC（点击关闭）";
 
   return (
-    <aside className="relative w-11 shrink-0 flex flex-col items-center py-2 gap-1 border-r border-[var(--tv-border)] bg-[var(--tv-panel)] z-30">
+    <aside className="hidden lg:flex relative w-11 shrink-0 flex-col items-center py-2 gap-1 border-r border-[var(--tv-border)] bg-[var(--tv-panel)] z-30">
       {/* 十字光标 */}
       <button
         onClick={() => {

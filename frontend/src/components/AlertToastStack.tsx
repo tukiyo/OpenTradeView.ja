@@ -8,7 +8,7 @@ export function AlertToastStack() {
   if (alertToasts.length === 0) return null;
 
   return (
-    <div className="fixed top-14 right-4 z-50 w-80 space-y-2 pointer-events-none">
+    <div className="fixed top-14 left-3 right-3 sm:left-auto sm:right-4 z-50 sm:w-80 space-y-2 pointer-events-none">
       {alertToasts.map((toast) => (
         <div
           key={toast.id}

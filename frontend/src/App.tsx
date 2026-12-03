@@ -5,6 +5,7 @@ import { BottomStatusBar } from "./components/BottomStatusBar";
 import { DrawingPropertyBar } from "./components/DrawingPropertyBar";
 import { IndicatorModal } from "./components/IndicatorModal";
 import { LeftDrawingBar } from "./components/LeftDrawingBar";
+import { MobileBottomNav } from "./components/MobileBottomNav";
 import { PasswordGate } from "./components/PasswordGate";
 import { ReplayControlBar } from "./components/ReplayControlBar";
 import { RightWatchlistPanel } from "./components/RightWatchlistPanel";
@@ -122,7 +123,7 @@ export default function App() {
 
   if (!authChecked) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-[var(--tv-bg)] text-xs text-[var(--tv-text-muted)]">
+      <div className="h-app-screen w-full flex items-center justify-center bg-[var(--tv-bg)] text-xs text-[var(--tv-text-muted)]">
         正在初始化 OpenView 看盘终端...
       </div>
     );
@@ -133,7 +134,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--tv-bg)] text-[var(--tv-text)]">
+    <div className="h-app-screen w-full flex flex-col overflow-hidden bg-[var(--tv-bg)] text-[var(--tv-text)]">
       <TopToolbar />
       <main className="relative flex-1 min-h-0 flex overflow-hidden">
         <LeftDrawingBar />
@@ -147,6 +148,7 @@ export default function App() {
         <RightWatchlistPanel />
       </main>
       <BottomStatusBar />
+      <MobileBottomNav />
       <AlertToastStack />
       <SymbolSearchModal />
       <IndicatorModal />

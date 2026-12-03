@@ -55,6 +55,7 @@ export function AlertCenterPanel() {
   const [feishuUrl, setFeishuUrl] = useState("");
   const [feishuSecret, setFeishuSecret] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [mobileSection, setMobileSection] = useState<"create" | "rules" | "logs">("create");
 
   const lineDrawings = pane.drawings.filter((d) =>
     ["horizontal_line", "trend_line", "ray"].includes(d.tool_type)
@@ -130,9 +131,36 @@ export function AlertCenterPanel() {
   };
 
   return (
-    <div className="flex-1 min-h-0 flex gap-2 text-xs overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 text-xs overflow-hidden">
+      {/* 手机端分栏切换条 */}
+      <div className="flex lg:hidden items-center gap-1 shrink-0 bg-[var(--tv-panel)] p-1 rounded border border-[var(--tv-border)]">
+        {(
+          [
+            ["create", "新建告警"],
+            ["rules", `规则 (${alerts.length})`],
+            ["logs", `日志 (${alertLogs.length})`],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setMobileSection(id)}
+            className={`flex-1 py-1.5 rounded text-[11px] cursor-pointer transition ${
+              mobileSection === id
+                ? "bg-[var(--tv-accent)] text-white font-medium"
+                : "text-[var(--tv-text-muted)]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {/* 左侧规则列表 */}
-      <div className="w-72 shrink-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] flex flex-col overflow-hidden">
+      <div
+        className={`${
+          mobileSection === "rules" ? "flex flex-1" : "hidden"
+        } lg:flex lg:flex-none lg:w-72 shrink-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] flex-col overflow-hidden`}
+      >
         <div className="px-2.5 py-1.5 border-b border-[var(--tv-border)] flex items-center justify-between">
           <span className="font-semibold text-[11px] flex items-center gap-1">
             <Bell className="w-3.5 h-3.5 text-[var(--tv-accent)]" />
@@ -216,7 +244,11 @@ export function AlertCenterPanel() {
       </div>
 
       {/* 中间新建告警配置表单 */}
-      <div className="flex-1 min-w-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] p-2.5 flex flex-col justify-between overflow-y-auto gap-2">
+      <div
+        className={`${
+          mobileSection === "create" ? "flex" : "hidden"
+        } lg:flex flex-1 min-w-0 min-h-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] p-2.5 flex-col justify-between overflow-y-auto gap-2`}
+      >
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-[11px]">新建 24/7 告警规则</span>
@@ -407,7 +439,11 @@ export function AlertCenterPanel() {
       </div>
 
       {/* 右侧触发日志流水 */}
-      <div className="w-64 shrink-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] flex flex-col overflow-hidden">
+      <div
+        className={`${
+          mobileSection === "logs" ? "flex flex-1" : "hidden"
+        } lg:flex lg:flex-none lg:w-64 shrink-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] flex-col overflow-hidden`}
+      >
         <div className="px-2.5 py-1.5 border-b border-[var(--tv-border)] font-semibold text-[11px]">
           触发日志 ({alertLogs.length})
         </div>

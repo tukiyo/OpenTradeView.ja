@@ -74,6 +74,7 @@ export function BacktestLabPanel() {
   const [slippageBps, setSlippageBps] = useState("2");
   const [running, setRunning] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [mobileSection, setMobileSection] = useState<"config" | "report" | "history">("config");
 
   const filteredScripts = scripts.filter((s) => s.engine === engine);
 
@@ -160,8 +161,10 @@ export function BacktestLabPanel() {
           markers: pineRes.markers,
         });
       }
+      setMobileSection("report");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "策略回测执行失败");
+      setMobileSection("report");
     } finally {
       setRunning(false);
     }
@@ -170,9 +173,36 @@ export function BacktestLabPanel() {
   const activeRun = lastBacktestRun;
 
   return (
-    <div className="flex-1 min-h-0 flex gap-2 text-xs overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 text-xs overflow-hidden">
+      {/* 手机端分栏切换条 */}
+      <div className="flex lg:hidden items-center gap-1 shrink-0 bg-[var(--tv-panel)] p-1 rounded border border-[var(--tv-border)]">
+        {(
+          [
+            ["config", "策略参数"],
+            ["report", "回测报告"],
+            ["history", `历史 (${backtestRuns.length})`],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setMobileSection(id)}
+            className={`flex-1 py-1.5 rounded text-[11px] cursor-pointer transition ${
+              mobileSection === id
+                ? "bg-[var(--tv-accent)] text-white font-medium"
+                : "text-[var(--tv-text-muted)]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {/* 左侧参数与策略选择 */}
-      <div className="w-80 shrink-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] flex flex-col overflow-hidden">
+      <div
+        className={`${
+          mobileSection === "config" ? "flex flex-1" : "hidden"
+        } lg:flex lg:flex-none lg:w-80 shrink-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] flex-col overflow-hidden`}
+      >
         <div className="p-2 border-b border-[var(--tv-border)] space-y-2">
           <div className="flex items-center gap-1 bg-[var(--tv-bg)] p-0.5 rounded border border-[var(--tv-border)]">
             <button
@@ -263,7 +293,11 @@ export function BacktestLabPanel() {
       </div>
 
       {/* 中间回测绩效与净值曲线 + 成交列表 */}
-      <div className="flex-1 min-w-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] p-2.5 flex flex-col gap-2 overflow-y-auto">
+      <div
+        className={`${
+          mobileSection === "report" ? "flex" : "hidden"
+        } lg:flex flex-1 min-w-0 min-h-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] p-2.5 flex-col gap-2 overflow-y-auto`}
+      >
         {errorMsg && <div className="p-2 rounded bg-[#ef5350]/15 text-[#ef5350]">{errorMsg}</div>}
 
         {!activeRun ? (
@@ -300,7 +334,7 @@ export function BacktestLabPanel() {
             </div>
 
             {/* KPI 绩效卡片 */}
-            <div className="grid grid-cols-4 lg:grid-cols-8 gap-1.5 text-[11px]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5 text-[11px]">
               {[
                 {
                   label: "总收益率",
@@ -335,8 +369,8 @@ export function BacktestLabPanel() {
             </div>
 
             {/* 交易明细表 */}
-            <div className="flex-1 min-h-20 overflow-y-auto rounded border border-[var(--tv-border)]/70 bg-[var(--tv-bg)]">
-              <table className="w-full text-[11px] font-mono">
+            <div className="flex-1 min-h-24 overflow-auto rounded border border-[var(--tv-border)]/70 bg-[var(--tv-bg)]">
+              <table className="w-full min-w-[480px] text-[11px] font-mono">
                 <thead className="sticky top-0 bg-[var(--tv-panel)] text-[var(--tv-text-muted)]">
                   <tr className="text-left">
                     <th className="px-2 py-1">方向</th>
@@ -371,7 +405,11 @@ export function BacktestLabPanel() {
       </div>
 
       {/* 右侧回测历史 */}
-      <div className="w-48 shrink-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] flex flex-col overflow-hidden">
+      <div
+        className={`${
+          mobileSection === "history" ? "flex flex-1" : "hidden"
+        } lg:flex lg:flex-none lg:w-48 shrink-0 border border-[var(--tv-border)] rounded bg-[var(--tv-panel)] flex-col overflow-hidden`}
+      >
         <div className="px-2.5 py-1.5 border-b border-[var(--tv-border)] font-semibold text-[11px]">历史记录</div>
         <div className="flex-1 overflow-y-auto p-1 space-y-1">
           {backtestRuns.length === 0 ? (
@@ -383,6 +421,7 @@ export function BacktestLabPanel() {
                 onClick={() => {
                   setLastBacktestRun(r);
                   applyRunToChart(r, []);
+                  setMobileSection("report");
                 }}
                 className={`group p-1.5 rounded cursor-pointer border ${
                   activeRun?.id === r.id
@@ -400,7 +439,7 @@ export function BacktestLabPanel() {
                         e.stopPropagation();
                         void deleteBacktestRun(r.id);
                       }}
-                      className="opacity-0 group-hover:opacity-100 hover:text-[#ef5350] cursor-pointer"
+                      className="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 p-0.5 hover:text-[#ef5350] cursor-pointer"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>

@@ -1,4 +1,5 @@
 import { Eye, EyeOff, Plus, Trash2, X } from "lucide-react";
+import { useState } from "react";
 import { useActivePane, useAppStore } from "../store/useAppStore";
 import type { IndicatorKind } from "../types/market";
 
@@ -25,31 +26,57 @@ export function IndicatorModal() {
     removeIndicator,
   } = useAppStore();
   const indicators = pane.indicators;
+  const [mobileTab, setMobileTab] = useState<"library" | "active">("library");
 
   if (!indicatorModalOpen) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/60"
       onClick={() => setIndicatorModalOpen(false)}
     >
       <div
-        className="w-full max-w-2xl rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl max-h-[85dvh] flex flex-col rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--tv-border)]">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--tv-border)] shrink-0">
           <span className="text-sm font-semibold text-[var(--tv-text)]">技术指标库与参数设置</span>
           <button
             onClick={() => setIndicatorModalOpen(false)}
-            className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] cursor-pointer"
+            aria-label="关闭指标弹窗"
+            className="p-1.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--tv-border)] max-h-[70vh] overflow-y-auto">
+        {/* 手机端页签切换 */}
+        <div className="flex md:hidden items-center gap-1 p-2 border-b border-[var(--tv-border)] bg-[var(--tv-bg)]/40 text-xs shrink-0">
+          <button
+            onClick={() => setMobileTab("library")}
+            className={`flex-1 py-1.5 rounded cursor-pointer ${
+              mobileTab === "library"
+                ? "bg-[var(--tv-accent)] text-white font-medium"
+                : "text-[var(--tv-text-muted)]"
+            }`}
+          >
+            添加指标
+          </button>
+          <button
+            onClick={() => setMobileTab("active")}
+            className={`flex-1 py-1.5 rounded cursor-pointer ${
+              mobileTab === "active"
+                ? "bg-[var(--tv-accent)] text-white font-medium"
+                : "text-[var(--tv-text-muted)]"
+            }`}
+          >
+            已启用 ({indicators.length})
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--tv-border)] flex-1 min-h-0 overflow-y-auto">
           {/* 左栏：内置指标库 */}
-          <div className="p-3 space-y-1.5">
+          <div className={`${mobileTab === "library" ? "block" : "hidden"} md:block p-3 space-y-1.5`}>
             <div className="text-[11px] font-semibold text-[var(--tv-text-muted)] mb-2">点击添加到图表</div>
             {ALL_INDICATORS.map((item) => (
               <button
@@ -67,7 +94,7 @@ export function IndicatorModal() {
           </div>
 
           {/* 右栏：已启用指标参数调整 */}
-          <div className="p-3 space-y-2.5">
+          <div className={`${mobileTab === "active" ? "block" : "hidden"} md:block p-3 space-y-2.5`}>
             <div className="text-[11px] font-semibold text-[var(--tv-text-muted)]">当前图表面板指标</div>
             {indicators.length === 0 && (
               <div className="text-xs text-[var(--tv-text-muted)] py-8 text-center">暂未启用任何技术指标</div>

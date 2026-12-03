@@ -154,6 +154,7 @@ interface AppState {
   indicatorModalOpen: boolean;
   bottomDrawerOpen: boolean;
   bottomTab: "pine" | "backtest" | "alerts";
+  mobileSheet: "none" | "watchlist" | "fundamentals" | "objects" | "drawing";
   layoutToast: string | null;
 
   authRequired: boolean;
@@ -231,6 +232,7 @@ interface AppState {
   setSearchModalOpen: (open: boolean) => void;
   setIndicatorModalOpen: (open: boolean) => void;
   setBottomDrawer: (open: boolean, tab?: "pine" | "backtest" | "alerts") => void;
+  setMobileSheet: (sheet: "none" | "watchlist" | "fundamentals" | "objects" | "drawing") => void;
 
   checkAuth: () => Promise<void>;
   login: (password: string) => Promise<boolean>;
@@ -324,6 +326,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   indicatorModalOpen: false,
   bottomDrawerOpen: false,
   bottomTab: "pine",
+  mobileSheet: "none",
   layoutToast: null,
 
   authRequired: false,
@@ -681,6 +684,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       bottomDrawerOpen: true,
       bottomTab: "alerts",
+      mobileSheet: "none",
       alertDraft: {
         symbol: draft?.symbol ?? pane?.symbol ?? "AAPL",
         interval: draft?.interval ?? pane?.interval ?? "5m",
@@ -755,6 +759,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       const next = s.theme === "dark" ? "light" : "dark";
       if (next === "light") document.documentElement.classList.add("theme-light");
       else document.documentElement.classList.remove("theme-light");
+      document
+        .querySelector('meta[name="theme-color"]')
+        ?.setAttribute("content", next === "dark" ? "#131722" : "#f8f9fd");
       return { theme: next };
     }),
 
@@ -772,7 +779,28 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSearchModalOpen: (searchModalOpen) => set({ searchModalOpen }),
   setIndicatorModalOpen: (indicatorModalOpen) => set({ indicatorModalOpen }),
   setBottomDrawer: (open, tab) =>
-    set((s) => ({ bottomDrawerOpen: open, bottomTab: tab ?? s.bottomTab })),
+    set((s) => ({
+      bottomDrawerOpen: open,
+      bottomTab: tab ?? s.bottomTab,
+      mobileSheet: open ? "none" : s.mobileSheet,
+    })),
+
+  setMobileSheet: (sheet) => {
+    if (sheet === "watchlist" || sheet === "fundamentals" || sheet === "objects") {
+      set({ mobileSheet: sheet, rightPanelTab: sheet, bottomDrawerOpen: false });
+      if (sheet === "fundamentals") {
+        const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+        if (pane) {
+          void get().loadFundamentals(pane.symbol, get().fundamentalsPeriod);
+        }
+      }
+      return;
+    }
+    set((s) => ({
+      mobileSheet: sheet,
+      bottomDrawerOpen: sheet === "none" ? s.bottomDrawerOpen : false,
+    }));
+  },
 
   checkAuth: async () => {
     try {
