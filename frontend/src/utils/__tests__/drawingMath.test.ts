@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { Bar, DrawingPoint } from "../../types/market";
+import type { Bar, DrawingPoint, DrawingTool } from "../../types/market";
 import {
+  DRAWING_TOOL_LABELS,
+  computeAbcdRatios,
   computeAnchoredVWAP,
   computeFRVP,
+  computeFibSpiralPoints,
+  computeFibTimeZoneOffsets,
   computeHarmonicRatios,
+  computeInfoLineMetrics,
   computeMeasureMetrics,
   computePositionMetrics,
+  getRequiredPoints,
   snapToBar,
 } from "../drawingMath";
 
@@ -86,5 +92,37 @@ describe("drawingMath algorithms", () => {
     expect(meas.pctChange).toBeCloseTo(10, 4);
     expect(meas.barCount).toBe(4);
     expect(meas.durationLabel).toBe("15分钟");
+  });
+
+  it("M7: supports all 50 drawing labels, Fib time/spiral, ABCD ratios and InfoLine metrics", () => {
+    const tools = Object.keys(DRAWING_TOOL_LABELS) as DrawingTool[];
+    expect(tools.length).toBe(50);
+    for (const tool of tools) {
+      expect(DRAWING_TOOL_LABELS[tool].length).toBeGreaterThan(0);
+      if (tool !== "crosshair") {
+        expect(getRequiredPoints(tool)).not.toBe(0);
+      }
+    }
+
+    const tz = computeFibTimeZoneOffsets(1000, 1300);
+    expect(tz.map((x) => x.ratio)).toEqual([0, 1, 2, 3, 5, 8, 13, 21, 34]);
+    expect(tz[4].time).toBe(2500);
+
+    const spiral = computeFibSpiralPoints(100, 100, 50, 0, 60);
+    expect(spiral.length).toBeGreaterThan(20);
+
+    const abcd = computeAbcdRatios(
+      { time: 1, price: 100 },
+      { time: 2, price: 120 },
+      { time: 3, price: 107.64 },
+      { time: 4, price: 132.36 }
+    );
+    expect(abcd.bcAb).toBeCloseTo(0.618, 2);
+    expect(abcd.cdBc).toBeCloseTo(2.0, 2);
+
+    const bars = makeSampleBars();
+    const info = computeInfoLineMetrics(bars, { time: 1000, price: 100 }, { time: 1900, price: 110 }, 100, -100);
+    expect(info.angleDeg).toBeCloseTo(45, 1);
+    expect(info.barCount).toBe(4);
   });
 });

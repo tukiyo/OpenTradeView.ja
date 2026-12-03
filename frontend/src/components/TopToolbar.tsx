@@ -9,6 +9,7 @@ import {
   FileCode2,
   LayoutGrid,
   Moon,
+  Redo2,
   RefreshCw,
   Rewind,
   Save,
@@ -16,6 +17,7 @@ import {
   SlidersHorizontal,
   Sun,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import { useState } from "react";
@@ -69,6 +71,8 @@ export function TopToolbar() {
     showEventMarkers,
     replay,
     alerts,
+    drawingUndoStack,
+    drawingRedoStack,
     setInterval,
     setSessionMode,
     toggleSessionHighlight,
@@ -76,6 +80,8 @@ export function TopToolbar() {
     startReplaySelection,
     exitReplay,
     openAlertCreator,
+    undoDrawing,
+    redoDrawing,
     setChartStyle,
     setTimezone,
     toggleTheme,
@@ -229,6 +235,27 @@ export function TopToolbar() {
               {alerts.filter((a) => a.status === "active").length}
             </span>
           )}
+        </button>
+
+        <div className="h-5 w-px bg-[var(--tv-border)] mx-0.5" />
+
+        <button
+          onClick={() => void undoDrawing()}
+          disabled={drawingUndoStack.length === 0}
+          className="p-1.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed shrink-0"
+          title="撤销画线 (⌘Z / Ctrl+Z)"
+          aria-label="撤销画线"
+        >
+          <Undo2 className="w-3.5 h-3.5" />
+        </button>
+        <button
+          onClick={() => void redoDrawing()}
+          disabled={drawingRedoStack.length === 0}
+          className="p-1.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed shrink-0"
+          title="重做画线 (⇧⌘Z / Ctrl+Y)"
+          aria-label="重做画线"
+        >
+          <Redo2 className="w-3.5 h-3.5" />
         </button>
       </div>
 

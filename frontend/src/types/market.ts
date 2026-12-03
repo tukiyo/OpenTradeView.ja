@@ -9,24 +9,60 @@ export type ColorScheme = "intl" | "cn"; // intl: 绿涨红跌; cn: 红涨绿跌
 export type PersistableDrawingTool =
   | "trend_line"
   | "ray"
+  | "info_line"
+  | "extended_line"
   | "horizontal_line"
+  | "horizontal_ray"
   | "vertical_line"
   | "parallel_channel"
+  | "pitchfork"
   | "fib_retracement"
   | "fib_extension"
+  | "fib_channel"
+  | "fib_time_zone"
+  | "fib_speed_fan"
+  | "fib_trend_time"
+  | "fib_circles"
+  | "fib_spiral"
+  | "fib_speed_arcs"
+  | "fib_wedge"
+  | "pitchfan"
   | "gann_box"
+  | "gann_square_fixed"
+  | "gann_square"
+  | "gann_fan"
+  | "brush"
+  | "highlighter"
   | "rectangle"
+  | "ellipse"
+  | "triangle"
   | "path"
+  | "arrow_line"
+  | "arrow_up"
+  | "arrow_down"
   | "text_note"
+  | "price_label"
+  | "callout"
   | "long_position"
   | "short_position"
+  | "price_range"
+  | "date_range"
+  | "date_price_range"
   | "frvp"
   | "anchored_vwap"
   | "elliott_wave"
-  | "harmonic_xabcd";
+  | "harmonic_xabcd"
+  | "head_shoulders"
+  | "abcd_pattern";
 
-export type DrawingTool = "crosshair" | "measure" | PersistableDrawingTool;
+export type DrawingTool = "crosshair" | "measure" | "zoom_box" | PersistableDrawingTool;
 export type MagnetMode = "off" | "weak" | "strong";
+
+export interface VisibilityLayers {
+  drawings: boolean;
+  indicators: boolean;
+  scriptsAndPositions: boolean;
+}
 
 export type SplitMode = "1" | "2h" | "2v" | "3" | "4" | "6" | "8";
 

@@ -7,13 +7,19 @@ import {
   Eye,
   EyeOff,
   FlaskConical,
+  Infinity as InfinityIcon,
   Layers,
   List,
+  Lock,
   Magnet,
   PenTool,
+  Redo2,
   Ruler,
   Trash2,
+  Undo2,
+  Unlock,
   X,
+  ZoomIn,
 } from "lucide-react";
 import { useActivePane, useAppStore } from "../store/useAppStore";
 import { AlertCenterPanel } from "./AlertCenterPanel";
@@ -30,13 +36,21 @@ export function MobileBottomNav() {
     bottomTab,
     activeTool,
     magnetMode,
+    stayInDrawingMode,
+    allDrawingsLocked,
     allDrawingsVisible,
+    drawingUndoStack,
+    drawingRedoStack,
     selectedDrawingId,
     setMobileSheet,
     setBottomDrawer,
     setActiveTool,
     cycleMagnetMode,
+    toggleStayInDrawingMode,
+    toggleAllDrawingsLocked,
     toggleAllDrawingsVisible,
+    undoDrawing,
+    redoDrawing,
     deleteDrawing,
     clearPaneDrawings,
   } = useAppStore();
@@ -143,6 +157,21 @@ export function MobileBottomNav() {
               </button>
 
               <button
+                onClick={() => {
+                  setActiveTool("zoom_box");
+                  setMobileSheet("none");
+                }}
+                className={`flex flex-col items-center justify-center gap-1 py-2 rounded border cursor-pointer ${
+                  activeTool === "zoom_box"
+                    ? "bg-[var(--tv-accent)] text-white border-[var(--tv-accent)]"
+                    : "border-[var(--tv-border)] bg-[var(--tv-bg)] text-[var(--tv-text)]"
+                }`}
+              >
+                <ZoomIn className="w-4 h-4" />
+                <span>放大</span>
+              </button>
+
+              <button
                 onClick={cycleMagnetMode}
                 className={`flex flex-col items-center justify-center gap-1 py-2 rounded border cursor-pointer ${
                   magnetMode !== "off"
@@ -155,23 +184,64 @@ export function MobileBottomNav() {
               </button>
 
               <button
-                onClick={toggleAllDrawingsVisible}
-                className={`flex flex-col items-center justify-center gap-1 py-2 rounded border cursor-pointer ${
-                  !allDrawingsVisible
-                    ? "border-[#f59e0b] text-[#f59e0b] bg-[#f59e0b1a]"
-                    : "border-[var(--tv-border)] bg-[var(--tv-bg)] text-[var(--tv-text)]"
-                }`}
-              >
-                {allDrawingsVisible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                <span>{allDrawingsVisible ? "隐藏线" : "显示线"}</span>
-              </button>
-
-              <button
                 onClick={() => setMobileSheet("objects")}
                 className="flex flex-col items-center justify-center gap-1 py-2 rounded border border-[var(--tv-border)] bg-[var(--tv-bg)] text-[var(--tv-text)] cursor-pointer"
               >
                 <Layers className="w-4 h-4" />
                 <span>对象({pane.drawings.length})</span>
+              </button>
+            </div>
+
+            {/* 第二行控制条：连续绘图 / 全锁 / 显隐 / 撤销 / 重做 */}
+            <div className="px-3 py-1.5 border-b border-[var(--tv-border)] grid grid-cols-5 gap-1.5 text-[11px] shrink-0 bg-[var(--tv-bg)]/40">
+              <button
+                onClick={toggleStayInDrawingMode}
+                className={`flex items-center justify-center gap-1 py-1.5 rounded border cursor-pointer ${
+                  stayInDrawingMode
+                    ? "border-[var(--tv-accent)] text-[var(--tv-accent)] bg-[#2962ff1a]"
+                    : "border-[var(--tv-border)] bg-[var(--tv-bg)] text-[var(--tv-text)]"
+                }`}
+              >
+                <InfinityIcon className="w-3.5 h-3.5" />
+                <span>连续</span>
+              </button>
+              <button
+                onClick={toggleAllDrawingsLocked}
+                className={`flex items-center justify-center gap-1 py-1.5 rounded border cursor-pointer ${
+                  allDrawingsLocked
+                    ? "border-[#f59e0b] text-[#f59e0b] bg-[#f59e0b1a]"
+                    : "border-[var(--tv-border)] bg-[var(--tv-bg)] text-[var(--tv-text)]"
+                }`}
+              >
+                {allDrawingsLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                <span>{allDrawingsLocked ? "已锁" : "全锁"}</span>
+              </button>
+              <button
+                onClick={toggleAllDrawingsVisible}
+                className={`flex items-center justify-center gap-1 py-1.5 rounded border cursor-pointer ${
+                  !allDrawingsVisible
+                    ? "border-[#f59e0b] text-[#f59e0b] bg-[#f59e0b1a]"
+                    : "border-[var(--tv-border)] bg-[var(--tv-bg)] text-[var(--tv-text)]"
+                }`}
+              >
+                {allDrawingsVisible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                <span>{allDrawingsVisible ? "隐藏" : "显示"}</span>
+              </button>
+              <button
+                disabled={drawingUndoStack.length === 0}
+                onClick={() => void undoDrawing()}
+                className="flex items-center justify-center gap-1 py-1.5 rounded border border-[var(--tv-border)] bg-[var(--tv-bg)] text-[var(--tv-text)] disabled:opacity-35 cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span>撤销</span>
+              </button>
+              <button
+                disabled={drawingRedoStack.length === 0}
+                onClick={() => void redoDrawing()}
+                className="flex items-center justify-center gap-1 py-1.5 rounded border border-[var(--tv-border)] bg-[var(--tv-bg)] text-[var(--tv-text)] disabled:opacity-35 cursor-pointer"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+                <span>重做</span>
               </button>
             </div>
 

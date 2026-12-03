@@ -3,51 +3,116 @@ import type { Bar, DrawingPoint, DrawingTool, MagnetMode } from "../types/market
 export const DRAWING_TOOL_LABELS: Record<DrawingTool, string> = {
   crosshair: "十字光标",
   measure: "测量标尺",
+  zoom_box: "框选放大",
   trend_line: "趋势线",
   ray: "射线",
+  info_line: "信息线",
+  extended_line: "扩展线",
   horizontal_line: "水平线",
+  horizontal_ray: "水平射线",
   vertical_line: "垂直线",
   parallel_channel: "平行通道",
+  pitchfork: "干草叉",
   fib_retracement: "斐波那契回撤",
-  fib_extension: "斐波那契扩展",
+  fib_extension: "斐波那契趋势扩展",
+  fib_channel: "斐波那契通道",
+  fib_time_zone: "斐波那契时区",
+  fib_speed_fan: "斐波那契速度阻力扇",
+  fib_trend_time: "斐波那契趋势时间",
+  fib_circles: "斐波那契圈",
+  fib_spiral: "斐波那契螺旋",
+  fib_speed_arcs: "斐波那契速度阻力弧",
+  fib_wedge: "斐波那契楔形",
+  pitchfan: "倾斜扇形",
   gann_box: "江恩箱",
+  gann_square_fixed: "固定江恩正方",
+  gann_square: "江恩正方",
+  gann_fan: "江恩扇",
+  brush: "画笔",
+  highlighter: "荧光笔",
   rectangle: "矩形",
+  ellipse: "圆与椭圆",
+  triangle: "三角形",
   path: "折线路径",
+  arrow_line: "箭头线",
+  arrow_up: "向上箭头",
+  arrow_down: "向下箭头",
   text_note: "文字标注",
+  price_label: "价格标签",
+  callout: "气泡标注",
   long_position: "多头头寸",
   short_position: "空头头寸",
+  price_range: "价格范围",
+  date_range: "日期范围",
+  date_price_range: "日期和价格范围",
   frvp: "固定范围成交量分布",
   anchored_vwap: "锚定 VWAP",
   elliott_wave: "艾略特波浪 (0-5)",
   harmonic_xabcd: "谐波形态 (XABCD)",
+  head_shoulders: "头肩形态",
+  abcd_pattern: "ABCD 形态",
 };
 
 export function getRequiredPoints(tool: DrawingTool): number {
   switch (tool) {
     case "horizontal_line":
+    case "horizontal_ray":
     case "vertical_line":
     case "text_note":
+    case "price_label":
+    case "arrow_up":
+    case "arrow_down":
     case "anchored_vwap":
     case "long_position":
     case "short_position":
       return 1;
     case "trend_line":
     case "ray":
+    case "info_line":
+    case "extended_line":
     case "fib_retracement":
+    case "fib_time_zone":
+    case "fib_speed_fan":
+    case "fib_circles":
+    case "fib_spiral":
+    case "fib_speed_arcs":
     case "gann_box":
+    case "gann_square_fixed":
+    case "gann_square":
+    case "gann_fan":
     case "rectangle":
+    case "ellipse":
+    case "arrow_line":
+    case "callout":
+    case "price_range":
+    case "date_range":
+    case "date_price_range":
     case "frvp":
     case "measure":
+    case "zoom_box":
       return 2;
     case "parallel_channel":
+    case "pitchfork":
     case "fib_extension":
+    case "fib_channel":
+    case "fib_trend_time":
+    case "fib_wedge":
+    case "pitchfan":
+    case "triangle":
       return 3;
+    case "abcd_pattern":
+      return 4;
     case "harmonic_xabcd":
       return 5;
     case "elliott_wave":
       return 6;
+    case "head_shoulders":
+      return 7;
     case "path":
-      return -1; // 多点路径，双击或 Enter 结束
+      return -1; // 多点路径，双击或完成按钮结束
+    case "brush":
+    case "highlighter":
+      return -2; // 按下拖动连续手绘，松开结束
     default:
       return 0;
   }
@@ -361,4 +426,79 @@ export function computeMeasureMetrics(bars: Bar[], p1: DrawingPoint, p2: Drawing
   }
 
   return { priceDiff, pctChange, barCount, durationLabel };
+}
+
+const FIB_TIME_SEQUENCE = [0, 1, 2, 3, 5, 8, 13, 21, 34];
+
+/**
+ * 斐波那契时区序列坐标偏移计算。
+ */
+export function computeFibTimeZoneOffsets(t1: number, t2: number): Array<{ ratio: number; time: number }> {
+  const unit = t2 - t1;
+  return FIB_TIME_SEQUENCE.map((ratio) => ({
+    ratio,
+    time: t1 + unit * ratio,
+  }));
+}
+
+/**
+ * 黄金对数螺线点列生成（用于斐波那契螺旋渲染）。
+ */
+export function computeFibSpiralPoints(
+  cx: number,
+  cy: number,
+  r0: number,
+  startAngle = 0,
+  steps = 120
+): Array<{ x: number; y: number }> {
+  const b = (2 * Math.log(1.61803398875)) / Math.PI;
+  const baseRadius = Math.max(4, r0 * 0.16);
+  const out: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i <= steps; i++) {
+    const theta = (i / steps) * Math.PI * 3.5;
+    const r = baseRadius * Math.exp(b * theta);
+    if (r > 2400) break;
+    const ang = startAngle + theta;
+    out.push({
+      x: cx + r * Math.cos(ang),
+      y: cy + r * Math.sin(ang),
+    });
+  }
+  return out;
+}
+
+export interface AbcdRatios {
+  bcAb: number;
+  cdBc: number;
+}
+
+export function computeAbcdRatios(
+  a: DrawingPoint,
+  b: DrawingPoint,
+  c: DrawingPoint,
+  d: DrawingPoint
+): AbcdRatios {
+  const ab = Math.abs(b.price - a.price);
+  const bc = Math.abs(c.price - b.price);
+  const cd = Math.abs(d.price - c.price);
+  return {
+    bcAb: ab > 0 ? bc / ab : 0,
+    cdBc: bc > 0 ? cd / bc : 0,
+  };
+}
+
+export interface InfoLineMetrics extends MeasureMetrics {
+  angleDeg: number;
+}
+
+export function computeInfoLineMetrics(
+  bars: Bar[],
+  p1: DrawingPoint,
+  p2: DrawingPoint,
+  dxPx = 100,
+  dyPx = 0
+): InfoLineMetrics {
+  const base = computeMeasureMetrics(bars, p1, p2);
+  const angleDeg = dxPx === 0 && dyPx === 0 ? 0 : (-Math.atan2(dyPx, Math.abs(dxPx) < 1 ? 1 : dxPx) * 180) / Math.PI;
+  return { ...base, angleDeg };
 }

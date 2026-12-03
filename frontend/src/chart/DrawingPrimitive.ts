@@ -188,8 +188,13 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
       if (item.isDraft) continue;
       const pts = item.screenPoints;
 
-      // 1. 优先命中锚点（水平/垂直线直接可拖）
-      if (item.tool_type !== "horizontal_line" && item.tool_type !== "vertical_line") {
+      // 1. 优先命中锚点（水平/垂直线与大量自由手绘轨迹除外）
+      const skipPerAnchor =
+        item.tool_type === "horizontal_line" ||
+        item.tool_type === "vertical_line" ||
+        item.tool_type === "brush" ||
+        item.tool_type === "highlighter";
+      if (!skipPerAnchor) {
         for (let idx = 0; idx < pts.length; idx++) {
           if (Math.hypot(x - pts[idx].x, y - pts[idx].y) <= anchorThreshold) {
             return { id: item.id, anchorIndex: idx };
@@ -200,17 +205,51 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
       // 2. 命中主体
       if (item.tool_type === "horizontal_line") {
         if (Math.abs(y - pts[0].y) <= bodyThreshold) return { id: item.id, anchorIndex: 0 };
+      } else if (item.tool_type === "horizontal_ray") {
+        if (x >= pts[0].x - boxPad && Math.abs(y - pts[0].y) <= bodyThreshold) {
+          return { id: item.id, anchorIndex: 0 };
+        }
       } else if (item.tool_type === "vertical_line") {
         if (Math.abs(x - pts[0].x) <= bodyThreshold) return { id: item.id, anchorIndex: 0 };
-      } else if (item.tool_type === "text_note" || item.tool_type === "anchored_vwap") {
-        if (x >= pts[0].x - 10 && x <= pts[0].x + 150 && Math.abs(y - pts[0].y) <= 16) {
+      } else if (
+        item.tool_type === "arrow_up" ||
+        item.tool_type === "arrow_down"
+      ) {
+        if (Math.hypot(x - pts[0].x, y - pts[0].y) <= Math.max(14, anchorThreshold)) {
           return { id: item.id, anchorIndex: 0 };
         }
       } else if (
+        item.tool_type === "text_note" ||
+        item.tool_type === "anchored_vwap" ||
+        item.tool_type === "price_label"
+      ) {
+        if (x >= pts[0].x - 10 && x <= pts[0].x + 150 && Math.abs(y - pts[0].y) <= 16) {
+          return { id: item.id, anchorIndex: 0 };
+        }
+      } else if (item.tool_type === "fib_circles" || item.tool_type === "fib_spiral") {
+        if (pts.length >= 2) {
+          const r = Math.max(16, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+          if (Math.hypot(x - pts[0].x, y - pts[0].y) <= r + boxPad) {
+            return { id: item.id, anchorIndex: null };
+          }
+        }
+      } else if (
         item.tool_type === "rectangle" ||
+        item.tool_type === "ellipse" ||
+        item.tool_type === "triangle" ||
         item.tool_type === "gann_box" ||
+        item.tool_type === "gann_square" ||
+        item.tool_type === "gann_square_fixed" ||
+        item.tool_type === "gann_fan" ||
+        item.tool_type === "fib_speed_fan" ||
+        item.tool_type === "fib_speed_arcs" ||
+        item.tool_type === "fib_time_zone" ||
+        item.tool_type === "fib_channel" ||
         item.tool_type === "frvp" ||
-        item.tool_type === "fib_retracement"
+        item.tool_type === "fib_retracement" ||
+        item.tool_type === "price_range" ||
+        item.tool_type === "date_range" ||
+        item.tool_type === "date_price_range"
       ) {
         if (item.bounds) {
           const { x1, y1, x2, y2 } = item.bounds;
@@ -230,8 +269,9 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
           }
         }
       } else if (pts.length >= 2) {
+        const hitDist = item.tool_type === "highlighter" ? Math.max(12, bodyThreshold) : bodyThreshold;
         for (let k = 0; k < pts.length - 1; k++) {
-          if (pointToSegmentDist(x, y, pts[k].x, pts[k].y, pts[k + 1].x, pts[k + 1].y) <= bodyThreshold) {
+          if (pointToSegmentDist(x, y, pts[k].x, pts[k].y, pts[k + 1].x, pts[k + 1].y) <= hitDist) {
             return { id: item.id, anchorIndex: null };
           }
         }
@@ -243,6 +283,18 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
             pts[0].y,
             pts[0].x + (pts[1].x - pts[0].x) * 20,
             pts[0].y + (pts[1].y - pts[0].y) * 20
+          );
+          if (dist <= bodyThreshold) return { id: item.id, anchorIndex: null };
+        } else if (item.tool_type === "extended_line") {
+          const dx = pts[1].x - pts[0].x;
+          const dy = pts[1].y - pts[0].y;
+          const dist = pointToSegmentDist(
+            x,
+            y,
+            pts[0].x - dx * 20,
+            pts[0].y - dy * 20,
+            pts[0].x + dx * 20,
+            pts[0].y + dy * 20
           );
           if (dist <= bodyThreshold) return { id: item.id, anchorIndex: null };
         }

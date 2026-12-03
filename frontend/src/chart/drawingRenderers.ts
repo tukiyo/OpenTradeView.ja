@@ -8,6 +8,8 @@ import {
   computePositionMetrics,
 } from "../utils/drawingMath";
 import { formatPrice } from "../utils/time";
+import { renderExtendedTool } from "./drawingExtendedRenderers";
+import { renderFibGannTool } from "./drawingFibGannRenderers";
 
 export interface ScreenPoint {
   x: number;
@@ -26,13 +28,13 @@ export interface RenderedDrawing {
   bounds?: { x1: number; y1: number; x2: number; y2: number };
 }
 
-function setDash(ctx: CanvasRenderingContext2D, lineStyle?: "solid" | "dashed" | "dotted") {
+export function setDash(ctx: CanvasRenderingContext2D, lineStyle?: "solid" | "dashed" | "dotted") {
   if (lineStyle === "dashed") ctx.setLineDash([6, 4]);
   else if (lineStyle === "dotted") ctx.setLineDash([2, 3]);
   else ctx.setLineDash([]);
 }
 
-function drawBadge(
+export function drawBadge(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -56,7 +58,7 @@ function drawBadge(
   ctx.restore();
 }
 
-function drawAnchor(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
+export function drawAnchor(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
   ctx.save();
   ctx.setLineDash([]);
   ctx.fillStyle = "#ffffff";
@@ -69,7 +71,7 @@ function drawAnchor(ctx: CanvasRenderingContext2D, x: number, y: number, color: 
   ctx.restore();
 }
 
-function withAlpha(hex: string, alpha: number): string {
+export function withAlpha(hex: string, alpha: number): string {
   if (!hex.startsWith("#") || (hex.length !== 7 && hex.length !== 4)) {
     return `rgba(41, 98, 255, ${alpha})`;
   }
@@ -81,7 +83,7 @@ function withAlpha(hex: string, alpha: number): string {
 }
 
 export function projectDrawing(
-  d: Pick<DrawingObject, "id" | "tool_type" | "points" | "style" | "locked"> & { isDraft?: boolean },
+  d: Pick<DrawingObject, "id" | "points" | "style" | "locked"> & { tool_type: DrawingTool; isDraft?: boolean },
   chart: IChartApi,
   series: ISeriesApi<SeriesType, Time>,
   selected: boolean
@@ -646,14 +648,28 @@ export function renderDrawingItem(
       break;
     }
 
-    default:
+    default: {
+      const handled =
+        renderFibGannTool(ctx, item, width, height, chart, series) ||
+        renderExtendedTool(ctx, item, width, height, chart, series, bars);
+      void handled;
       break;
+    }
   }
 
-  if (item.selected && item.tool_type !== "horizontal_line" && item.tool_type !== "vertical_line") {
+  const hideAnchorsForFreehand = item.tool_type === "brush" || item.tool_type === "highlighter";
+  if (
+    item.selected &&
+    item.tool_type !== "horizontal_line" &&
+    item.tool_type !== "vertical_line" &&
+    !hideAnchorsForFreehand
+  ) {
     for (const pt of pts) {
       drawAnchor(ctx, pt.x, pt.y, color);
     }
+  } else if (item.selected && hideAnchorsForFreehand && pts.length >= 2) {
+    drawAnchor(ctx, pts[0].x, pts[0].y, color);
+    drawAnchor(ctx, pts[pts.length - 1].x, pts[pts.length - 1].y, color);
   }
 
   ctx.restore();

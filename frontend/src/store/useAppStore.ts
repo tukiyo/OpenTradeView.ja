@@ -20,6 +20,7 @@ import type {
   ChartPaneState,
   ChartStyle,
   ColorScheme,
+  DrawingObject,
   DrawingPoint,
   DrawingStyle,
   DrawingTool,
@@ -42,8 +43,50 @@ import type {
   SyncOptions,
   ThemeMode,
   TimezoneMode,
+  VisibilityLayers,
   WatchlistItem,
 } from "../types/market";
+
+const FAVORITE_TOOLS_KEY = "openview_favorite_tools";
+const DEFAULT_FAVORITES: DrawingTool[] = [
+  "trend_line",
+  "horizontal_line",
+  "fib_retracement",
+  "rectangle",
+  "brush",
+];
+
+function loadInitialFavorites(): DrawingTool[] {
+  try {
+    const raw = window.localStorage.getItem(FAVORITE_TOOLS_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr as DrawingTool[];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_FAVORITES;
+}
+
+function persistFavorites(list: DrawingTool[]) {
+  try {
+    window.localStorage.setItem(FAVORITE_TOOLS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export type DrawingCommand =
+  | { kind: "add"; symbol: string; drawing: DrawingObject }
+  | {
+      kind: "update";
+      id: string;
+      before: { points: DrawingPoint[]; style: DrawingStyle; locked: boolean; visible: boolean };
+      after: { points: DrawingPoint[]; style: DrawingStyle; locked: boolean; visible: boolean };
+    }
+  | { kind: "delete"; symbol: string; drawing: DrawingObject }
+  | { kind: "clear"; symbol: string; layoutId: string; drawings: DrawingObject[] };
 
 // 为同一会话内的 request.security 多周期拉取提供 15s 内存级 Promise 去重缓存
 const securityBarsCache = new Map<string, { ts: number; promise: Promise<Bar[]> }>();
@@ -125,7 +168,14 @@ interface AppState {
   colorScheme: ColorScheme;
   activeTool: DrawingTool;
   magnetMode: MagnetMode;
+  stayInDrawingMode: boolean;
+  allDrawingsLocked: boolean;
   allDrawingsVisible: boolean;
+  visibilityLayers: VisibilityLayers;
+  favoriteTools: DrawingTool[];
+  showFavoritesBar: boolean;
+  drawingUndoStack: DrawingCommand[];
+  drawingRedoStack: DrawingCommand[];
   selectedDrawingId: string | null;
   rightPanelTab: "watchlist" | "fundamentals" | "objects";
 
@@ -274,7 +324,15 @@ interface AppState {
   toggleColorScheme: () => void;
   setActiveTool: (tool: DrawingTool) => void;
   cycleMagnetMode: () => void;
+  toggleStayInDrawingMode: () => void;
+  toggleAllDrawingsLocked: () => void;
   toggleAllDrawingsVisible: () => void;
+  setVisibilityLayer: (layer: keyof VisibilityLayers, visible: boolean) => void;
+  toggleHideAllLayers: () => void;
+  toggleFavoriteTool: (tool: DrawingTool) => void;
+  toggleFavoritesBar: () => void;
+  undoDrawing: () => Promise<void>;
+  redoDrawing: () => Promise<void>;
   setSelectedDrawingId: (id: string | null) => void;
 
   setSearchModalOpen: (open: boolean) => void;
@@ -334,7 +392,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   colorScheme: "intl",
   activeTool: "crosshair",
   magnetMode: "off",
+  stayInDrawingMode: false,
+  allDrawingsLocked: false,
   allDrawingsVisible: true,
+  visibilityLayers: { drawings: true, indicators: true, scriptsAndPositions: true },
+  favoriteTools: loadInitialFavorites(),
+  showFavoritesBar: true,
+  drawingUndoStack: [],
+  drawingRedoStack: [],
   selectedDrawingId: null,
   rightPanelTab: "watchlist",
 
@@ -1094,7 +1159,52 @@ export const useAppStore = create<AppState>((set, get) => ({
       magnetMode: s.magnetMode === "off" ? "weak" : s.magnetMode === "weak" ? "strong" : "off",
     })),
 
-  toggleAllDrawingsVisible: () => set((s) => ({ allDrawingsVisible: !s.allDrawingsVisible })),
+  toggleStayInDrawingMode: () => set((s) => ({ stayInDrawingMode: !s.stayInDrawingMode })),
+  toggleAllDrawingsLocked: () => set((s) => ({ allDrawingsLocked: !s.allDrawingsLocked })),
+
+  toggleAllDrawingsVisible: () =>
+    set((s) => {
+      const next = !s.allDrawingsVisible;
+      return {
+        allDrawingsVisible: next,
+        visibilityLayers: { ...s.visibilityLayers, drawings: next },
+      };
+    }),
+
+  setVisibilityLayer: (layer, visible) =>
+    set((s) => {
+      const nextLayers = { ...s.visibilityLayers, [layer]: visible };
+      return {
+        visibilityLayers: nextLayers,
+        allDrawingsVisible: nextLayers.drawings,
+      };
+    }),
+
+  toggleHideAllLayers: () =>
+    set((s) => {
+      const anyVisible =
+        s.visibilityLayers.drawings || s.visibilityLayers.indicators || s.visibilityLayers.scriptsAndPositions;
+      const nextVal = !anyVisible;
+      return {
+        allDrawingsVisible: nextVal,
+        visibilityLayers: {
+          drawings: nextVal,
+          indicators: nextVal,
+          scriptsAndPositions: nextVal,
+        },
+      };
+    }),
+
+  toggleFavoriteTool: (tool) =>
+    set((s) => {
+      const exists = s.favoriteTools.includes(tool);
+      const next = exists ? s.favoriteTools.filter((t) => t !== tool) : [...s.favoriteTools, tool];
+      persistFavorites(next);
+      return { favoriteTools: next, showFavoritesBar: next.length > 0 ? s.showFavoritesBar : false };
+    }),
+
+  toggleFavoritesBar: () => set((s) => ({ showFavoritesBar: !s.showFavoritesBar })),
+
   setSelectedDrawingId: (selectedDrawingId) => set({ selectedDrawingId }),
 
   setSearchModalOpen: (searchModalOpen) => set({ searchModalOpen }),
@@ -1315,16 +1425,29 @@ export const useAppStore = create<AppState>((set, get) => ({
       points,
       style: style ?? { color: "#2962ff", lineWidth: 2, lineStyle: "solid" },
     });
+    const stay = get().stayInDrawingMode;
+    const cmd: DrawingCommand = { kind: "add", symbol: pane.symbol, drawing: created };
     set((s) => ({
       panes: s.panes.map((p) =>
         p.symbol === pane.symbol ? { ...p, drawings: [...p.drawings, created] } : p
       ),
-      activeTool: "crosshair",
+      activeTool: stay ? s.activeTool : "crosshair",
       selectedDrawingId: created.id,
+      drawingUndoStack: [...s.drawingUndoStack, cmd].slice(-50),
+      drawingRedoStack: [],
     }));
   },
 
   updateDrawing: async (id, payload) => {
+    const prevTarget = get().panes.flatMap((p) => p.drawings).find((d) => d.id === id);
+    if (!prevTarget) return;
+    const before = {
+      points: prevTarget.points.map((p) => ({ ...p })),
+      style: { ...prevTarget.style },
+      locked: prevTarget.locked,
+      visible: prevTarget.visible,
+    };
+
     set((s) => ({
       panes: s.panes.map((p) => ({
         ...p,
@@ -1341,36 +1464,174 @@ export const useAppStore = create<AppState>((set, get) => ({
         ),
       })),
     }));
-    // 读取最新合并后的 style 再提交给后端，避免只传单字段覆盖已有样式
     const target = get().panes.flatMap((p) => p.drawings).find((d) => d.id === id);
+    if (!target) return;
+    const after = {
+      points: target.points.map((p) => ({ ...p })),
+      style: { ...target.style },
+      locked: target.locked,
+      visible: target.visible,
+    };
+    const updCmd: DrawingCommand = { kind: "update", id, before, after };
+    set((s) => ({
+      drawingUndoStack: [...s.drawingUndoStack, updCmd].slice(-50),
+      drawingRedoStack: [],
+    }));
     await api.updateDrawing(id, {
       points: payload.points,
-      style: payload.style ? target?.style : undefined,
+      style: payload.style ? target.style : undefined,
       locked: payload.locked,
       visible: payload.visible,
     });
   },
 
   deleteDrawing: async (id) => {
+    const target = get().panes.flatMap((p) => p.drawings).find((d) => d.id === id);
     await api.deleteDrawing(id);
+    const delCmd: DrawingCommand | null = target ? { kind: "delete", symbol: target.symbol, drawing: target } : null;
     set((s) => ({
       panes: s.panes.map((p) => ({
         ...p,
         drawings: p.drawings.filter((d) => d.id !== id),
       })),
       selectedDrawingId: s.selectedDrawingId === id ? null : s.selectedDrawingId,
+      drawingUndoStack: delCmd ? [...s.drawingUndoStack, delCmd].slice(-50) : s.drawingUndoStack,
+      drawingRedoStack: [],
     }));
   },
 
   clearPaneDrawings: async (paneId) => {
     const pid = paneId ?? get().activePaneId;
     const pane = get().panes.find((p) => p.id === pid);
-    if (!pane) return;
-    await api.clearDrawings(pane.symbol, get().layoutId);
+    if (!pane || pane.drawings.length === 0) return;
+    const layoutId = get().layoutId;
+    const snapshot = pane.drawings.map((d) => ({ ...d, points: d.points.map((pt) => ({ ...pt })), style: { ...d.style } }));
+    await api.clearDrawings(pane.symbol, layoutId);
+    const clearCmd: DrawingCommand = { kind: "clear", symbol: pane.symbol, layoutId, drawings: snapshot };
     set((s) => ({
       panes: s.panes.map((p) => (p.symbol === pane.symbol ? { ...p, drawings: [] } : p)),
       selectedDrawingId: null,
+      drawingUndoStack: [...s.drawingUndoStack, clearCmd].slice(-50),
+      drawingRedoStack: [],
     }));
+  },
+
+  undoDrawing: async () => {
+    const stack = get().drawingUndoStack;
+    if (stack.length === 0) return;
+    const cmd = stack[stack.length - 1];
+    set((s) => ({
+      drawingUndoStack: s.drawingUndoStack.slice(0, -1),
+      drawingRedoStack: [...s.drawingRedoStack, cmd].slice(-50),
+    }));
+
+    if (cmd.kind === "add") {
+      await api.deleteDrawing(cmd.drawing.id).catch(() => undefined);
+      set((s) => ({
+        panes: s.panes.map((p) =>
+          p.symbol === cmd.symbol
+            ? { ...p, drawings: p.drawings.filter((d) => d.id !== cmd.drawing.id) }
+            : p
+        ),
+        selectedDrawingId: s.selectedDrawingId === cmd.drawing.id ? null : s.selectedDrawingId,
+      }));
+    } else if (cmd.kind === "delete") {
+      const recreated = await api.createDrawing({
+        id: cmd.drawing.id,
+        symbol: cmd.drawing.symbol,
+        layout_id: cmd.drawing.layout_id,
+        tool_type: cmd.drawing.tool_type,
+        points: cmd.drawing.points,
+        style: cmd.drawing.style,
+        locked: cmd.drawing.locked,
+        visible: cmd.drawing.visible,
+      });
+      set((s) => ({
+        panes: s.panes.map((p) =>
+          p.symbol === cmd.symbol ? { ...p, drawings: [...p.drawings, recreated] } : p
+        ),
+        selectedDrawingId: recreated.id,
+      }));
+    } else if (cmd.kind === "update") {
+      await api.updateDrawing(cmd.id, cmd.before);
+      set((s) => ({
+        panes: s.panes.map((p) => ({
+          ...p,
+          drawings: p.drawings.map((d) => (d.id === cmd.id ? { ...d, ...cmd.before } : d)),
+        })),
+      }));
+    } else if (cmd.kind === "clear") {
+      const restored: DrawingObject[] = [];
+      for (const item of cmd.drawings) {
+        const r = await api.createDrawing({
+          id: item.id,
+          symbol: item.symbol,
+          layout_id: item.layout_id,
+          tool_type: item.tool_type,
+          points: item.points,
+          style: item.style,
+          locked: item.locked,
+          visible: item.visible,
+        });
+        restored.push(r);
+      }
+      set((s) => ({
+        panes: s.panes.map((p) => (p.symbol === cmd.symbol ? { ...p, drawings: restored } : p)),
+      }));
+    }
+  },
+
+  redoDrawing: async () => {
+    const stack = get().drawingRedoStack;
+    if (stack.length === 0) return;
+    const cmd = stack[stack.length - 1];
+    set((s) => ({
+      drawingRedoStack: s.drawingRedoStack.slice(0, -1),
+      drawingUndoStack: [...s.drawingUndoStack, cmd].slice(-50),
+    }));
+
+    if (cmd.kind === "add") {
+      const recreated = await api.createDrawing({
+        id: cmd.drawing.id,
+        symbol: cmd.drawing.symbol,
+        layout_id: cmd.drawing.layout_id,
+        tool_type: cmd.drawing.tool_type,
+        points: cmd.drawing.points,
+        style: cmd.drawing.style,
+        locked: cmd.drawing.locked,
+        visible: cmd.drawing.visible,
+      });
+      set((s) => ({
+        panes: s.panes.map((p) =>
+          p.symbol === cmd.symbol ? { ...p, drawings: [...p.drawings, recreated] } : p
+        ),
+        selectedDrawingId: recreated.id,
+      }));
+    } else if (cmd.kind === "delete") {
+      await api.deleteDrawing(cmd.drawing.id).catch(() => undefined);
+      set((s) => ({
+        panes: s.panes.map((p) =>
+          p.symbol === cmd.symbol
+            ? { ...p, drawings: p.drawings.filter((d) => d.id !== cmd.drawing.id) }
+            : p
+        ),
+        selectedDrawingId: s.selectedDrawingId === cmd.drawing.id ? null : s.selectedDrawingId,
+      }));
+    } else if (cmd.kind === "update") {
+      await api.updateDrawing(cmd.id, cmd.after);
+      set((s) => ({
+        panes: s.panes.map((p) => ({
+          ...p,
+          drawings: p.drawings.map((d) => (d.id === cmd.id ? { ...d, ...cmd.after } : d)),
+        })),
+      }));
+    } else if (cmd.kind === "clear") {
+      await api.clearDrawings(cmd.symbol, cmd.layoutId);
+      set((s) => ({
+        panes: s.panes.map((p) => (p.symbol === cmd.symbol ? { ...p, drawings: [] } : p)),
+        selectedDrawingId: null,
+      }));
+    }
   },
 
   loadLayoutsList: async () => {

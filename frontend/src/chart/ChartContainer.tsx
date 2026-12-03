@@ -17,7 +17,7 @@ import {
   type SeriesType,
   type Time,
 } from "lightweight-charts";
-import { Eye, EyeOff, Settings, Upload, X } from "lucide-react";
+import { Eye, EyeOff, RotateCcw, Settings, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PineTableOverlay } from "../components/PineTableOverlay";
 import { useAppStore } from "../store/useAppStore";
@@ -76,6 +76,20 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     startPoint: DrawingPoint;
     origPoints: DrawingPoint[];
   } | null>(null);
+  const freehandRef = useRef<{
+    pointerId: number;
+    tool: "brush" | "highlighter";
+    points: DrawingPoint[];
+    lastX: number;
+    lastY: number;
+  } | null>(null);
+  const zoomBoxRef = useRef<{
+    pointerId: number;
+    startPt: DrawingPoint;
+    curPt: DrawingPoint;
+    startX: number;
+    startY: number;
+  } | null>(null);
 
   const pane = useAppStore((s) => s.panes.find((p) => p.id === paneId) ?? s.panes[0]);
   const activePaneId = useAppStore((s) => s.activePaneId);
@@ -87,7 +101,10 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const showSessionHighlight = useAppStore((s) => s.showSessionHighlight);
   const activeTool = useAppStore((s) => s.activeTool);
   const magnetMode = useAppStore((s) => s.magnetMode);
+  const stayInDrawingMode = useAppStore((s) => s.stayInDrawingMode);
+  const allDrawingsLocked = useAppStore((s) => s.allDrawingsLocked);
   const allDrawingsVisible = useAppStore((s) => s.allDrawingsVisible);
+  const visibilityLayers = useAppStore((s) => s.visibilityLayers);
   const selectedDrawingId = useAppStore((s) => s.selectedDrawingId);
   const showEventMarkers = useAppStore((s) => s.showEventMarkers);
   const eventsBySymbol = useAppStore((s) => s.eventsBySymbol);
@@ -109,6 +126,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const [hoverBar, setHoverBar] = useState<Bar | null>(null);
   const [draftCount, setDraftCount] = useState(0);
   const [fileDropActive, setFileDropActive] = useState(false);
+  const [isBoxZoomed, setIsBoxZoomed] = useState(false);
 
   const isPaneActive = activePaneId === paneId;
   const { symbol, interval, bars: rawBars, barsLoading, barsError, chartStyle, indicators, drawings } = pane;
@@ -349,7 +367,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     }
 
     const barColorMap = new Map<number, string>();
-    if (isPaneActive) {
+    if (isPaneActive && visibilityLayers.scriptsAndPositions) {
       for (const sc of mountedScripts) {
         if (!sc.visible) continue;
         for (const bc of sc.barcolors) {
@@ -427,7 +445,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     });
 
     const added: Array<ISeriesApi<SeriesType, Time>> = [];
-    const visibleIndicators = indicators.filter((i) => i.visible);
+    const visibleIndicators = visibilityLayers.indicators ? indicators.filter((i) => i.visible) : [];
 
     for (const ind of visibleIndicators.filter((i) => i.pane === "main")) {
       if (ind.kind === "MA") {
@@ -517,7 +535,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     }
 
     // 叠加多脚本 Pine / 回测指标曲线（过滤 display=data_window/none，支持 linebr 断线、stepline、histogram、hline）
-    if (isPaneActive && bars.length > 0) {
+    if (isPaneActive && visibilityLayers.scriptsAndPositions && bars.length > 0) {
       const firstTs = bars[0].ts;
       const lastTs = bars[bars.length - 1].ts;
       for (const sc of mountedScripts) {
@@ -604,7 +622,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     extraSeriesRef.current = added;
     setHoverBar(bars.length > 0 ? bars[bars.length - 1] : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode, isPaneActive, mountedScripts]);
+  }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode, isPaneActive, mountedScripts, visibilityLayers]);
 
   // 4. 轻量级同步时段背景、手动画线与 Pine 矢量图形重绘（绝不重建 Series）
   useEffect(() => {
@@ -612,8 +630,11 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   }, [bars, showSessionHighlight]);
 
   useEffect(() => {
-    pinePrimRef.current.setState(bars, isPaneActive ? mountedScripts : []);
-  }, [bars, isPaneActive, mountedScripts]);
+    pinePrimRef.current.setState(
+      bars,
+      isPaneActive && visibilityLayers.scriptsAndPositions ? mountedScripts : []
+    );
+  }, [bars, isPaneActive, mountedScripts, visibilityLayers.scriptsAndPositions]);
 
   useEffect(() => {
     drawingPrimRef.current.setState({
@@ -730,7 +751,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       }
     }
 
-    if (isPaneActive) {
+    if (isPaneActive && visibilityLayers.scriptsAndPositions) {
       for (const sc of mountedScripts) {
         if (!sc.visible) continue;
         for (const m of sc.markers) {
@@ -749,7 +770,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
 
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     plugin.setMarkers(markers);
-  }, [bars, symbol, interval, showEventMarkers, eventsBySymbol, isReplayPane, replay.account, isPaneActive, mountedScripts]);
+  }, [bars, symbol, interval, showEventMarkers, eventsBySymbol, isReplayPane, replay.account, isPaneActive, mountedScripts, visibilityLayers.scriptsAndPositions]);
 
   const getChartPoint = (clientX: number, clientY: number): DrawingPoint | null => {
     const chart = chartRef.current;
@@ -782,10 +803,12 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     if (e.pointerType === "mouse" && e.button !== 0) return;
 
     activePointersRef.current.add(e.pointerId);
-    // 多指触控（如双指捏合缩放）立即放行图表原生手势并取消单指画线拖拽
+    // 多指触控（如双指捏合缩放）立即放行图表原生手势并取消单指画线/手绘/框选
     if (activePointersRef.current.size > 1) {
-      if (draggingRef.current) {
+      if (draggingRef.current || freehandRef.current || zoomBoxRef.current) {
         draggingRef.current = null;
+        freehandRef.current = null;
+        zoomBoxRef.current = null;
         chartRef.current?.applyOptions({ handleScroll: true, handleScale: true });
       }
       return;
@@ -840,6 +863,60 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       return;
     }
 
+    if (activeTool === "zoom_box") {
+      const pt = getChartPoint(e.clientX, e.clientY);
+      if (!pt) return;
+      zoomBoxRef.current = {
+        pointerId: e.pointerId,
+        startPt: pt,
+        curPt: pt,
+        startX: x,
+        startY: y,
+      };
+      chart.applyOptions({ handleScroll: false, handleScale: false });
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      drawingPrimRef.current.setState({
+        drawings,
+        bars,
+        selectedId: selectedDrawingId,
+        allVisible: allDrawingsVisible,
+        draftTool: "zoom_box",
+        draftPoints: [pt, pt],
+      });
+      return;
+    }
+
+    if (activeTool === "brush" || activeTool === "highlighter") {
+      const pt = getChartPoint(e.clientX, e.clientY);
+      if (!pt) return;
+      freehandRef.current = {
+        pointerId: e.pointerId,
+        tool: activeTool,
+        points: [pt],
+        lastX: x,
+        lastY: y,
+      };
+      chart.applyOptions({ handleScroll: false, handleScale: false });
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      drawingPrimRef.current.setState({
+        drawings,
+        bars,
+        selectedId: selectedDrawingId,
+        allVisible: allDrawingsVisible,
+        draftTool: activeTool,
+        draftPoints: [pt],
+      });
+      return;
+    }
+
     if (activeTool !== "crosshair") {
       const pt = getChartPoint(e.clientX, e.clientY);
       if (!pt) return;
@@ -865,6 +942,14 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
         return;
       }
 
+      if (activeTool === "arrow_up" || activeTool === "arrow_down") {
+        void addDrawing(paneId, activeTool, [pt], {
+          color: activeTool === "arrow_up" ? "#26a69a" : "#ef5350",
+          lineWidth: 2,
+        });
+        return;
+      }
+
       const required = getRequiredPoints(activeTool);
       if (required === 1) {
         void addDrawing(paneId, activeTool as PersistableDrawingTool, [pt]);
@@ -875,7 +960,9 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       if (required > 1 && nextDraft.length >= required) {
         draftPointsRef.current = [];
         setDraftCount(0);
-        void addDrawing(paneId, activeTool as PersistableDrawingTool, nextDraft);
+        const defaultStyle =
+          activeTool === "callout" ? { color: "#2962ff", lineWidth: 2, text: "重点标注" } : undefined;
+        void addDrawing(paneId, activeTool as PersistableDrawingTool, nextDraft, defaultStyle);
       } else {
         draftPointsRef.current = nextDraft;
         setDraftCount(nextDraft.length);
@@ -891,7 +978,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       return;
     }
 
-    // 十字光标模式：点击选中或拖拽既有画线（触屏自动放大命中容差）
+    // 十字光标模式：点击选中或拖拽既有画线（全锁或单线锁定时只选中不拖）
     measurePointsRef.current = [];
     const hitTolerance = e.pointerType === "touch" ? 18 : 8;
     const hit = drawingPrimRef.current.hitTestDrawing(x, y, hitTolerance);
@@ -899,7 +986,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       setSelectedDrawingId(hit.id);
       const target = drawings.find((d) => d.id === hit.id);
       const startPt = getChartPoint(e.clientX, e.clientY);
-      if (target && !target.locked && startPt) {
+      if (target && !target.locked && !allDrawingsLocked && startPt) {
         draggingRef.current = {
           id: hit.id,
           pointerId: e.pointerId,
@@ -950,6 +1037,46 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = containerRef.current;
+    if (el && zoomBoxRef.current && zoomBoxRef.current.pointerId === e.pointerId && activePointersRef.current.size <= 1) {
+      const pt = getChartPoint(e.clientX, e.clientY);
+      if (pt) {
+        zoomBoxRef.current.curPt = pt;
+        drawingPrimRef.current.setState({
+          drawings,
+          bars,
+          selectedId: selectedDrawingId,
+          allVisible: allDrawingsVisible,
+          draftTool: "zoom_box",
+          draftPoints: [zoomBoxRef.current.startPt, pt],
+        });
+      }
+      return;
+    }
+
+    if (el && freehandRef.current && freehandRef.current.pointerId === e.pointerId && activePointersRef.current.size <= 1) {
+      const rect = el.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      if (Math.hypot(x - freehandRef.current.lastX, y - freehandRef.current.lastY) >= 5) {
+        const pt = getChartPoint(e.clientX, e.clientY);
+        if (pt) {
+          freehandRef.current.lastX = x;
+          freehandRef.current.lastY = y;
+          freehandRef.current.points.push(pt);
+          drawingPrimRef.current.setState({
+            drawings,
+            bars,
+            selectedId: selectedDrawingId,
+            allVisible: allDrawingsVisible,
+            draftTool: freehandRef.current.tool,
+            draftPoints: freehandRef.current.points,
+          });
+        }
+      }
+      return;
+    }
+
     const drag = draggingRef.current;
     if (!drag || drag.pointerId !== e.pointerId || activePointersRef.current.size > 1) return;
     const nextPoints = computeDraggedPoints(e.clientX, e.clientY);
@@ -964,8 +1091,75 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
 
   const releasePointerAndFinishDrag = (e: React.PointerEvent<HTMLDivElement>, commitDrag: boolean) => {
     activePointersRef.current.delete(e.pointerId);
-    const drag = draggingRef.current;
     const chart = chartRef.current;
+
+    if (zoomBoxRef.current && zoomBoxRef.current.pointerId === e.pointerId) {
+      const zb = zoomBoxRef.current;
+      zoomBoxRef.current = null;
+      chart?.applyOptions({ handleScroll: true, handleScale: true });
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      drawingPrimRef.current.setState({
+        drawings,
+        bars,
+        selectedId: selectedDrawingId,
+        allVisible: allDrawingsVisible,
+        draftTool: "crosshair",
+        draftPoints: [],
+      });
+      if (commitDrag && chart && bars.length >= 2) {
+        const minT = Math.min(zb.startPt.time, zb.curPt.time);
+        const maxT = Math.max(zb.startPt.time, zb.curPt.time);
+        if (maxT > minT) {
+          let fromIdx = bars.findIndex((b) => b.ts >= minT);
+          let toIdx = -1;
+          for (let i = bars.length - 1; i >= 0; i--) {
+            if (bars[i].ts <= maxT) {
+              toIdx = i;
+              break;
+            }
+          }
+          if (fromIdx < 0) fromIdx = 0;
+          if (toIdx <= fromIdx) toIdx = Math.min(bars.length - 1, fromIdx + 4);
+          chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, fromIdx - 1), to: toIdx + 1 });
+          setIsBoxZoomed(true);
+        }
+        if (!stayInDrawingMode) setActiveTool("crosshair");
+      }
+      return;
+    }
+
+    if (freehandRef.current && freehandRef.current.pointerId === e.pointerId) {
+      const fh = freehandRef.current;
+      freehandRef.current = null;
+      chart?.applyOptions({ handleScroll: true, handleScale: true });
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      drawingPrimRef.current.setState({
+        drawings,
+        bars,
+        selectedId: selectedDrawingId,
+        allVisible: allDrawingsVisible,
+        draftTool: activeTool,
+        draftPoints: [],
+      });
+      if (commitDrag && fh.points.length >= 2) {
+        const style =
+          fh.tool === "highlighter"
+            ? { color: "#facc15", lineWidth: 14, lineStyle: "solid" as const }
+            : { color: "#2962ff", lineWidth: 2, lineStyle: "solid" as const };
+        void addDrawing(paneId, fh.tool, fh.points, style);
+      }
+      return;
+    }
+
+    const drag = draggingRef.current;
     if (!drag || drag.pointerId !== e.pointerId || !chart) return;
 
     draggingRef.current = null;
@@ -998,11 +1192,13 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const isHoverUp = hoverBar ? hoverBar.close >= hoverBar.open : true;
   const requiredPts = getRequiredPoints(activeTool);
 
+  const isFreehandOrZoom = activeTool === "brush" || activeTool === "highlighter" || activeTool === "zoom_box";
+
   return (
     <div
       className={`relative w-full h-full overflow-hidden bg-[var(--tv-bg)] ${
-        splitMode !== "1" && isPaneActive ? "ring-1 ring-inset ring-[var(--tv-accent)]" : ""
-      }`}
+        isFreehandOrZoom ? "touch-none" : ""
+      } ${splitMode !== "1" && isPaneActive ? "ring-1 ring-inset ring-[var(--tv-accent)]" : ""}`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -1114,7 +1310,24 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       )}
 
       {/* Pine 9 宫格浮动仪表盘 */}
-      {isPaneActive && <PineTableOverlay scripts={mountedScripts} />}
+      {isPaneActive && visibilityLayers.scriptsAndPositions && <PineTableOverlay scripts={mountedScripts} />}
+
+      {/* 放大镜框选后的复位缩放快捷按钮 */}
+      {isPaneActive && isBoxZoomed && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => {
+            chartRef.current?.timeScale().fitContent();
+            setIsBoxZoomed(false);
+          }}
+          className="pointer-events-auto absolute bottom-9 right-[74px] z-20 flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--tv-panel)]/95 border border-[var(--tv-border)] text-[11px] text-[var(--tv-text)] hover:border-[var(--tv-accent)] shadow cursor-pointer"
+          title="恢复默认时间视野"
+        >
+          <RotateCcw className="w-3 h-3 text-[var(--tv-accent)]" />
+          <span>复位缩放</span>
+        </button>
+      )}
 
       {/* 拖放 .pine 文件提示蒙层 */}
       {fileDropActive && (
@@ -1148,7 +1361,11 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
           <span className="truncate">
             {activeTool === "path"
               ? `【${DRAWING_TOOL_LABELS[activeTool]}】点击加点（已点 ${draftCount}）`
-              : `【${DRAWING_TOOL_LABELS[activeTool]}】点击图表定位（${draftCount}/${requiredPts}）`}
+              : activeTool === "brush" || activeTool === "highlighter"
+                ? `【${DRAWING_TOOL_LABELS[activeTool]}】按住拖动自由绘制，松开完成`
+                : activeTool === "zoom_box"
+                  ? "【框选放大】按住拖出需要放大的区域"
+                  : `【${DRAWING_TOOL_LABELS[activeTool]}】点击图表定位（${draftCount}/${requiredPts}）`}
           </span>
           <div className="flex items-center gap-1 shrink-0">
             {activeTool === "path" && draftCount >= 2 && (

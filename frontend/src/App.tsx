@@ -3,6 +3,7 @@ import { MultiChartGrid } from "./chart/MultiChartGrid";
 import { AlertToastStack } from "./components/AlertToastStack";
 import { BottomStatusBar } from "./components/BottomStatusBar";
 import { DrawingPropertyBar } from "./components/DrawingPropertyBar";
+import { FloatingFavoritesBar } from "./components/FloatingFavoritesBar";
 import { IndicatorModal } from "./components/IndicatorModal";
 import { LeftDrawingBar } from "./components/LeftDrawingBar";
 import { MobileBottomNav } from "./components/MobileBottomNav";
@@ -36,8 +37,12 @@ export default function App() {
     upsertLiveBar,
     pushAlertToast,
     setSearchModalOpen,
+    setPineImportModalOpen,
+    setEditingInputsScriptId,
     setActiveTool,
     deleteDrawing,
+    undoDrawing,
+    redoDrawing,
     exitReplay,
   } = useAppStore();
 
@@ -104,6 +109,17 @@ export default function App() {
         setSearchModalOpen(true);
         return;
       }
+      if (!inInput && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) void redoDrawing();
+        else void undoDrawing();
+        return;
+      }
+      if (!inInput && e.ctrlKey && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        void redoDrawing();
+        return;
+      }
       if (!inInput && e.key === "/") {
         e.preventDefault();
         setSearchModalOpen(true);
@@ -112,6 +128,8 @@ export default function App() {
       if (e.key === "Escape") {
         setActiveTool("crosshair");
         setSearchModalOpen(false);
+        setPineImportModalOpen(false);
+        setEditingInputsScriptId(null);
         if (useAppStore.getState().replay.selectingCutPoint) {
           exitReplay();
         }
@@ -123,7 +141,17 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedDrawingId, setSearchModalOpen, setActiveTool, deleteDrawing, exitReplay]);
+  }, [
+    selectedDrawingId,
+    setSearchModalOpen,
+    setPineImportModalOpen,
+    setEditingInputsScriptId,
+    setActiveTool,
+    deleteDrawing,
+    undoDrawing,
+    redoDrawing,
+    exitReplay,
+  ]);
 
   if (!authChecked) {
     return (
@@ -153,6 +181,7 @@ export default function App() {
       </main>
       <BottomStatusBar />
       <MobileBottomNav />
+      <FloatingFavoritesBar />
       <AlertToastStack />
       <SymbolSearchModal />
       <IndicatorModal />

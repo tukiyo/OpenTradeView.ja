@@ -89,11 +89,14 @@ export const api = {
       `/api/drawings?symbol=${encodeURIComponent(symbol)}&layout_id=${encodeURIComponent(layoutId)}`
     ),
   createDrawing: (payload: {
+    id?: string;
     symbol: string;
     layout_id?: string;
     tool_type: PersistableDrawingTool;
     points: DrawingPoint[];
     style?: DrawingStyle;
+    locked?: boolean;
+    visible?: boolean;
   }) =>
     request<DrawingObject>("/api/drawings", {
       method: "POST",
