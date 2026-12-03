@@ -8,6 +8,7 @@ import { DrawingPropertyBar } from "./components/DrawingPropertyBar";
 import { FloatingFavoritesBar } from "./components/FloatingFavoritesBar";
 import { IndicatorModal } from "./components/IndicatorModal";
 import { LeftDrawingBar } from "./components/LeftDrawingBar";
+import { MarketHeatmapView } from "./components/MarketHeatmapView";
 import { MobileBottomNav } from "./components/MobileBottomNav";
 import { PasswordGate } from "./components/PasswordGate";
 import { PineImportModal } from "./components/PineImportModal";
@@ -30,8 +31,11 @@ export default function App() {
     panes,
     watchlist,
     selectedDrawingId,
+    heatmapFullscreen,
     checkAuth,
     loadWatchlist,
+    loadWatchlistGroups,
+    loadHeatmapPresets,
     bootstrapDefaultLayout,
     loadAlerts,
     loadScripts,
@@ -45,6 +49,7 @@ export default function App() {
     setEditingInputsScriptId,
     setChartSettingsModalOpen,
     setCompareModalOpen,
+    setHeatmapFullscreen,
     setActiveTool,
     deleteDrawing,
     undoDrawing,
@@ -60,6 +65,8 @@ export default function App() {
     if (!authChecked) return;
     if (authRequired && !authenticated) return;
     void loadWatchlist();
+    void loadWatchlistGroups();
+    void loadHeatmapPresets();
     void bootstrapDefaultLayout();
     void loadAlerts();
     void loadScripts();
@@ -70,6 +77,8 @@ export default function App() {
     authRequired,
     authenticated,
     loadWatchlist,
+    loadWatchlistGroups,
+    loadHeatmapPresets,
     bootstrapDefaultLayout,
     loadAlerts,
     loadScripts,
@@ -150,6 +159,7 @@ export default function App() {
         setEditingInputsScriptId(null);
         setChartSettingsModalOpen(false);
         setCompareModalOpen(false);
+        setHeatmapFullscreen(false);
         if (useAppStore.getState().replay.selectingCutPoint) {
           exitReplay();
         }
@@ -168,6 +178,7 @@ export default function App() {
     setEditingInputsScriptId,
     setChartSettingsModalOpen,
     setCompareModalOpen,
+    setHeatmapFullscreen,
     setActiveTool,
     deleteDrawing,
     undoDrawing,
@@ -211,6 +222,7 @@ export default function App() {
       <PineInputsModal />
       <ChartSettingsModal />
       <CompareSymbolModal />
+      {heatmapFullscreen && <MarketHeatmapView mode="fullscreen" />}
     </div>
   );
 }

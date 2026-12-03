@@ -1,14 +1,18 @@
 import type {
+  AggregatedNewsResponse,
   AlertChannels,
   AlertCondition,
   AlertLogItem,
   AlertRule,
   BacktestRunRecord,
   BarsResponse,
+  CalendarResponse,
   DrawingObject,
   DrawingPoint,
   DrawingStyle,
   FundamentalsResponse,
+  HeatmapPreset,
+  HeatmapResponse,
   IndicatorConfig,
   IndicatorTemplateRecord,
   LayoutConfig,
@@ -17,11 +21,15 @@ import type {
   PaperAccountSnapshot,
   PersistableDrawingTool,
   Quote,
+  ScreenerResponse,
   ScriptEngine,
   ScriptImportUrlResponse,
   ScriptRecord,
   SearchResult,
+  SymbolNote,
   SymbolSummary,
+  WatchlistFlagColor,
+  WatchlistGroup,
   WatchlistItem,
 } from "../types/market";
 
@@ -79,13 +87,34 @@ export const api = {
       "/api/cache/status"
     ),
   getWatchlist: () => request<WatchlistItem[]>("/api/watchlist"),
-  addWatchlist: (symbol: string, name = "", category = "自选") =>
+  addWatchlist: (symbol: string, name = "", category = "自选", group_id = "default") =>
     request<WatchlistItem>("/api/watchlist", {
       method: "POST",
-      body: JSON.stringify({ symbol, name, category }),
+      body: JSON.stringify({ symbol, name, category, group_id }),
+    }),
+  patchWatchlistItem: (
+    symbol: string,
+    payload: { group_id?: string; flag_color?: WatchlistFlagColor | null }
+  ) =>
+    request<WatchlistItem>(`/api/watchlist/${encodeURIComponent(symbol)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
     }),
   deleteWatchlist: (symbol: string) =>
     request<{ deleted: string }>(`/api/watchlist/${encodeURIComponent(symbol)}`, { method: "DELETE" }),
+  listWatchlistGroups: () => request<WatchlistGroup[]>("/api/watchlist/groups"),
+  createWatchlistGroup: (name: string) =>
+    request<WatchlistGroup>("/api/watchlist/groups", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  updateWatchlistGroup: (id: string, name: string) =>
+    request<WatchlistGroup>(`/api/watchlist/groups/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ name }),
+    }),
+  deleteWatchlistGroup: (id: string) =>
+    request<{ deleted: string }>(`/api/watchlist/groups/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   getDrawings: (symbol: string, layoutId = "default") =>
     request<DrawingObject[]>(
@@ -285,6 +314,67 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ symbol, price }),
     }),
+
+  listNotes: (symbol?: string, q?: string) => {
+    const params = new URLSearchParams();
+    if (symbol) params.set("symbol", symbol);
+    if (q) params.set("q", q);
+    const qs = params.toString();
+    return request<SymbolNote[]>(`/api/notes${qs ? `?${qs}` : ""}`);
+  },
+  createNote: (symbol: string, title: string, content: string) =>
+    request<SymbolNote>("/api/notes", {
+      method: "POST",
+      body: JSON.stringify({ symbol, title, content }),
+    }),
+  updateNote: (id: string, payload: { title?: string; content?: string }) =>
+    request<SymbolNote>(`/api/notes/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteNote: (id: string) =>
+    request<{ deleted: string }>(`/api/notes/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  getMarketScreener: (params: {
+    pool?: "sp_core" | "watchlist" | "all";
+    sort?: string;
+    order?: "asc" | "desc";
+    q?: string;
+    sector?: string;
+    rsi_filter?: "all" | "overbought" | "oversold";
+  }) => {
+    const sp = new URLSearchParams();
+    if (params.pool) sp.set("pool", params.pool);
+    if (params.sort) sp.set("sort", params.sort);
+    if (params.order) sp.set("order", params.order);
+    if (params.q) sp.set("q", params.q);
+    if (params.sector) sp.set("sector", params.sector);
+    if (params.rsi_filter) sp.set("rsi_filter", params.rsi_filter);
+    return request<ScreenerResponse>(`/api/market/screener?${sp.toString()}`);
+  },
+  getMarketCalendar: (scope: "watchlist" | "core" = "watchlist") =>
+    request<CalendarResponse>(`/api/market/calendar?scope=${encodeURIComponent(scope)}`),
+  getMarketNews: (scope: "watchlist" | "symbol" = "watchlist", symbol = "AAPL") =>
+    request<AggregatedNewsResponse>(
+      `/api/market/news?scope=${encodeURIComponent(scope)}&symbol=${encodeURIComponent(symbol)}`
+    ),
+  getMarketHeatmap: (preset = "sp_core", groupId = "all") =>
+    request<HeatmapResponse>(
+      `/api/market/heatmap?preset=${encodeURIComponent(preset)}&group_id=${encodeURIComponent(groupId)}`
+    ),
+  listHeatmapPresets: () => request<HeatmapPreset[]>("/api/heatmaps"),
+  createHeatmapPreset: (name: string, symbols: string[]) =>
+    request<HeatmapPreset>("/api/heatmaps", {
+      method: "POST",
+      body: JSON.stringify({ name, symbols }),
+    }),
+  updateHeatmapPreset: (id: string, payload: { name?: string; symbols?: string[] }) =>
+    request<HeatmapPreset>(`/api/heatmaps/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteHeatmapPreset: (id: string) =>
+    request<{ deleted: string }>(`/api/heatmaps/${encodeURIComponent(id)}`, { method: "DELETE" }),
 };
 
 export function createQuoteSocket(

@@ -161,6 +161,31 @@ CREATE TABLE IF NOT EXISTS paper_orders (
     created_at INTEGER NOT NULL,
     filled_at INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS watchlist_groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS symbol_notes (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_symbol_notes_symbol ON symbol_notes(symbol, updated_at);
+
+CREATE TABLE IF NOT EXISTS heatmap_presets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'custom',
+    symbols_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
 """
 
 DEFAULT_INDICATOR_TEMPLATES = [
@@ -214,6 +239,15 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         if col_name not in cols:
             conn.execute(f"ALTER TABLE scripts ADD COLUMN {col_name} {col_def}")
 
+    wl_cols = {row["name"] for row in conn.execute("PRAGMA table_info(watchlist)").fetchall()}
+    wl_migrations = [
+        ("group_id", "TEXT NOT NULL DEFAULT 'default'"),
+        ("flag_color", "TEXT"),
+    ]
+    for col_name, col_def in wl_migrations:
+        if col_name not in wl_cols:
+            conn.execute(f"ALTER TABLE watchlist ADD COLUMN {col_name} {col_def}")
+
 
 def init_db(db_path: str | None = None) -> None:
     """初始化表结构并写入默认自选列表（仅在 watchlist 为空时）。"""
@@ -231,6 +265,13 @@ def init_db(db_path: str | None = None) -> None:
                 ],
             )
         now_ts = int(time.time())
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO watchlist_groups (id, name, sort_order, created_at)
+            VALUES ('default', '默认自选', 0, ?)
+            """,
+            (now_ts,),
+        )
         conn.execute(
             """
             INSERT OR IGNORE INTO paper_accounts (id, name, initial_cash, cash, updated_at)

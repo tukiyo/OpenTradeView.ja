@@ -46,22 +46,49 @@ class SearchResultModel(BaseModel):
     market_type: str = "us_equity"
 
 
+FlagColor = Literal["red", "orange", "green", "blue"]
+
+
 class WatchlistItemModel(BaseModel):
     symbol: str
     name: str
     category: str = "美股/ETF"
     sort_order: int = 0
     added_at: int = 0
+    group_id: str = "default"
+    flag_color: FlagColor | None = None
 
 
 class WatchlistCreateRequest(BaseModel):
     symbol: str = Field(..., min_length=1, max_length=32)
     name: str = Field(default="", max_length=120)
     category: str = Field(default="自选", max_length=40)
+    group_id: str = Field(default="default", max_length=40)
+    flag_color: FlagColor | None = None
+
+
+class WatchlistUpdateRequest(BaseModel):
+    group_id: str | None = Field(default=None, max_length=40)
+    flag_color: FlagColor | Literal[""] | None = None
 
 
 class WatchlistReorderRequest(BaseModel):
     symbols: list[str]
+
+
+class WatchlistGroupModel(BaseModel):
+    id: str
+    name: str
+    sort_order: int = 0
+    created_at: int = 0
+
+
+class WatchlistGroupCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=40)
+
+
+class WatchlistGroupUpdateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=40)
 
 
 class DrawingModel(BaseModel):
@@ -471,3 +498,130 @@ class PaperAccountSnapshot(BaseModel):
     positions: list[PaperPositionModel]
     orders: list[PaperOrderModel]
     triggered_events: list[str] = Field(default_factory=list)
+
+
+# ==================== M9: 复盘笔记、市场全景与大盘云图模型 ====================
+
+
+class SymbolNoteModel(BaseModel):
+    id: str
+    symbol: str
+    title: str
+    content: str
+    created_at: int
+    updated_at: int
+
+
+class SymbolNoteCreateRequest(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=32)
+    title: str = Field(..., min_length=1, max_length=120)
+    content: str = Field(default="", max_length=20000)
+
+
+class SymbolNoteUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    content: str | None = Field(default=None, max_length=20000)
+
+
+class HeatmapPresetModel(BaseModel):
+    id: str
+    name: str
+    kind: str = "custom"
+    symbols: list[str]
+    updated_at: int
+
+
+class HeatmapPresetCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    symbols: list[str] = Field(default_factory=list, max_length=200)
+
+
+class HeatmapPresetUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    symbols: list[str] | None = Field(default=None, max_length=200)
+
+
+class HeatmapItemModel(BaseModel):
+    symbol: str
+    name: str
+    sector: str
+    price: float | None = None
+    prev_close: float | None = None
+    change_percent: float = 0.0
+    volume: float = 0.0
+    dollar_volume: float = 0.0
+    market_cap: float = 0.0
+
+
+class HeatmapSectorModel(BaseModel):
+    name: str
+    total_market_cap: float
+    total_dollar_volume: float
+    avg_change_percent: float
+    items: list[HeatmapItemModel]
+
+
+class HeatmapResponse(BaseModel):
+    preset_id: str
+    preset_name: str
+    kind: str
+    updated_at: int
+    total_items: int
+    sectors: list[HeatmapSectorModel]
+
+
+class ScreenerRowModel(BaseModel):
+    symbol: str
+    name: str
+    sector: str
+    price: float | None = None
+    change_percent: float | None = None
+    amplitude_pct: float | None = None
+    volume: float | None = None
+    dollar_volume: float | None = None
+    market_cap: float | None = None
+    pe_ratio: float | None = None
+    rsi14: float | None = None
+
+
+class ScreenerResponse(BaseModel):
+    pool: str
+    updated_at: int
+    items: list[ScreenerRowModel]
+
+
+class CalendarEventItemModel(BaseModel):
+    symbol: str
+    name: str
+    ts: int
+    date: str
+    event_type: Literal["E", "D", "S"]
+    title: str
+    detail: str = ""
+    value: float | None = None
+
+
+class CalendarDayGroupModel(BaseModel):
+    date: str
+    events: list[CalendarEventItemModel]
+
+
+class CalendarResponse(BaseModel):
+    scope: str
+    updated_at: int
+    days: list[CalendarDayGroupModel]
+
+
+class AggregatedNewsItemModel(BaseModel):
+    symbol: str
+    title: str
+    publisher: str = ""
+    link: str = ""
+    published_at: int = 0
+    summary: str = ""
+
+
+class AggregatedNewsResponse(BaseModel):
+    scope: str
+    updated_at: int
+    items: list[AggregatedNewsItemModel]

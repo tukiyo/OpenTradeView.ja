@@ -1,9 +1,42 @@
-import { BarChart3, Eye, EyeOff, Info, Layers, List, Lock, Plus, Trash2, Unlock, X } from "lucide-react";
-import { useMemo } from "react";
+import {
+  Check,
+  Edit2,
+  Eye,
+  EyeOff,
+  Flag,
+  FolderPlus,
+  Info,
+  Lock,
+  Maximize2,
+  PanelRightClose,
+  Plus,
+  Trash2,
+  Unlock,
+  X,
+} from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import { useActivePane, useAppStore } from "../store/useAppStore";
+import type { WatchlistFlagColor } from "../types/market";
 import { DRAWING_TOOL_LABELS } from "../utils/drawingMath";
 import { formatPrice, formatVolume } from "../utils/time";
+import { DataWindowPanel } from "./DataWindowPanel";
+import { EarningsCalendarPanel } from "./EarningsCalendarPanel";
 import { FundamentalsPanel } from "./FundamentalsPanel";
+import { MarketHeatmapView } from "./MarketHeatmapView";
+import { MarketNewsPanel } from "./MarketNewsPanel";
+import { MarketScreenerPanel } from "./MarketScreenerPanel";
+import { RightAlertsDrawer } from "./RightAlertsDrawer";
+import { RIGHT_RAIL_ITEMS, RightIconRail } from "./RightIconRail";
+import { SymbolNotesPanel } from "./SymbolNotesPanel";
+
+const FLAG_ORDER: Array<WatchlistFlagColor | null> = [null, "red", "orange", "green", "blue"];
+
+const FLAG_META: Record<WatchlistFlagColor, { label: string; color: string }> = {
+  red: { label: "红", color: "#ef4444" },
+  orange: { label: "橙", color: "#f97316" },
+  green: { label: "绿", color: "#22c55e" },
+  blue: { label: "蓝", color: "#3b82f6" },
+};
 
 export function RightWatchlistPanel({
   embedded = false,
@@ -15,15 +48,28 @@ export function RightWatchlistPanel({
   const pane = useActivePane();
   const {
     watchlist,
+    watchlistGroups,
+    activeWatchlistGroupId,
+    activeFlagFilter,
     quotes,
     summary,
     colorScheme,
     rightPanelTab,
+    rightDrawerOpen,
+    rightDrawerWidth,
     selectedDrawingId,
-    setRightPanelTab,
+    setRightDrawerOpen,
+    setRightDrawerWidth,
+    setHeatmapFullscreen,
     setSymbol,
     setSearchModalOpen,
     removeFromWatchlist,
+    createWatchlistGroup,
+    renameWatchlistGroup,
+    deleteWatchlistGroup,
+    patchWatchlistItem,
+    setActiveWatchlistGroupId,
+    setActiveFlagFilter,
     setSelectedDrawingId,
     updateDrawing,
     deleteDrawing,
@@ -36,15 +82,29 @@ export function RightWatchlistPanel({
   const upColor = colorScheme === "intl" ? "text-[#26a69a]" : "text-[#ef5350]";
   const downColor = colorScheme === "intl" ? "text-[#ef5350]" : "text-[#26a69a]";
 
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [groupDraftName, setGroupDraftName] = useState("");
+  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  const draggingRef = useRef(false);
+
+  const filteredWatchlist = useMemo(() => {
+    return watchlist.filter((item) => {
+      const grp = item.group_id || "default";
+      if (activeWatchlistGroupId !== "all" && grp !== activeWatchlistGroupId) return false;
+      if (activeFlagFilter !== "all" && item.flag_color !== activeFlagFilter) return false;
+      return true;
+    });
+  }, [watchlist, activeWatchlistGroupId, activeFlagFilter]);
+
   const grouped = useMemo(() => {
-    const map = new Map<string, typeof watchlist>();
-    for (const item of watchlist) {
+    const map = new Map<string, typeof filteredWatchlist>();
+    for (const item of filteredWatchlist) {
       const group = map.get(item.category) ?? [];
       group.push(item);
       map.set(item.category, group);
     }
     return Array.from(map.entries());
-  }, [watchlist]);
+  }, [filteredWatchlist]);
 
   const formatMarketCap = (val: number | null | undefined) => {
     if (!val) return "--";
@@ -54,134 +114,49 @@ export function RightWatchlistPanel({
     return String(val);
   };
 
-  const WrapperTag = embedded ? "div" : "aside";
-  const wrapperClass = embedded
-    ? "flex-1 min-h-0 w-full flex flex-col bg-[var(--tv-panel)] overflow-hidden"
-    : "hidden lg:flex w-72 shrink-0 flex-col border-l border-[var(--tv-border)] bg-[var(--tv-panel)] overflow-hidden";
+  const handleCycleFlag = (sym: string, cur: WatchlistFlagColor | null | undefined) => {
+    const idx = FLAG_ORDER.indexOf(cur ?? null);
+    const next = FLAG_ORDER[(idx + 1) % FLAG_ORDER.length];
+    void patchWatchlistItem(sym, { flag_color: next });
+  };
 
-  return (
-    <WrapperTag className={wrapperClass}>
-      {/* 顶部三页签：自选列表 | 财务事件 | 对象树 */}
-      <div className="h-9 px-2 flex items-center justify-between border-b border-[var(--tv-border)] shrink-0">
-        <div className="flex items-center gap-0.5">
-          <button
-            onClick={() => setRightPanelTab("watchlist")}
-            className={`flex items-center gap-1 px-1.5 py-1 rounded text-xs cursor-pointer transition ${
-              rightPanelTab === "watchlist"
-                ? "bg-[var(--tv-panel-hover)] text-[var(--tv-text)] font-semibold"
-                : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)]"
-            }`}
-          >
-            <List className="w-3.5 h-3.5" />
-            <span>自选</span>
-          </button>
-          <button
-            onClick={() => setRightPanelTab("fundamentals")}
-            className={`flex items-center gap-1 px-1.5 py-1 rounded text-xs cursor-pointer transition ${
-              rightPanelTab === "fundamentals"
-                ? "bg-[var(--tv-panel-hover)] text-[var(--tv-text)] font-semibold"
-                : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)]"
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5" />
-            <span>财报</span>
-          </button>
-          <button
-            onClick={() => setRightPanelTab("objects")}
-            className={`flex items-center gap-1 px-1.5 py-1 rounded text-xs cursor-pointer transition ${
-              rightPanelTab === "objects"
-                ? "bg-[var(--tv-panel-hover)] text-[var(--tv-text)] font-semibold"
-                : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)]"
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>对象 ({drawings.length})</span>
-          </button>
-        </div>
+  const handleStartResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (embedded) return;
+    e.preventDefault();
+    draggingRef.current = true;
+    const startX = e.clientX;
+    const startW = rightDrawerWidth;
+    const onMove = (ev: PointerEvent) => {
+      if (!draggingRef.current) return;
+      const delta = startX - ev.clientX;
+      setRightDrawerWidth(startW + delta);
+    };
+    const onUp = () => {
+      draggingRef.current = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
-        {rightPanelTab === "watchlist" && (
-          <button
-            onClick={() => setSearchModalOpen(true)}
-            className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"
-            title="添加新标的到自选列表"
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </div>
+  const activeRailMeta = RIGHT_RAIL_ITEMS.find((i) => i.id === rightPanelTab);
 
-      {rightPanelTab === "watchlist" ? (
-        <div className="flex-1 overflow-y-auto divide-y divide-[var(--tv-border)]/40">
-          {grouped.map(([category, items]) => (
-            <div key={category} className="py-1">
-              <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--tv-text-muted)]">
-                {category}
-              </div>
-              {items.map((item) => {
-                const q = quotes[item.symbol];
-                const isSelected = item.symbol === symbol;
-                const pct = q?.change_percent ?? null;
-                const isUp = (pct ?? 0) >= 0;
+  const renderDrawerBody = () => {
+    if (rightPanelTab === "data_window") return <DataWindowPanel />;
+    if (rightPanelTab === "alerts") return <RightAlertsDrawer onSelectSymbol={onSelectSymbol} />;
+    if (rightPanelTab === "news") return <MarketNewsPanel onSelectSymbol={onSelectSymbol} />;
+    if (rightPanelTab === "calendar") return <EarningsCalendarPanel onSelectSymbol={onSelectSymbol} />;
+    if (rightPanelTab === "screener") return <MarketScreenerPanel onSelectSymbol={onSelectSymbol} />;
+    if (rightPanelTab === "notes") return <SymbolNotesPanel onSelectSymbol={onSelectSymbol} />;
+    if (rightPanelTab === "heatmap") {
+      return <MarketHeatmapView mode={embedded ? "mobile" : "drawer"} onSelectSymbol={onSelectSymbol} />;
+    }
+    if (rightPanelTab === "fundamentals") return <FundamentalsPanel />;
 
-                return (
-                  <div
-                    key={item.symbol}
-                    onClick={() => {
-                      setSymbol(item.symbol);
-                      onSelectSymbol?.();
-                    }}
-                    className={`group px-3 py-2 lg:py-1.5 flex items-center justify-between cursor-pointer transition ${
-                      isSelected
-                        ? "bg-[#2962ff24] border-l-2 border-[var(--tv-accent)]"
-                        : "hover:bg-[var(--tv-panel-hover)]"
-                    }`}
-                  >
-                    <div className="min-w-0 pr-2">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-semibold text-[var(--tv-text)] truncate">{item.symbol}</span>
-                        {q?.session_label && (
-                          <span className="text-[9px] px-1 rounded bg-[var(--tv-bg)] text-[var(--tv-text-muted)] border border-[var(--tv-border)]">
-                            {q.session_label}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] text-[var(--tv-text-muted)] truncate">{item.name}</div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <div className="text-right">
-                        <div className="text-xs font-mono text-[var(--tv-text)]">{formatPrice(q?.price)}</div>
-                        <div
-                          className={`text-[10px] font-mono ${
-                            pct === null ? "text-[var(--tv-text-muted)]" : isUp ? upColor : downColor
-                          }`}
-                        >
-                          {pct === null ? "--" : `${isUp ? "+" : ""}${pct.toFixed(2)}%`}
-                        </div>
-                      </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void removeFromWatchlist(item.symbol);
-                        }}
-                        aria-label={`将 ${item.symbol} 移出自选`}
-                        className="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 p-1 lg:p-0.5 rounded hover:bg-[var(--tv-bg)] text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer transition"
-                        title="移出自选"
-                      >
-                        <X className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      ) : rightPanelTab === "fundamentals" ? (
-        <FundamentalsPanel />
-      ) : (
+    if (rightPanelTab === "objects") {
+      return (
         <div className="flex-1 overflow-y-auto p-2 space-y-3">
-          {/* 画线对象分组 */}
           <div>
             <div className="flex items-center justify-between px-1 pb-1.5">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--tv-text-muted)]">
@@ -264,7 +239,6 @@ export function RightWatchlistPanel({
             )}
           </div>
 
-          {/* 当前分屏指标分组 */}
           <div>
             <div className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--tv-text-muted)]">
               技术指标 ({indicators.length})
@@ -275,7 +249,11 @@ export function RightWatchlistPanel({
                   key={ind.id}
                   className="px-2 py-1.5 rounded flex items-center justify-between text-xs hover:bg-[var(--tv-panel-hover)]"
                 >
-                  <span className={`truncate ${ind.visible ? "text-[var(--tv-text)]" : "text-[var(--tv-text-muted)] line-through"}`}>
+                  <span
+                    className={`truncate ${
+                      ind.visible ? "text-[var(--tv-text)]" : "text-[var(--tv-text-muted)] line-through"
+                    }`}
+                  >
                     {ind.name}
                   </span>
                   <div className="flex items-center gap-0.5 shrink-0">
@@ -299,43 +277,387 @@ export function RightWatchlistPanel({
             </div>
           </div>
         </div>
-      )}
+      );
+    }
 
-      {/* 底部标的基本面摘要卡片 */}
-      <div className="border-t border-[var(--tv-border)] p-3 bg-[var(--tv-bg)]/40 shrink-0">
-        <div className="flex items-center justify-between mb-2">
-          <div className="flex items-center gap-1 text-xs font-semibold text-[var(--tv-text)]">
-            <Info className="w-3.5 h-3.5 text-[var(--tv-accent)]" />
-            <span>{summary?.symbol ?? symbol}</span>
+    // 默认：多分组 + 四色旗标自选列表
+    const selectedCustomGroup = watchlistGroups.find(
+      (g) => g.id === activeWatchlistGroupId && g.id !== "default"
+    );
+
+    return (
+      <div className="flex-1 flex flex-col min-h-0">
+        {/* 自选分组切换栏 & 新建分组 */}
+        <div className="px-2 py-1.5 border-b border-[var(--tv-border)]/70 space-y-1.5 shrink-0 text-[11px]">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            <button
+              onClick={() => setActiveWatchlistGroupId("all")}
+              className={`px-2 py-0.5 rounded shrink-0 cursor-pointer transition ${
+                activeWatchlistGroupId === "all"
+                  ? "bg-[var(--tv-accent)] text-white font-medium"
+                  : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] bg-[var(--tv-bg)]/60"
+              }`}
+            >
+              全部 ({watchlist.length})
+            </button>
+            {watchlistGroups.map((g) => (
+              <button
+                key={g.id}
+                onClick={() => setActiveWatchlistGroupId(g.id)}
+                className={`px-2 py-0.5 rounded shrink-0 cursor-pointer transition ${
+                  activeWatchlistGroupId === g.id
+                    ? "bg-[var(--tv-accent)] text-white font-medium"
+                    : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] bg-[var(--tv-bg)]/60"
+                }`}
+              >
+                {g.name}
+              </button>
+            ))}
+            <button
+              onClick={() => {
+                setRenamingGroupId(null);
+                setCreatingGroup((v) => !v);
+                setGroupDraftName("");
+              }}
+              className="p-1 rounded border border-[var(--tv-border)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] shrink-0 cursor-pointer"
+              title="新建自选分组"
+              aria-label="新建自选分组"
+            >
+              <FolderPlus className="w-3 h-3" />
+            </button>
           </div>
-          <span className="text-[10px] text-[var(--tv-text-muted)]">{summary?.exchange || "--"}</span>
-        </div>
-        <div className="text-[11px] text-[var(--tv-text-muted)] truncate mb-2">{summary?.name || "加载概况中..."}</div>
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
-          <div className="flex justify-between">
-            <span className="text-[var(--tv-text-muted)]">市值</span>
-            <span className="font-mono text-[var(--tv-text)]">{formatMarketCap(summary?.market_cap)}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-[var(--tv-text-muted)]">PE</span>
-            <span className="font-mono text-[var(--tv-text)]">
-              {summary?.pe_ratio ? summary.pe_ratio.toFixed(2) : "--"}
+
+          {selectedCustomGroup && !renamingGroupId && (
+            <div className="flex items-center justify-between text-[10px] text-[var(--tv-text-muted)] px-0.5">
+              <span>当前分组：{selectedCustomGroup.name}</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    setCreatingGroup(false);
+                    setRenamingGroupId(selectedCustomGroup.id);
+                    setGroupDraftName(selectedCustomGroup.name);
+                  }}
+                  className="hover:text-[var(--tv-text)] flex items-center gap-0.5 cursor-pointer"
+                >
+                  <Edit2 className="w-2.5 h-2.5" /> 重命名
+                </button>
+                <button
+                  onClick={() => void deleteWatchlistGroup(selectedCustomGroup.id)}
+                  className="hover:text-[#ef5350] flex items-center gap-0.5 cursor-pointer"
+                >
+                  <Trash2 className="w-2.5 h-2.5" /> 删除分组
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(creatingGroup || renamingGroupId) && (
+            <div className="flex items-center gap-1">
+              <input
+                value={groupDraftName}
+                onChange={(e) => setGroupDraftName(e.target.value)}
+                placeholder={renamingGroupId ? "新分组名称..." : "新建分组名称（如 AI核心）..."}
+                className="flex-1 px-2 py-1 rounded border border-[var(--tv-border)] bg-[var(--tv-bg)] text-[var(--tv-text)] outline-none focus:border-[var(--tv-accent)]"
+              />
+              <button
+                onClick={() => {
+                  const clean = groupDraftName.trim();
+                  if (!clean) return;
+                  if (renamingGroupId) {
+                    void renameWatchlistGroup(renamingGroupId, clean);
+                    setRenamingGroupId(null);
+                  } else {
+                    void createWatchlistGroup(clean);
+                    setCreatingGroup(false);
+                  }
+                  setGroupDraftName("");
+                }}
+                className="p-1 rounded bg-[var(--tv-accent)] text-white cursor-pointer"
+                title="确认"
+              >
+                <Check className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => {
+                  setCreatingGroup(false);
+                  setRenamingGroupId(null);
+                }}
+                className="p-1 rounded border border-[var(--tv-border)] text-[var(--tv-text-muted)] cursor-pointer"
+                title="取消"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* 四色旗标筛选 */}
+          <div className="flex items-center justify-between gap-1 pt-0.5">
+            <span className="flex items-center gap-1 text-[10px] text-[var(--tv-text-muted)]">
+              <Flag className="w-3 h-3" /> 旗标:
             </span>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setActiveFlagFilter("all")}
+                className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
+                  activeFlagFilter === "all"
+                    ? "bg-[var(--tv-panel-hover)] text-[var(--tv-text)] font-semibold"
+                    : "text-[var(--tv-text-muted)]"
+                }`}
+              >
+                全色
+              </button>
+              {(["red", "orange", "green", "blue"] as const).map((fc) => (
+                <button
+                  key={fc}
+                  onClick={() => setActiveFlagFilter(activeFlagFilter === fc ? "all" : fc)}
+                  title={`筛选${FLAG_META[fc].label}旗标的`}
+                  aria-label={`筛选${FLAG_META[fc].label}旗标`}
+                  className={`w-4 h-4 rounded-full flex items-center justify-center cursor-pointer transition ${
+                    activeFlagFilter === fc ? "ring-2 ring-white scale-110" : "opacity-75 hover:opacity-100"
+                  }`}
+                >
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: FLAG_META[fc].color }} />
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="flex justify-between">
-            <span className="text-[var(--tv-text-muted)]">52W高</span>
-            <span className="font-mono text-[var(--tv-text)]">{formatPrice(summary?.year_high)}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-[var(--tv-text-muted)]">52W低</span>
-            <span className="font-mono text-[var(--tv-text)]">{formatPrice(summary?.year_low)}</span>
-          </div>
-          <div className="flex justify-between col-span-2">
-            <span className="text-[var(--tv-text-muted)]">日均成交量</span>
-            <span className="font-mono text-[var(--tv-text)]">{formatVolume(summary?.avg_volume)}</span>
-          </div>
+        </div>
+
+        {/* 自选列表主体 */}
+        <div className="flex-1 overflow-y-auto divide-y divide-[var(--tv-border)]/40">
+          {grouped.length === 0 ? (
+            <div className="p-5 text-center text-[11px] text-[var(--tv-text-muted)]">
+              当前分组或旗标筛选下暂无自选标的
+            </div>
+          ) : (
+            grouped.map(([category, items]) => (
+              <div key={category} className="py-1">
+                <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--tv-text-muted)]">
+                  {category}
+                </div>
+                {items.map((item) => {
+                  const q = quotes[item.symbol];
+                  const isSelected = item.symbol === symbol;
+                  const pct = q?.change_percent ?? null;
+                  const isUp = (pct ?? 0) >= 0;
+                  const flagInfo = item.flag_color ? FLAG_META[item.flag_color] : null;
+
+                  return (
+                    <div
+                      key={item.symbol}
+                      onClick={() => {
+                        setSymbol(item.symbol);
+                        onSelectSymbol?.();
+                      }}
+                      className={`group px-2.5 py-2 lg:py-1.5 flex items-center justify-between cursor-pointer transition ${
+                        isSelected
+                          ? "bg-[#2962ff24] border-l-2 border-[var(--tv-accent)]"
+                          : "hover:bg-[var(--tv-panel-hover)]"
+                      }`}
+                    >
+                      <div className="min-w-0 flex items-center gap-1.5 pr-1.5">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCycleFlag(item.symbol, item.flag_color);
+                          }}
+                          aria-label={`切换 ${item.symbol} 旗标颜色`}
+                          title="点击循环切换红/橙/绿/蓝旗标"
+                          className="w-4 h-4 rounded flex items-center justify-center shrink-0 hover:bg-[var(--tv-bg)] cursor-pointer"
+                        >
+                          <span
+                            className={`w-2.5 h-2.5 rounded-full border ${
+                              flagInfo ? "border-transparent" : "border-[var(--tv-text-muted)]/40"
+                            }`}
+                            style={{ backgroundColor: flagInfo ? flagInfo.color : "transparent" }}
+                          />
+                        </button>
+
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1">
+                            <span className="text-xs font-semibold text-[var(--tv-text)] truncate">{item.symbol}</span>
+                            {q?.session_label && (
+                              <span className="text-[9px] px-1 rounded bg-[var(--tv-bg)] text-[var(--tv-text-muted)] border border-[var(--tv-border)]">
+                                {q.session_label}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-[var(--tv-text-muted)] truncate">{item.name}</div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        {watchlistGroups.length > 1 && (
+                          <select
+                            value={item.group_id || "default"}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              void patchWatchlistItem(item.symbol, { group_id: e.target.value });
+                            }}
+                            aria-label={`更改 ${item.symbol} 所属分组`}
+                            title="移动至分组"
+                            className="hidden group-hover:block max-w-[66px] px-1 py-0.5 rounded border border-[var(--tv-border)] bg-[var(--tv-bg)] text-[9px] text-[var(--tv-text-muted)] cursor-pointer"
+                          >
+                            {watchlistGroups.map((g) => (
+                              <option key={g.id} value={g.id}>
+                                {g.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <div className="text-right">
+                          <div className="text-xs font-mono text-[var(--tv-text)]">{formatPrice(q?.price)}</div>
+                          <div
+                            className={`text-[10px] font-mono ${
+                              pct === null ? "text-[var(--tv-text-muted)]" : isUp ? upColor : downColor
+                            }`}
+                          >
+                            {pct === null ? "--" : `${isUp ? "+" : ""}${pct.toFixed(2)}%`}
+                          </div>
+                        </div>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void removeFromWatchlist(item.symbol);
+                          }}
+                          aria-label={`将 ${item.symbol} 移出自选`}
+                          className="opacity-100 lg:opacity-0 lg:group-hover:opacity-100 p-1 lg:p-0.5 rounded hover:bg-[var(--tv-bg)] text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer transition"
+                          title="移出自选"
+                        >
+                          <X className="w-3.5 h-3.5 lg:w-3 lg:h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ))
+          )}
         </div>
       </div>
-    </WrapperTag>
+    );
+  };
+
+  if (embedded) {
+    return (
+      <div className="flex-1 min-h-0 w-full flex flex-col bg-[var(--tv-panel)] overflow-hidden">
+        {rightPanelTab === "watchlist" && (
+          <div className="px-3 py-1.5 border-b border-[var(--tv-border)] flex items-center justify-between text-xs shrink-0">
+            <span className="text-[var(--tv-text-muted)]">自选分组与四色旗标</span>
+            <button
+              onClick={() => setSearchModalOpen(true)}
+              className="flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--tv-accent)] text-white cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> 添加标的
+            </button>
+          </div>
+        )}
+        {renderDrawerBody()}
+      </div>
+    );
+  }
+
+  return (
+    <div className="hidden lg:flex shrink-0 h-full overflow-hidden">
+      {rightDrawerOpen && (
+        <aside
+          style={{ width: rightDrawerWidth }}
+          className="relative flex flex-col border-l border-[var(--tv-border)] bg-[var(--tv-panel)] overflow-hidden"
+          data-testid="right-drawer-panel"
+        >
+          {/* 左侧拖拽改宽手柄 */}
+          <div
+            onPointerDown={handleStartResize}
+            title="左右拖拽调整右侧抽屉宽度"
+            className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-[var(--tv-accent)]/60 z-30"
+          />
+
+          {/* 抽屉头部标题栏 */}
+          <div className="h-9 px-2.5 flex items-center justify-between border-b border-[var(--tv-border)] shrink-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {activeRailMeta && <activeRailMeta.icon className="w-3.5 h-3.5 text-[var(--tv-accent)] shrink-0" />}
+              <span className="text-xs font-semibold text-[var(--tv-text)] truncate">
+                {activeRailMeta?.label ?? "自选"}
+                {rightPanelTab === "objects" ? ` (${drawings.length})` : ""}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-0.5 shrink-0">
+              {rightPanelTab === "watchlist" && (
+                <button
+                  onClick={() => setSearchModalOpen(true)}
+                  className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"
+                  title="添加新标的到自选列表"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {rightPanelTab === "heatmap" && (
+                <button
+                  onClick={() => setHeatmapFullscreen(true)}
+                  className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"
+                  title="全屏查看大盘云图"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                onClick={() => setRightDrawerOpen(false)}
+                className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"
+                title="折叠右侧抽屉"
+              >
+                <PanelRightClose className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {renderDrawerBody()}
+
+          {/* 自选 / 财报 / 对象页签保留底部标的概况摘要卡片 */}
+          {(rightPanelTab === "watchlist" || rightPanelTab === "fundamentals" || rightPanelTab === "objects") && (
+            <div className="border-t border-[var(--tv-border)] p-3 bg-[var(--tv-bg)]/40 shrink-0">
+              <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center gap-1 text-xs font-semibold text-[var(--tv-text)]">
+                  <Info className="w-3.5 h-3.5 text-[var(--tv-accent)]" />
+                  <span>{summary?.symbol ?? symbol}</span>
+                </div>
+                <span className="text-[10px] text-[var(--tv-text-muted)]">{summary?.exchange || "--"}</span>
+              </div>
+              <div className="text-[11px] text-[var(--tv-text-muted)] truncate mb-1.5">
+                {summary?.name || "加载概况中..."}
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                <div className="flex justify-between">
+                  <span className="text-[var(--tv-text-muted)]">市值</span>
+                  <span className="font-mono text-[var(--tv-text)]">{formatMarketCap(summary?.market_cap)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[var(--tv-text-muted)]">PE</span>
+                  <span className="font-mono text-[var(--tv-text)]">
+                    {summary?.pe_ratio ? summary.pe_ratio.toFixed(2) : "--"}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[var(--tv-text-muted)]">52W高</span>
+                  <span className="font-mono text-[var(--tv-text)]">{formatPrice(summary?.year_high)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[var(--tv-text-muted)]">52W低</span>
+                  <span className="font-mono text-[var(--tv-text)]">{formatPrice(summary?.year_low)}</span>
+                </div>
+                <div className="flex justify-between col-span-2">
+                  <span className="text-[var(--tv-text-muted)]">日均成交量</span>
+                  <span className="font-mono text-[var(--tv-text)]">{formatVolume(summary?.avg_volume)}</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </aside>
+      )}
+
+      {/* 右侧常驻 42px 细图标栏 */}
+      <RightIconRail />
+    </div>
   );
 }

@@ -140,12 +140,23 @@ export interface SearchResult {
   market_type: string;
 }
 
+export type WatchlistFlagColor = "red" | "orange" | "green" | "blue";
+
 export interface WatchlistItem {
   symbol: string;
   name: string;
   category: string;
   sort_order: number;
   added_at: number;
+  group_id?: string;
+  flag_color?: WatchlistFlagColor | null;
+}
+
+export interface WatchlistGroup {
+  id: string;
+  name: string;
+  sort_order: number;
+  created_at: number;
 }
 
 export interface SymbolSummary {
@@ -677,4 +688,121 @@ export interface PaperAccountSnapshot {
   positions: PaperPosition[];
   orders: PaperOrder[];
   triggered_events: string[];
+}
+
+export type RightPanelTab =
+  | "watchlist"
+  | "data_window"
+  | "alerts"
+  | "news"
+  | "calendar"
+  | "screener"
+  | "notes"
+  | "heatmap"
+  | "fundamentals"
+  | "objects";
+
+export interface SymbolNote {
+  id: string;
+  symbol: string;
+  title: string;
+  content: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export type HeatmapWeightMode = "market_cap" | "dollar_volume" | "equal";
+
+export interface HeatmapPreset {
+  id: string;
+  name: string;
+  kind: string;
+  symbols: string[];
+  updated_at: number;
+}
+
+export interface HeatmapItem {
+  symbol: string;
+  name: string;
+  sector: string;
+  price: number | null;
+  prev_close: number | null;
+  change_percent: number;
+  volume: number;
+  dollar_volume: number;
+  market_cap: number;
+}
+
+export interface HeatmapSector {
+  name: string;
+  total_market_cap: number;
+  total_dollar_volume: number;
+  avg_change_percent: number;
+  items: HeatmapItem[];
+}
+
+export interface HeatmapResponse {
+  preset_id: string;
+  preset_name: string;
+  kind: string;
+  updated_at: number;
+  total_items: number;
+  sectors: HeatmapSector[];
+}
+
+export interface ScreenerRow {
+  symbol: string;
+  name: string;
+  sector: string;
+  price: number | null;
+  change_percent: number | null;
+  amplitude_pct: number | null;
+  volume: number | null;
+  dollar_volume: number | null;
+  market_cap: number | null;
+  pe_ratio: number | null;
+  rsi14: number | null;
+}
+
+export interface ScreenerResponse {
+  pool: string;
+  updated_at: number;
+  items: ScreenerRow[];
+}
+
+export interface CalendarEventItem {
+  symbol: string;
+  name: string;
+  ts: number;
+  date: string;
+  event_type: "E" | "D" | "S";
+  title: string;
+  detail: string;
+  value: number | null;
+}
+
+export interface CalendarDayGroup {
+  date: string;
+  events: CalendarEventItem[];
+}
+
+export interface CalendarResponse {
+  scope: string;
+  updated_at: number;
+  days: CalendarDayGroup[];
+}
+
+export interface AggregatedNewsItem {
+  symbol: string;
+  title: string;
+  publisher: string;
+  link: string;
+  published_at: number;
+  summary: string;
+}
+
+export interface AggregatedNewsResponse {
+  scope: string;
+  updated_at: number;
+  items: AggregatedNewsItem[];
 }

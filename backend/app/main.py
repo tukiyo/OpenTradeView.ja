@@ -12,10 +12,11 @@ from app.config import settings
 from app.db import init_db
 from app.providers.base import MarketDataProvider
 from app.providers.yahoo import YahooProvider
-from app.routers import alerts, backtest, drawings, layouts, market, paper, scripts, templates, watchlist, ws
+from app.routers import alerts, backtest, drawings, layouts, market, market_hub, notes, paper, scripts, templates, watchlist, ws
 from app.services.alert_engine import AlertEngine
 from app.services.archiver import BackgroundArchiver
 from app.services.bar_store import BarStoreService
+from app.services.market_hub import MarketHubService
 from app.services.streamer import QuoteStreamer
 
 PUBLIC_API_PATHS = {"/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
@@ -51,6 +52,7 @@ def create_app(
         db_path=effective_db_path,
         interval_sec=settings.openview_alert_interval_sec,
     )
+    market_hub_service = MarketHubService(provider=effective_provider, db_path=effective_db_path)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -72,6 +74,7 @@ def create_app(
     app.state.archiver = archiver
     app.state.streamer = streamer
     app.state.alert_engine = alert_engine
+    app.state.market_hub = market_hub_service
 
     origins = [o.strip() for o in settings.openview_cors_origins.split(",") if o.strip()]
     app.add_middleware(
@@ -104,6 +107,8 @@ def create_app(
     app.include_router(alerts.router)
     app.include_router(templates.router)
     app.include_router(paper.router)
+    app.include_router(notes.router)
+    app.include_router(market_hub.router)
     app.include_router(ws.router)
 
     # 若存在同目录构建的前端静态包则自动挂载（单容器部署模式）

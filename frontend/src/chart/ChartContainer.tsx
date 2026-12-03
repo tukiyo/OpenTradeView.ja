@@ -251,9 +251,18 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       const st = liveStateRef.current;
       if (param.time && typeof param.time === "number") {
         const found = st.barMap.get(param.time);
-        if (found) setHoverBar(found);
+        if (found) {
+          setHoverBar(found);
+          if (st.isPaneActive) {
+            useAppStore.getState().setActiveHoverTs(found.ts);
+          }
+        }
       } else if (st.bars.length > 0) {
-        setHoverBar(st.bars[st.bars.length - 1]);
+        const latest = st.bars[st.bars.length - 1];
+        setHoverBar(latest);
+        if (st.isPaneActive) {
+          useAppStore.getState().setActiveHoverTs(latest.ts);
+        }
       }
 
       // 仅由直接操作鼠标的分屏对外广播十字光标

@@ -11,6 +11,7 @@ import {
   FileCode2,
   Layers,
   LayoutGrid,
+  Map as MapIcon,
   Maximize,
   Minimize,
   Moon,
@@ -92,7 +93,9 @@ export function TopToolbar() {
     indicatorTemplates,
     bottomDrawerOpen,
     bottomTab,
+    heatmapFullscreen,
     setInterval,
+    setHeatmapFullscreen,
     toggleFavoriteInterval,
     setSessionMode,
     toggleSessionHighlight,
@@ -462,7 +465,7 @@ export function TopToolbar() {
               title="多图分屏与同步设置"
             >
               <LayoutGrid className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">{SPLIT_PRESETS.find((p) => p.mode === splitMode)?.label}</span>
+              <span className="hidden 2xl:inline">{SPLIT_PRESETS.find((p) => p.mode === splitMode)?.label}</span>
             </button>
 
             {openMenu === "split" && (
@@ -519,7 +522,7 @@ export function TopToolbar() {
               title={`当前布局：${layoutName}`}
             >
               <Bookmark className="w-3.5 h-3.5 text-[var(--tv-accent)]" />
-              <span className="max-w-[70px] truncate hidden xl:inline">{layoutName}</span>
+              <span className="max-w-[70px] truncate hidden 2xl:inline">{layoutName}</span>
             </button>
 
             {openMenu === "layout" && (
@@ -672,6 +675,19 @@ export function TopToolbar() {
           </div>
 
           <button
+            onClick={() => setHeatmapFullscreen(!heatmapFullscreen)}
+            className={`p-1.5 rounded cursor-pointer transition ${
+              heatmapFullscreen
+                ? "bg-[var(--tv-accent)] text-white"
+                : "hover:bg-[var(--tv-panel-hover)] text-[#26a69a]"
+            }`}
+            title="全屏大盘云图 (Market Heatmap)"
+            aria-label="大盘云图"
+          >
+            <MapIcon className="w-3.5 h-3.5" />
+          </button>
+
+          <button
             onClick={() => setBottomDrawer(!isPaperOpen, "paper")}
             className={`flex items-center gap-1 px-2 py-1 rounded border cursor-pointer transition whitespace-nowrap ${
               isPaperOpen
@@ -723,6 +739,18 @@ export function TopToolbar() {
           </button>
 
           <div className="flex items-center gap-0.5 shrink-0">
+            <button
+              onClick={() => {
+                useAppStore.getState().setRightPanelTab("heatmap");
+                useAppStore.getState().setMobileSheet("market");
+              }}
+              aria-label="大盘云图"
+              title="大盘云图"
+              className="touch-target w-8 h-9 flex items-center justify-center rounded hover:bg-[var(--tv-panel-hover)] text-[#26a69a] cursor-pointer"
+            >
+              <MapIcon className="w-4 h-4" />
+            </button>
+
             <button
               onClick={() => setIndicatorModalOpen(true)}
               aria-label="技术指标"

@@ -64,13 +64,20 @@ export function MobileBottomNav() {
 
   const isChartTabActive = mobileSheet === "none" && !bottomDrawerOpen;
   const isRightSheetOpen =
-    mobileSheet === "watchlist" || mobileSheet === "fundamentals" || mobileSheet === "objects";
+    mobileSheet === "watchlist" ||
+    mobileSheet === "market" ||
+    mobileSheet === "fundamentals" ||
+    mobileSheet === "objects";
   const isDrawingSheetOpen = mobileSheet === "drawing";
   const isQuantSheetOpen = bottomDrawerOpen;
 
+  const { rightPanelTab, setRightPanelTab } = useAppStore();
+
   const rightSheetTitle =
     mobileSheet === "watchlist"
-      ? "自选列表"
+      ? "自选列表与分组"
+      : mobileSheet === "market"
+      ? "市场全景与工具"
       : mobileSheet === "fundamentals"
       ? `${pane.symbol} 财报与基本面`
       : `对象树 (${pane.drawings.length})`;
@@ -100,6 +107,33 @@ export function MobileBottomNav() {
                 <X className="w-4 h-4" />
               </button>
             </div>
+            {mobileSheet === "market" && (
+              <div className="px-2 py-1.5 border-b border-[var(--tv-border)] flex items-center gap-1 overflow-x-auto no-scrollbar text-[11px] bg-[var(--tv-bg)]/50 shrink-0">
+                {[
+                  { id: "heatmap" as const, label: "大盘云图" },
+                  { id: "screener" as const, label: "筛选器" },
+                  { id: "data_window" as const, label: "数据窗口" },
+                  { id: "fundamentals" as const, label: "财报三表" },
+                  { id: "news" as const, label: "新闻流" },
+                  { id: "calendar" as const, label: "财报日历" },
+                  { id: "notes" as const, label: "复盘笔记" },
+                  { id: "alerts" as const, label: "警报" },
+                  { id: "objects" as const, label: `对象(${pane.drawings.length})` },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setRightPanelTab(tab.id)}
+                    className={`px-2.5 py-1 rounded shrink-0 cursor-pointer transition ${
+                      rightPanelTab === tab.id
+                        ? "bg-[var(--tv-accent)] text-white font-medium"
+                        : "text-[var(--tv-text-muted)] bg-[var(--tv-panel)] border border-[var(--tv-border)]"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
             <RightWatchlistPanel embedded onSelectSymbol={() => setMobileSheet("none")} />
           </div>
         </div>
@@ -319,7 +353,7 @@ export function MobileBottomNav() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-3 py-2 border-b border-[var(--tv-border)] bg-[var(--tv-panel)] flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-xs">
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-[11px]">
                 {[
                   { id: "pine" as const, icon: Code2, label: "Pine 脚本" },
                   { id: "backtest" as const, icon: FlaskConical, label: "策略回测" },
@@ -332,7 +366,7 @@ export function MobileBottomNav() {
                     <button
                       key={tab.id}
                       onClick={() => setBottomDrawer(true, tab.id)}
-                      className={`flex items-center gap-1 px-2.5 py-1.5 rounded shrink-0 cursor-pointer transition ${
+                      className={`flex items-center gap-1 px-2 py-1 rounded shrink-0 cursor-pointer transition ${
                         active
                           ? "bg-[var(--tv-accent)] text-white font-medium"
                           : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)]"
@@ -406,16 +440,20 @@ export function MobileBottomNav() {
 
         <button
           onClick={() =>
-            setMobileSheet(mobileSheet === "fundamentals" || mobileSheet === "objects" ? "none" : "fundamentals")
+            setMobileSheet(
+              mobileSheet === "market" || mobileSheet === "fundamentals" || mobileSheet === "objects"
+                ? "none"
+                : "market"
+            )
           }
           className={`h-12 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition ${
-            mobileSheet === "fundamentals" || mobileSheet === "objects"
+            mobileSheet === "market" || mobileSheet === "fundamentals" || mobileSheet === "objects"
               ? "text-[var(--tv-accent)] font-semibold"
               : "text-[var(--tv-text-muted)]"
           }`}
         >
           <BarChart3 className="w-4 h-4" />
-          <span>财报</span>
+          <span>市场</span>
         </button>
 
         <button

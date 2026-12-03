@@ -27,6 +27,7 @@ import type {
   DrawingStyle,
   DrawingTool,
   FundamentalsResponse,
+  HeatmapPreset,
   IndicatorConfig,
   IndicatorTemplateRecord,
   Interval,
@@ -38,6 +39,7 @@ import type {
   PaperAccountSnapshot,
   PersistableDrawingTool,
   Quote,
+  RightPanelTab,
   ScriptEngine,
   ScriptOverlayState,
   ScriptRecord,
@@ -48,12 +50,16 @@ import type {
   ThemeMode,
   TimezoneMode,
   VisibilityLayers,
+  WatchlistFlagColor,
+  WatchlistGroup,
   WatchlistItem,
 } from "../types/market";
 
 const FAVORITE_TOOLS_KEY = "openview_favorite_tools";
 const FAVORITE_INTERVALS_KEY = "openview_favorite_intervals";
 const CHART_SETTINGS_KEY = "openview_chart_settings";
+const RIGHT_DRAWER_OPEN_KEY = "openview_right_drawer_open";
+const RIGHT_DRAWER_WIDTH_KEY = "openview_right_drawer_width";
 const COMPARE_COLORS = ["#f59e0b", "#a855f7", "#06b6d4", "#ec4899", "#22c55e"];
 
 const DEFAULT_FAVORITE_INTERVALS: Interval[] = ["3m", "5m", "15m", "1h", "1d"];
@@ -91,6 +97,27 @@ function loadChartSettings(): ChartAppearanceSettings {
     // ignore
   }
   return DEFAULT_CHART_SETTINGS;
+}
+
+function loadRightDrawerOpen(): boolean {
+  try {
+    const raw = window.localStorage.getItem(RIGHT_DRAWER_OPEN_KEY);
+    if (raw !== null) return raw === "true";
+  } catch {
+    // ignore
+  }
+  return true;
+}
+
+function loadRightDrawerWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(RIGHT_DRAWER_WIDTH_KEY);
+    const num = raw ? Number(raw) : NaN;
+    if (Number.isFinite(num) && num >= 260 && num <= 520) return num;
+  } catch {
+    // ignore
+  }
+  return 304;
 }
 
 const paperEvalLastRun = new Map<string, number>();
@@ -224,7 +251,11 @@ interface AppState {
   drawingUndoStack: DrawingCommand[];
   drawingRedoStack: DrawingCommand[];
   selectedDrawingId: string | null;
-  rightPanelTab: "watchlist" | "fundamentals" | "objects";
+  rightPanelTab: RightPanelTab;
+  rightDrawerOpen: boolean;
+  rightDrawerWidth: number;
+  heatmapFullscreen: boolean;
+  activeHoverTs: number | null;
 
   showEventMarkers: boolean;
   eventsBySymbol: Record<string, MarketEvent[]>;
@@ -264,6 +295,10 @@ interface AppState {
   } | null;
 
   watchlist: WatchlistItem[];
+  watchlistGroups: WatchlistGroup[];
+  activeWatchlistGroupId: string;
+  activeFlagFilter: WatchlistFlagColor | "all";
+  heatmapPresets: HeatmapPreset[];
   quotes: Record<string, Quote>;
   summary: SymbolSummary | null;
 
@@ -273,7 +308,7 @@ interface AppState {
   compareModalOpen: boolean;
   bottomDrawerOpen: boolean;
   bottomTab: "pine" | "backtest" | "alerts" | "paper";
-  mobileSheet: "none" | "watchlist" | "fundamentals" | "objects" | "drawing";
+  mobileSheet: "none" | "watchlist" | "market" | "fundamentals" | "objects" | "drawing";
   layoutToast: string | null;
 
   favoriteIntervals: Interval[];
@@ -291,7 +326,12 @@ interface AppState {
   setActivePane: (paneId: string) => void;
   setSplitMode: (mode: SplitMode) => void;
   setSyncOption: (key: keyof SyncOptions, value: boolean) => void;
-  setRightPanelTab: (tab: "watchlist" | "fundamentals" | "objects") => void;
+  setRightPanelTab: (tab: RightPanelTab) => void;
+  toggleRightPanelTab: (tab: RightPanelTab) => void;
+  setRightDrawerOpen: (open: boolean) => void;
+  setRightDrawerWidth: (width: number) => void;
+  setHeatmapFullscreen: (open: boolean) => void;
+  setActiveHoverTs: (ts: number | null) => void;
 
   toggleEventMarkers: () => void;
   loadEvents: (symbol: string) => Promise<void>;
@@ -397,7 +437,7 @@ interface AppState {
   setChartSettingsModalOpen: (open: boolean) => void;
   setCompareModalOpen: (open: boolean) => void;
   setBottomDrawer: (open: boolean, tab?: "pine" | "backtest" | "alerts" | "paper") => void;
-  setMobileSheet: (sheet: "none" | "watchlist" | "fundamentals" | "objects" | "drawing") => void;
+  setMobileSheet: (sheet: "none" | "watchlist" | "market" | "fundamentals" | "objects" | "drawing") => void;
   showToast: (msg: string) => void;
 
   toggleFavoriteInterval: (iv: Interval) => void;
@@ -437,6 +477,21 @@ interface AppState {
   loadWatchlist: () => Promise<void>;
   addToWatchlist: (symbol: string, name?: string) => Promise<void>;
   removeFromWatchlist: (symbol: string) => Promise<void>;
+  loadWatchlistGroups: () => Promise<void>;
+  createWatchlistGroup: (name: string) => Promise<WatchlistGroup>;
+  renameWatchlistGroup: (id: string, name: string) => Promise<void>;
+  deleteWatchlistGroup: (id: string) => Promise<void>;
+  patchWatchlistItem: (
+    symbol: string,
+    payload: { group_id?: string; flag_color?: WatchlistFlagColor | null }
+  ) => Promise<void>;
+  setActiveWatchlistGroupId: (groupId: string) => void;
+  setActiveFlagFilter: (flag: WatchlistFlagColor | "all") => void;
+
+  loadHeatmapPresets: () => Promise<void>;
+  createHeatmapPreset: (name: string, symbols: string[]) => Promise<HeatmapPreset>;
+  updateHeatmapPreset: (id: string, payload: { name?: string; symbols?: string[] }) => Promise<HeatmapPreset>;
+  deleteHeatmapPreset: (id: string) => Promise<void>;
 
   loadPaneData: (paneId: string, refresh?: boolean) => Promise<void>;
   loadAllPanesData: (refresh?: boolean) => Promise<void>;
@@ -493,6 +548,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   drawingRedoStack: [],
   selectedDrawingId: null,
   rightPanelTab: "watchlist",
+  rightDrawerOpen: loadRightDrawerOpen(),
+  rightDrawerWidth: loadRightDrawerWidth(),
+  heatmapFullscreen: false,
+  activeHoverTs: null,
 
   showEventMarkers: true,
   eventsBySymbol: {},
@@ -526,6 +585,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   alertDraft: null,
 
   watchlist: [],
+  watchlistGroups: [],
+  activeWatchlistGroupId: "all",
+  activeFlagFilter: "all",
+  heatmapPresets: [],
   quotes: {},
   summary: null,
 
@@ -602,12 +665,54 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
 
   setRightPanelTab: (rightPanelTab) => {
-    set({ rightPanelTab });
+    set({ rightPanelTab, rightDrawerOpen: true });
+    try {
+      window.localStorage.setItem(RIGHT_DRAWER_OPEN_KEY, "true");
+    } catch {
+      // ignore
+    }
     if (rightPanelTab === "fundamentals") {
       const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
       if (pane) {
         void get().loadFundamentals(pane.symbol, get().fundamentalsPeriod);
       }
+    }
+  },
+
+  toggleRightPanelTab: (tab) => {
+    const curTab = get().rightPanelTab;
+    const isOpen = get().rightDrawerOpen;
+    if (isOpen && curTab === tab) {
+      get().setRightDrawerOpen(false);
+    } else {
+      get().setRightPanelTab(tab);
+    }
+  },
+
+  setRightDrawerOpen: (open) => {
+    set({ rightDrawerOpen: open });
+    try {
+      window.localStorage.setItem(RIGHT_DRAWER_OPEN_KEY, String(open));
+    } catch {
+      // ignore
+    }
+  },
+
+  setRightDrawerWidth: (width) => {
+    const clamped = Math.max(260, Math.min(520, Math.round(width)));
+    set({ rightDrawerWidth: clamped });
+    try {
+      window.localStorage.setItem(RIGHT_DRAWER_WIDTH_KEY, String(clamped));
+    } catch {
+      // ignore
+    }
+  },
+
+  setHeatmapFullscreen: (open) => set({ heatmapFullscreen: open }),
+
+  setActiveHoverTs: (ts) => {
+    if (get().activeHoverTs !== ts) {
+      set({ activeHoverTs: ts });
     }
   },
 
@@ -1518,6 +1623,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return;
     }
+    if (sheet === "market") {
+      const curTab = get().rightPanelTab;
+      const nextTab: RightPanelTab = curTab === "watchlist" ? "heatmap" : curTab;
+      set({ mobileSheet: "market", rightPanelTab: nextTab, bottomDrawerOpen: false });
+      if (nextTab === "fundamentals") {
+        const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+        if (pane) void get().loadFundamentals(pane.symbol, get().fundamentalsPeriod);
+      }
+      return;
+    }
     set((s) => ({
       mobileSheet: sheet,
       bottomDrawerOpen: sheet === "none" ? s.bottomDrawerOpen : false,
@@ -1552,13 +1667,86 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   addToWatchlist: async (symbol, name = "") => {
-    await api.addWatchlist(symbol, name);
+    const grp = get().activeWatchlistGroupId;
+    await api.addWatchlist(symbol, name, "自选", grp && grp !== "all" ? grp : "default");
     await get().loadWatchlist();
   },
 
   removeFromWatchlist: async (symbol) => {
     await api.deleteWatchlist(symbol);
     set((s) => ({ watchlist: s.watchlist.filter((w) => w.symbol !== symbol) }));
+  },
+
+  loadWatchlistGroups: async () => {
+    try {
+      const groups = await api.listWatchlistGroups();
+      set({ watchlistGroups: groups });
+    } catch {
+      // ignore
+    }
+  },
+
+  createWatchlistGroup: async (name) => {
+    const created = await api.createWatchlistGroup(name);
+    await get().loadWatchlistGroups();
+    set({ activeWatchlistGroupId: created.id });
+    get().showToast(`已新建自选分组「${created.name}」`);
+    return created;
+  },
+
+  renameWatchlistGroup: async (id, name) => {
+    await api.updateWatchlistGroup(id, name);
+    await get().loadWatchlistGroups();
+    get().showToast(`已重命名分组为「${name}」`);
+  },
+
+  deleteWatchlistGroup: async (id) => {
+    await api.deleteWatchlistGroup(id);
+    if (get().activeWatchlistGroupId === id) {
+      set({ activeWatchlistGroupId: "all" });
+    }
+    await Promise.all([get().loadWatchlistGroups(), get().loadWatchlist()]);
+    get().showToast("已删除自定义分组，所属标的已归回默认分组");
+  },
+
+  patchWatchlistItem: async (symbol, payload) => {
+    const updated = await api.patchWatchlistItem(symbol, payload);
+    set((s) => ({
+      watchlist: s.watchlist.map((w) => (w.symbol === updated.symbol ? updated : w)),
+    }));
+  },
+
+  setActiveWatchlistGroupId: (groupId) => set({ activeWatchlistGroupId: groupId }),
+
+  setActiveFlagFilter: (flag) => set({ activeFlagFilter: flag }),
+
+  loadHeatmapPresets: async () => {
+    try {
+      const presets = await api.listHeatmapPresets();
+      set({ heatmapPresets: presets });
+    } catch {
+      // ignore
+    }
+  },
+
+  createHeatmapPreset: async (name, symbols) => {
+    const created = await api.createHeatmapPreset(name, symbols);
+    await get().loadHeatmapPresets();
+    get().showToast(`已保存自定义云图「${created.name}」`);
+    return created;
+  },
+
+  updateHeatmapPreset: async (id, payload) => {
+    const updated = await api.updateHeatmapPreset(id, payload);
+    await get().loadHeatmapPresets();
+    get().showToast(`已更新云图「${updated.name}」`);
+    return updated;
+  },
+
+  deleteHeatmapPreset: async (id) => {
+    await api.deleteHeatmapPreset(id);
+    await get().loadHeatmapPresets();
+    get().showToast("已删除自定义云图");
   },
 
   loadPaneData: async (paneId, refresh = false) => {
