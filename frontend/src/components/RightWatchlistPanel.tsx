@@ -1,5 +1,7 @@
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Edit2,
   Eye,
   EyeOff,
@@ -14,7 +16,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useActivePane, useAppStore } from "../store/useAppStore";
 import type { WatchlistFlagColor } from "../types/market";
 import { DRAWING_TOOL_LABELS } from "../utils/drawingMath";
@@ -88,6 +90,18 @@ export function RightWatchlistPanel({
   const [groupDraftName, setGroupDraftName] = useState("");
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const draggingRef = useRef(false);
+  const groupTabsRef = useRef<HTMLDivElement | null>(null);
+  const groupDragRef = useRef({ active: false, startX: 0, startScrollLeft: 0, dragged: false });
+  const suppressGroupClickRef = useRef(false);
+  const [groupScrollState, setGroupScrollState] = useState({ left: false, right: false });
+
+  const updateGroupScrollState = useCallback(() => {
+    const el = groupTabsRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setGroupScrollState((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
 
   const groupCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -112,6 +126,67 @@ export function RightWatchlistPanel({
       void prefetchGroupQuotes(filteredWatchlist.map((w) => w.symbol));
     }
   }, [activeWatchlistGroupId, filteredWatchlist, prefetchGroupQuotes]);
+
+  useEffect(() => {
+    const el = groupTabsRef.current;
+    if (!el) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth + 1) return;
+      if (Math.abs(e.deltaY) >= Math.abs(e.deltaX) && e.deltaY !== 0) {
+        e.preventDefault();
+        el.scrollLeft += e.deltaY;
+        updateGroupScrollState();
+      }
+    };
+
+    const handleScroll = () => updateGroupScrollState();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => updateGroupScrollState()) : null;
+    ro?.observe(el);
+
+    const handleWindowPointerMove = (e: PointerEvent) => {
+      const drag = groupDragRef.current;
+      if (!drag.active) return;
+      const dx = e.clientX - drag.startX;
+      if (!drag.dragged && Math.abs(dx) > 4) {
+        drag.dragged = true;
+        suppressGroupClickRef.current = true;
+      }
+      if (drag.dragged) {
+        el.scrollLeft = drag.startScrollLeft - dx;
+        updateGroupScrollState();
+      }
+    };
+
+    const handleWindowPointerUp = () => {
+      const drag = groupDragRef.current;
+      if (!drag.active) return;
+      const hadDragged = drag.dragged;
+      drag.active = false;
+      drag.dragged = false;
+      if (hadDragged) {
+        window.setTimeout(() => {
+          suppressGroupClickRef.current = false;
+        }, 0);
+      }
+    };
+
+    updateGroupScrollState();
+    el.addEventListener("wheel", handleWheel, { passive: false });
+    el.addEventListener("scroll", handleScroll, { passive: true });
+    window.addEventListener("pointermove", handleWindowPointerMove);
+    window.addEventListener("pointerup", handleWindowPointerUp);
+    window.addEventListener("pointercancel", handleWindowPointerUp);
+
+    return () => {
+      ro?.disconnect();
+      el.removeEventListener("wheel", handleWheel);
+      el.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("pointermove", handleWindowPointerMove);
+      window.removeEventListener("pointerup", handleWindowPointerUp);
+      window.removeEventListener("pointercancel", handleWindowPointerUp);
+    };
+  }, [updateGroupScrollState, watchlistGroups.length, watchlist.length, rightDrawerOpen, rightDrawerWidth, rightPanelTab]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, typeof filteredWatchlist>();
@@ -304,32 +379,79 @@ export function RightWatchlistPanel({
 
     return (
       <div className="flex-1 flex flex-col min-h-0">
-        {/* 自选分组切换栏 & 新建分组 */}
+        {/* 自选分组切换栏（支持鼠标滚轮横滚、按住左右拖拽与左右箭头翻页） */}
         <div className="px-2 py-1.5 border-b border-[var(--tv-border)]/70 space-y-1.5 shrink-0 text-[11px]">
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-            <button
-              onClick={() => setActiveWatchlistGroupId("all")}
-              className={`px-2 py-0.5 rounded shrink-0 cursor-pointer transition ${
-                activeWatchlistGroupId === "all"
-                  ? "bg-[var(--tv-accent)] text-white font-medium"
-                  : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] bg-[var(--tv-bg)]/60"
-              }`}
-            >
-              全部 ({watchlist.length})
-            </button>
-            {watchlistGroups.map((g) => (
+          <div className="flex items-center gap-1">
+            {(groupScrollState.left || groupScrollState.right) && (
               <button
-                key={g.id}
-                onClick={() => setActiveWatchlistGroupId(g.id)}
+                type="button"
+                disabled={!groupScrollState.left}
+                onClick={() => groupTabsRef.current?.scrollBy({ left: -160, behavior: "smooth" })}
+                className="p-0.5 rounded border border-[var(--tv-border)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] disabled:opacity-30 disabled:cursor-default shrink-0 cursor-pointer"
+                title="向左滑动分组"
+                aria-label="向左滚动自选分组"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <div
+              ref={groupTabsRef}
+              data-testid="watchlist-group-tabs"
+              onPointerDown={(e) => {
+                if (e.pointerType !== "mouse" || e.button !== 0) return;
+                const el = groupTabsRef.current;
+                if (!el) return;
+                groupDragRef.current = {
+                  active: true,
+                  startX: e.clientX,
+                  startScrollLeft: el.scrollLeft,
+                  dragged: false,
+                };
+              }}
+              onClickCapture={(e) => {
+                if (suppressGroupClickRef.current) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }
+              }}
+              className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar select-none cursor-grab active:cursor-grabbing"
+            >
+              <button
+                onClick={() => setActiveWatchlistGroupId("all")}
                 className={`px-2 py-0.5 rounded shrink-0 cursor-pointer transition ${
-                  activeWatchlistGroupId === g.id
+                  activeWatchlistGroupId === "all"
                     ? "bg-[var(--tv-accent)] text-white font-medium"
                     : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] bg-[var(--tv-bg)]/60"
                 }`}
               >
-                {g.name} ({groupCounts.get(g.id) ?? 0})
+                全部 ({watchlist.length})
               </button>
-            ))}
+              {watchlistGroups.map((g) => (
+                <button
+                  key={g.id}
+                  onClick={() => setActiveWatchlistGroupId(g.id)}
+                  className={`px-2 py-0.5 rounded shrink-0 cursor-pointer transition ${
+                    activeWatchlistGroupId === g.id
+                      ? "bg-[var(--tv-accent)] text-white font-medium"
+                      : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] bg-[var(--tv-bg)]/60"
+                  }`}
+                >
+                  {g.name} ({groupCounts.get(g.id) ?? 0})
+                </button>
+              ))}
+            </div>
+            {(groupScrollState.left || groupScrollState.right) && (
+              <button
+                type="button"
+                disabled={!groupScrollState.right}
+                onClick={() => groupTabsRef.current?.scrollBy({ left: 160, behavior: "smooth" })}
+                className="p-0.5 rounded border border-[var(--tv-border)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] disabled:opacity-30 disabled:cursor-default shrink-0 cursor-pointer"
+                title="向右滑动分组"
+                aria-label="向右滚动自选分组"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            )}
             <button
               onClick={() => {
                 setRenamingGroupId(null);
