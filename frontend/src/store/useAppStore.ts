@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api } from "../services/api";
+import { extractPineInputs, runPineScript } from "../utils/pineRunner";
 import {
   closeReplayPosition,
   createInitialReplayAccount,
@@ -29,6 +30,7 @@ import type {
   LayoutRecord,
   MagnetMode,
   MarketEvent,
+  MountedScriptOverlay,
   PersistableDrawingTool,
   Quote,
   ScriptEngine,
@@ -42,6 +44,21 @@ import type {
   TimezoneMode,
   WatchlistItem,
 } from "../types/market";
+
+// 为同一会话内的 request.security 多周期拉取提供 15s 内存级 Promise 去重缓存
+const securityBarsCache = new Map<string, { ts: number; promise: Promise<Bar[]> }>();
+
+async function fetchBarsCached(symbol: string, interval: string, sessionMode: SessionMode): Promise<Bar[]> {
+  const key = `${symbol}::${interval}::${sessionMode}`;
+  const now = Date.now();
+  const cached = securityBarsCache.get(key);
+  if (cached && now - cached.ts < 15_000) {
+    return cached.promise;
+  }
+  const promise = api.getBars(symbol, interval, sessionMode, false).then((res) => res.bars);
+  securityBarsCache.set(key, { ts: now, promise });
+  return promise;
+}
 
 const DEFAULT_SYMBOLS_POOL = ["AAPL", "NVDA", "TSLA", "SPY", "GC=F", "BTC-USD", "ETH-USD", "QQQ"];
 
@@ -131,6 +148,9 @@ interface AppState {
 
   scripts: ScriptRecord[];
   activeScriptId: string | null;
+  mountedScripts: MountedScriptOverlay[];
+  editingInputsScriptId: string | null;
+  pineImportModalOpen: boolean;
   scriptOverlay: ScriptOverlayState | null;
   backtestRuns: BacktestRunRecord[];
   lastBacktestRun: BacktestRunRecord | null;
@@ -183,10 +203,38 @@ interface AppState {
   resetReplayAccount: () => void;
 
   loadScripts: () => Promise<void>;
-  createScript: (name: string, engine: ScriptEngine, code: string) => Promise<ScriptRecord>;
-  saveScript: (id: string, payload: { name?: string; code?: string }) => Promise<ScriptRecord>;
+  createScript: (
+    name: string,
+    engine: ScriptEngine,
+    code: string,
+    extra?: { source_url?: string; inputs?: Record<string, unknown>; mounted?: boolean; mount_order?: number }
+  ) => Promise<ScriptRecord>;
+  saveScript: (
+    id: string,
+    payload: {
+      name?: string;
+      code?: string;
+      source_url?: string;
+      inputs?: Record<string, unknown>;
+      mounted?: boolean;
+      mount_order?: number;
+    }
+  ) => Promise<ScriptRecord>;
   deleteScript: (id: string) => Promise<void>;
   setActiveScriptId: (id: string | null) => void;
+  setEditingInputsScriptId: (id: string | null) => void;
+  setPineImportModalOpen: (open: boolean) => void;
+  mountScript: (
+    scriptId: string,
+    options?: { code?: string; name?: string; inputs?: Record<string, unknown>; persist?: boolean }
+  ) => Promise<MountedScriptOverlay | null>;
+  unmountScript: (id: string) => Promise<void>;
+  toggleMountedScriptVisible: (id: string) => void;
+  moveMountedScript: (id: string, dir: "up" | "down") => void;
+  updateScriptInputs: (id: string, inputs: Record<string, unknown>) => Promise<void>;
+  rerunMountedScripts: () => Promise<void>;
+  importPineFromUrl: (url: string) => Promise<ScriptRecord>;
+  importPineFromFile: (file: File) => Promise<ScriptRecord>;
   setScriptOverlay: (overlay: ScriptOverlayState | null) => void;
   toggleScriptOverlayVisible: () => void;
   loadBacktestRuns: () => Promise<void>;
@@ -309,6 +357,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   scripts: [],
   activeScriptId: null,
+  mountedScripts: [],
+  editingInputsScriptId: null,
+  pineImportModalOpen: false,
   scriptOverlay: null,
   backtestRuns: [],
   lastBacktestRun: null,
@@ -346,6 +397,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().rightPanelTab === "fundamentals") {
       void get().loadFundamentals(pane.symbol, get().fundamentalsPeriod);
     }
+    void get().rerunMountedScripts();
   },
 
   setSplitMode: (mode) => {
@@ -567,10 +619,44 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? s.activeScriptId
         : list[0]?.id ?? null,
     }));
+
+    // 首次加载时自动恢复数据库中标记为 mounted=true 的 Pine 脚本叠加层
+    const mountedList = list
+      .filter((sc) => sc.engine === "pine" && sc.mounted)
+      .sort((a, b) => (a.mount_order ?? 0) - (b.mount_order ?? 0));
+    if (mountedList.length > 0 && get().mountedScripts.length === 0) {
+      const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+      const hasBars = Boolean(pane && pane.bars.length > 0);
+      set({
+        mountedScripts: mountedList.map((sc) => ({
+          id: sc.id,
+          scriptId: sc.id,
+          name: sc.name,
+          visible: true,
+          overlay: true,
+          running: hasBars,
+          inputs: sc.inputs ?? {},
+          inputMetas: extractPineInputs(sc.code),
+          plots: [],
+          fills: [],
+          bgcolors: [],
+          barcolors: [],
+          shapes: [],
+          lines: [],
+          labels: [],
+          boxes: [],
+          tables: [],
+          markers: [],
+        })),
+      });
+      if (hasBars) {
+        void get().rerunMountedScripts();
+      }
+    }
   },
 
-  createScript: async (name, engine, code) => {
-    const created = await api.createScript({ name, engine, code });
+  createScript: async (name, engine, code, extra) => {
+    const created = await api.createScript({ name, engine, code, ...extra });
     set((s) => ({
       scripts: [created, ...s.scripts],
       activeScriptId: created.id,
@@ -593,16 +679,251 @@ export const useAppStore = create<AppState>((set, get) => ({
       return {
         scripts: remaining,
         activeScriptId: s.activeScriptId === id ? remaining[0]?.id ?? null : s.activeScriptId,
+        mountedScripts: s.mountedScripts.filter((m) => m.id !== id && m.scriptId !== id),
       };
     });
   },
 
   setActiveScriptId: (activeScriptId) => set({ activeScriptId }),
-  setScriptOverlay: (scriptOverlay) => set({ scriptOverlay }),
-  toggleScriptOverlayVisible: () =>
+  setEditingInputsScriptId: (editingInputsScriptId) => set({ editingInputsScriptId }),
+  setPineImportModalOpen: (pineImportModalOpen) => set({ pineImportModalOpen }),
+
+  mountScript: async (scriptId, options) => {
+    const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+    const saved = get().scripts.find((s) => s.id === scriptId);
+    const code = options?.code ?? saved?.code ?? "";
+    const name = options?.name ?? saved?.name ?? "Pine 脚本";
+    const inputs = options?.inputs ?? saved?.inputs ?? {};
+    if (!code.trim()) return null;
+
+    const existingIdx = get().mountedScripts.findIndex((m) => m.id === scriptId);
+    const inputMetas = extractPineInputs(code);
+    const placeholder: MountedScriptOverlay = {
+      id: scriptId,
+      scriptId: saved ? saved.id : null,
+      name,
+      visible: true,
+      overlay: true,
+      running: Boolean(pane && pane.bars.length > 0),
+      error: null,
+      inputs,
+      inputMetas,
+      plots: [],
+      fills: [],
+      bgcolors: [],
+      barcolors: [],
+      shapes: [],
+      lines: [],
+      labels: [],
+      boxes: [],
+      tables: [],
+      markers: [],
+    };
+
+    set((s) => {
+      const next = [...s.mountedScripts];
+      if (existingIdx >= 0) {
+        next[existingIdx] = { ...next[existingIdx], ...placeholder, visible: next[existingIdx].visible };
+      } else {
+        next.push(placeholder);
+      }
+      return { mountedScripts: next };
+    });
+
+    if (options?.persist !== false && saved) {
+      const order = existingIdx >= 0 ? existingIdx : get().mountedScripts.length - 1;
+      void get().saveScript(saved.id, {
+        mounted: true,
+        mount_order: Math.max(0, order),
+        ...(options?.inputs ? { inputs: options.inputs } : {}),
+      });
+    }
+
+    if (!pane || pane.bars.length === 0) {
+      return placeholder;
+    }
+
+    try {
+      const res = await runPineScript(code, pane.bars, pane.symbol, pane.interval, {
+        inputs,
+        fetchBars: (sym, iv) => fetchBarsCached(sym, iv, pane.sessionMode),
+      });
+      const doneOverlay: MountedScriptOverlay = {
+        id: scriptId,
+        scriptId: saved ? saved.id : null,
+        name: res.title || name,
+        shortTitle: res.shortTitle || res.title || name,
+        visible: get().mountedScripts.find((m) => m.id === scriptId)?.visible ?? true,
+        overlay: res.overlay,
+        running: false,
+        error: null,
+        inputs,
+        inputMetas: res.inputMetas.length > 0 ? res.inputMetas : inputMetas,
+        plots: res.plots,
+        fills: res.fills,
+        bgcolors: res.bgcolors,
+        barcolors: res.barcolors,
+        shapes: res.shapes,
+        lines: res.lines,
+        labels: res.labels,
+        boxes: res.boxes,
+        tables: res.tables,
+        markers: res.markers,
+        warnings: res.warnings,
+      };
+      set((s) => ({
+        mountedScripts: s.mountedScripts.map((m) => (m.id === scriptId ? doneOverlay : m)),
+      }));
+      return doneOverlay;
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "Pine 脚本编译或运行失败";
+      set((s) => ({
+        mountedScripts: s.mountedScripts.map((m) =>
+          m.id === scriptId ? { ...m, running: false, error: errMsg } : m
+        ),
+      }));
+      throw err;
+    }
+  },
+
+  unmountScript: async (id) => {
     set((s) => ({
-      scriptOverlay: s.scriptOverlay ? { ...s.scriptOverlay, visible: !s.scriptOverlay.visible } : null,
+      mountedScripts: s.mountedScripts.filter((m) => m.id !== id),
+      scriptOverlay: id === "backtest-overlay" ? null : s.scriptOverlay,
+      editingInputsScriptId: s.editingInputsScriptId === id ? null : s.editingInputsScriptId,
+    }));
+    const saved = get().scripts.find((s) => s.id === id);
+    if (saved) {
+      await get().saveScript(id, { mounted: false });
+    }
+  },
+
+  toggleMountedScriptVisible: (id) =>
+    set((s) => ({
+      mountedScripts: s.mountedScripts.map((m) => (m.id === id ? { ...m, visible: !m.visible } : m)),
+      scriptOverlay:
+        id === "backtest-overlay" && s.scriptOverlay
+          ? { ...s.scriptOverlay, visible: !s.scriptOverlay.visible }
+          : s.scriptOverlay,
     })),
+
+  moveMountedScript: (id, dir) =>
+    set((s) => {
+      const idx = s.mountedScripts.findIndex((m) => m.id === id);
+      if (idx < 0) return s;
+      const target = dir === "up" ? idx - 1 : idx + 1;
+      if (target < 0 || target >= s.mountedScripts.length) return s;
+      const next = [...s.mountedScripts];
+      const [item] = next.splice(idx, 1);
+      next.splice(target, 0, item);
+      next.forEach((m, order) => {
+        if (m.scriptId) {
+          void api.updateScript(m.scriptId, { mount_order: order }).catch(() => undefined);
+        }
+      });
+      return { mountedScripts: next };
+    }),
+
+  updateScriptInputs: async (id, inputs) => {
+    const saved = get().scripts.find((s) => s.id === id);
+    const mounted = get().mountedScripts.find((m) => m.id === id);
+    if (saved) {
+      await get().saveScript(saved.id, { inputs });
+    }
+    if (mounted) {
+      await get().mountScript(id, { inputs, persist: false });
+    }
+  },
+
+  rerunMountedScripts: async () => {
+    const pane = get().panes.find((p) => p.id === get().activePaneId) ?? get().panes[0];
+    if (!pane || pane.bars.length === 0) return;
+    const targets = get().mountedScripts.filter((m) => m.id !== "backtest-overlay");
+    for (const target of targets) {
+      const saved = target.scriptId ? get().scripts.find((s) => s.id === target.scriptId) : null;
+      if (!saved) continue;
+      try {
+        await get().mountScript(saved.id, {
+          code: saved.code,
+          name: saved.name,
+          inputs: target.inputs,
+          persist: false,
+        });
+      } catch {
+        // 单个脚本运行失败写入自身 error 字段，不中断其余脚本刷新
+      }
+    }
+  },
+
+  importPineFromUrl: async (url) => {
+    const imported = await api.importScriptFromUrl(url);
+    const created = await get().createScript(imported.name, "pine", imported.code, {
+      source_url: imported.source_url,
+      mounted: true,
+      mount_order: get().mountedScripts.length,
+    });
+    await get().mountScript(created.id, { code: created.code, name: created.name, persist: false });
+    return created;
+  },
+
+  importPineFromFile: async (file) => {
+    const text = await file.text();
+    const cleaned = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+    const titleMatch = /^\s*(?:indicator|strategy|library)\s*\(\s*(?:title\s*=\s*)?(["'])([^"'\r\n]+)\1/m.exec(cleaned);
+    const fallbackName = file.name.replace(/\.(pine|txt|pinescript)$/i, "") || "本地导入脚本";
+    const name = titleMatch?.[2]?.trim() || fallbackName;
+    const created = await get().createScript(name, "pine", cleaned, {
+      mounted: true,
+      mount_order: get().mountedScripts.length,
+    });
+    await get().mountScript(created.id, { code: created.code, name: created.name, persist: false });
+    return created;
+  },
+
+  setScriptOverlay: (scriptOverlay) =>
+    set((s) => {
+      const withoutBt = s.mountedScripts.filter((m) => m.id !== "backtest-overlay");
+      if (!scriptOverlay) {
+        return { scriptOverlay: null, mountedScripts: withoutBt };
+      }
+      const btItem: MountedScriptOverlay = {
+        id: "backtest-overlay",
+        scriptId: null,
+        name: scriptOverlay.name,
+        shortTitle: scriptOverlay.name,
+        visible: scriptOverlay.visible,
+        overlay: true,
+        running: false,
+        error: null,
+        inputs: {},
+        inputMetas: [],
+        plots: scriptOverlay.plots,
+        fills: [],
+        bgcolors: [],
+        barcolors: [],
+        shapes: [],
+        lines: [],
+        labels: [],
+        boxes: [],
+        tables: [],
+        markers: scriptOverlay.markers,
+      };
+      return {
+        scriptOverlay,
+        mountedScripts: [...withoutBt, btItem],
+      };
+    }),
+  toggleScriptOverlayVisible: () =>
+    set((s) => {
+      if (!s.scriptOverlay) return s;
+      const nextVis = !s.scriptOverlay.visible;
+      return {
+        scriptOverlay: { ...s.scriptOverlay, visible: nextVis },
+        mountedScripts: s.mountedScripts.map((m) =>
+          m.id === "backtest-overlay" ? { ...m, visible: nextVis } : m
+        ),
+      };
+    }),
 
   loadBacktestRuns: async () => {
     const runs = await api.listBacktestRuns(20);
@@ -872,6 +1193,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         api.getSummary(symbol).then((sum) => {
           if (get().activePaneId === paneId) set({ summary: sum });
         }).catch(() => undefined);
+        void get().rerunMountedScripts();
       }
       if (!get().eventsBySymbol[symbol]) {
         void get().loadEvents(symbol);

@@ -5,6 +5,8 @@ import {
   CrosshairMode,
   HistogramSeries,
   LineSeries,
+  LineStyle,
+  LineType,
   createChart,
   createSeriesMarkers,
   type IChartApi,
@@ -15,7 +17,9 @@ import {
   type SeriesType,
   type Time,
 } from "lightweight-charts";
+import { Eye, EyeOff, Settings, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PineTableOverlay } from "../components/PineTableOverlay";
 import { useAppStore } from "../store/useAppStore";
 import type { Bar, DrawingPoint, PersistableDrawingTool } from "../types/market";
 import { DRAWING_TOOL_LABELS, getRequiredPoints, snapToBar } from "../utils/drawingMath";
@@ -34,6 +38,7 @@ import { sliceReplayBars } from "../utils/replayEngine";
 import { formatPrice, formatUnixTime, formatVolume } from "../utils/time";
 import { chartSyncBus } from "./chartSyncBus";
 import { DrawingPrimitive } from "./DrawingPrimitive";
+import { PineDrawingPrimitive } from "./PineDrawingPrimitive";
 import { SessionHighlightPrimitive } from "./SessionHighlightPrimitive";
 
 const SESSION_BADGE_MAP: Record<string, string> = {
@@ -59,6 +64,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const extraSeriesRef = useRef<Array<ISeriesApi<SeriesType, Time>>>([]);
   const sessionPrimRef = useRef<SessionHighlightPrimitive>(new SessionHighlightPrimitive());
   const drawingPrimRef = useRef<DrawingPrimitive>(new DrawingPrimitive());
+  const pinePrimRef = useRef<PineDrawingPrimitive>(new PineDrawingPrimitive());
 
   const draftPointsRef = useRef<DrawingPoint[]>([]);
   const measurePointsRef = useRef<DrawingPoint[]>([]);
@@ -86,7 +92,11 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const showEventMarkers = useAppStore((s) => s.showEventMarkers);
   const eventsBySymbol = useAppStore((s) => s.eventsBySymbol);
   const replay = useAppStore((s) => s.replay);
-  const scriptOverlay = useAppStore((s) => s.scriptOverlay);
+  const mountedScripts = useAppStore((s) => s.mountedScripts);
+  const toggleMountedScriptVisible = useAppStore((s) => s.toggleMountedScriptVisible);
+  const unmountScript = useAppStore((s) => s.unmountScript);
+  const setEditingInputsScriptId = useAppStore((s) => s.setEditingInputsScriptId);
+  const importPineFromFile = useAppStore((s) => s.importPineFromFile);
 
   const setActivePane = useAppStore((s) => s.setActivePane);
   const setActiveTool = useAppStore((s) => s.setActiveTool);
@@ -98,6 +108,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
 
   const [hoverBar, setHoverBar] = useState<Bar | null>(null);
   const [draftCount, setDraftCount] = useState(0);
+  const [fileDropActive, setFileDropActive] = useState(false);
 
   const isPaneActive = activePaneId === paneId;
   const { symbol, interval, bars: rawBars, barsLoading, barsError, chartStyle, indicators, drawings } = pane;
@@ -329,11 +340,22 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       try {
         mainSeriesRef.current.detachPrimitive(sessionPrimRef.current);
         mainSeriesRef.current.detachPrimitive(drawingPrimRef.current);
+        mainSeriesRef.current.detachPrimitive(pinePrimRef.current);
         chart.removeSeries(mainSeriesRef.current);
       } catch {
         // ignore
       }
       mainSeriesRef.current = null;
+    }
+
+    const barColorMap = new Map<number, string>();
+    if (isPaneActive) {
+      for (const sc of mountedScripts) {
+        if (!sc.visible) continue;
+        for (const bc of sc.barcolors) {
+          barColorMap.set(bc.time, bc.color);
+        }
+      }
     }
 
     let mainSeries: ISeriesApi<SeriesType, Time>;
@@ -367,18 +389,29 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
         0
       );
       mainSeries.setData(
-        displayBars.map((b) => ({
-          time: b.ts as Time,
-          open: b.open,
-          high: b.high,
-          low: b.low,
-          close: b.close,
-        }))
+        displayBars.map((b) => {
+          const override = barColorMap.get(b.ts);
+          return {
+            time: b.ts as Time,
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+            ...(override
+              ? {
+                  color: isHollow ? "transparent" : override,
+                  borderColor: override,
+                  wickColor: override,
+                }
+              : {}),
+          };
+        })
       );
     }
 
     mainSeries.attachPrimitive(sessionPrimRef.current);
     mainSeries.attachPrimitive(drawingPrimRef.current);
+    mainSeries.attachPrimitive(pinePrimRef.current);
     markersPluginRef.current = createSeriesMarkers(mainSeries, []);
     mainSeriesRef.current = mainSeries;
     chartSyncBus.updateSeries(paneId, mainSeries);
@@ -483,24 +516,87 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       }
     }
 
-    // 叠加当前 Pine / 回测脚本计算出的自定义指标曲线
-    if (isPaneActive && scriptOverlay && scriptOverlay.visible && bars.length > 0) {
+    // 叠加多脚本 Pine / 回测指标曲线（过滤 display=data_window/none，支持 linebr 断线、stepline、histogram、hline）
+    if (isPaneActive && bars.length > 0) {
       const firstTs = bars[0].ts;
       const lastTs = bars[bars.length - 1].ts;
-      for (const plt of scriptOverlay.plots) {
-        const filtered = plt.data.filter((pt) => pt.time >= firstTs && pt.time <= lastTs);
-        if (filtered.length === 0) continue;
-        const targetPaneIdx = plt.pane === "main" ? 0 : nextPane++;
-        const s = chart.addSeries(
-          LineSeries,
-          { color: plt.color || "#38bdf8", lineWidth: 2, priceLineVisible: false },
-          targetPaneIdx
-        );
-        s.setData(filtered.map((pt) => ({ time: pt.time as Time, value: pt.value })));
-        added.push(s);
-        if (targetPaneIdx > 0) {
-          const ps = chart.panes();
-          if (ps[targetPaneIdx]) ps[targetPaneIdx].setHeight(subHeight);
+      for (const sc of mountedScripts) {
+        if (!sc.visible) continue;
+        let scriptSubPaneIdx: number | null = null;
+        for (const plt of sc.plots) {
+          if (plt.display === "data_window" || plt.display === "none") continue;
+          const filtered = plt.data.filter((pt) => pt.time >= firstTs && pt.time <= lastTs);
+          if (filtered.length === 0) continue;
+
+          let targetPaneIdx = 0;
+          if (plt.pane === "sub") {
+            if (scriptSubPaneIdx === null) {
+              scriptSubPaneIdx = nextPane++;
+            }
+            targetPaneIdx = scriptSubPaneIdx;
+          }
+
+          if (plt.style === "histogram" || plt.style === "columns") {
+            const s = chart.addSeries(
+              HistogramSeries,
+              { color: plt.color || "#38bdf8", priceLineVisible: false },
+              targetPaneIdx
+            );
+            s.setData(
+              filtered
+                .filter((pt): pt is { time: number; value: number } => pt.value !== null)
+                .map((pt) => ({ time: pt.time as Time, value: pt.value }))
+            );
+            added.push(s);
+          } else if (plt.style === "area") {
+            const s = chart.addSeries(
+              AreaSeries,
+              {
+                lineColor: plt.color || "#38bdf8",
+                topColor: `${plt.color || "#38bdf8"}44`,
+                bottomColor: `${plt.color || "#38bdf8"}05`,
+                lineWidth: (plt.lineWidth ?? 2) as 1 | 2 | 3 | 4,
+                priceLineVisible: false,
+              },
+              targetPaneIdx
+            );
+            s.setData(
+              filtered
+                .filter((pt): pt is { time: number; value: number } => pt.value !== null)
+                .map((pt) => ({ time: pt.time as Time, value: pt.value }))
+            );
+            added.push(s);
+          } else {
+            const ls =
+              plt.lineStyle === "dashed"
+                ? LineStyle.Dashed
+                : plt.lineStyle === "dotted"
+                  ? LineStyle.Dotted
+                  : LineStyle.Solid;
+            const lw = Math.min(4, Math.max(1, plt.lineWidth ?? 2)) as 1 | 2 | 3 | 4;
+            const s = chart.addSeries(
+              LineSeries,
+              {
+                color: plt.color || "#38bdf8",
+                lineWidth: lw,
+                lineStyle: ls,
+                lineType: plt.style === "stepline" ? LineType.WithSteps : LineType.Simple,
+                priceLineVisible: false,
+              },
+              targetPaneIdx
+            );
+            s.setData(
+              filtered.map((pt) =>
+                pt.value === null ? { time: pt.time as Time } : { time: pt.time as Time, value: pt.value }
+              )
+            );
+            added.push(s);
+          }
+
+          if (targetPaneIdx > 0) {
+            const ps = chart.panes();
+            if (ps[targetPaneIdx]) ps[targetPaneIdx].setHeight(subHeight);
+          }
         }
       }
     }
@@ -508,12 +604,16 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     extraSeriesRef.current = added;
     setHoverBar(bars.length > 0 ? bars[bars.length - 1] : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode, isPaneActive, scriptOverlay]);
+  }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode, isPaneActive, mountedScripts]);
 
-  // 4. 轻量级同步时段背景与画线重绘（绝不重建 Series）
+  // 4. 轻量级同步时段背景、手动画线与 Pine 矢量图形重绘（绝不重建 Series）
   useEffect(() => {
     sessionPrimRef.current.setData(bars, showSessionHighlight);
   }, [bars, showSessionHighlight]);
+
+  useEffect(() => {
+    pinePrimRef.current.setState(bars, isPaneActive ? mountedScripts : []);
+  }, [bars, isPaneActive, mountedScripts]);
 
   useEffect(() => {
     drawingPrimRef.current.setState({
@@ -630,23 +730,26 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       }
     }
 
-    if (isPaneActive && scriptOverlay && scriptOverlay.visible) {
-      for (const m of scriptOverlay.markers) {
-        if (m.time >= firstTs && m.time <= lastTs) {
-          markers.push({
-            time: m.time as Time,
-            position: m.position,
-            shape: m.shape,
-            color: m.color,
-            text: m.text,
-          });
+    if (isPaneActive) {
+      for (const sc of mountedScripts) {
+        if (!sc.visible) continue;
+        for (const m of sc.markers) {
+          if (m.time >= firstTs && m.time <= lastTs) {
+            markers.push({
+              time: m.time as Time,
+              position: m.position,
+              shape: m.shape,
+              color: m.color,
+              text: m.text,
+            });
+          }
         }
       }
     }
 
     markers.sort((a, b) => Number(a.time) - Number(b.time));
     plugin.setMarkers(markers);
-  }, [bars, symbol, interval, showEventMarkers, eventsBySymbol, isReplayPane, replay.account, isPaneActive, scriptOverlay]);
+  }, [bars, symbol, interval, showEventMarkers, eventsBySymbol, isReplayPane, replay.account, isPaneActive, mountedScripts]);
 
   const getChartPoint = (clientX: number, clientY: number): DrawingPoint | null => {
     const chart = chartRef.current;
@@ -905,6 +1008,21 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
       onDoubleClick={handleDoubleClick}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setFileDropActive(true);
+        }
+      }}
+      onDragLeave={() => setFileDropActive(false)}
+      onDrop={(e) => {
+        setFileDropActive(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file && /\.(pine|txt|pinescript)$/i.test(file.name)) {
+          e.preventDefault();
+          void importPineFromFile(file);
+        }
+      }}
     >
       {/* TradingView 左上角悬浮 OHLCV 读数条 */}
       <div className="pointer-events-none absolute top-1.5 left-2 max-w-[calc(100%-5.2rem)] z-20 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs bg-[var(--tv-bg)]/80 backdrop-blur-[2px] px-2 py-0.5 rounded">
@@ -940,6 +1058,71 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
           </>
         )}
       </div>
+
+      {/* TradingView 风格已挂载脚本图例行（支持单独显隐、参数齿轮与移除） */}
+      {isPaneActive && mountedScripts.length > 0 && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto absolute top-7 left-2 max-w-[calc(100%-5.5rem)] z-20 flex flex-col items-start gap-1"
+        >
+          {mountedScripts.map((sc) => (
+            <div
+              key={sc.id}
+              className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--tv-bg)]/85 border border-[var(--tv-border)]/80 backdrop-blur-[2px] text-[11px] shadow-sm max-w-full"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  sc.error ? "bg-[#ef5350]" : sc.running ? "bg-[#f59e0b] animate-pulse" : sc.visible ? "bg-[#26a69a]" : "bg-slate-500"
+                }`}
+              />
+              <span className={`truncate max-w-[160px] sm:max-w-[240px] ${sc.visible ? "text-[var(--tv-text)]" : "text-[var(--tv-text-muted)] line-through"}`}>
+                {sc.shortTitle || sc.name}
+              </span>
+              {sc.error && <span className="text-[10px] text-[#ef5350] truncate max-w-[140px]">报错</span>}
+              {sc.inputMetas.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setEditingInputsScriptId(sc.id)}
+                  title="脚本参数设置"
+                  aria-label={`设置 ${sc.name} 参数`}
+                  className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"
+                >
+                  <Settings className="w-3 h-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => toggleMountedScriptVisible(sc.id)}
+                title={sc.visible ? "隐藏叠加" : "显示叠加"}
+                aria-label={`${sc.visible ? "隐藏" : "显示"} ${sc.name}`}
+                className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"
+              >
+                {sc.visible ? <Eye className="w-3 h-3 text-[#26a69a]" /> : <EyeOff className="w-3 h-3" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => void unmountScript(sc.id)}
+                title="从图表移除"
+                aria-label={`移除 ${sc.name}`}
+                className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Pine 9 宫格浮动仪表盘 */}
+      {isPaneActive && <PineTableOverlay scripts={mountedScripts} />}
+
+      {/* 拖放 .pine 文件提示蒙层 */}
+      {fileDropActive && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-[#2962ff]/15 border-2 border-dashed border-[#2962ff] backdrop-blur-[1px]">
+          <Upload className="w-7 h-7 text-[#2962ff]" />
+          <div className="text-sm font-medium text-[var(--tv-text)]">松开鼠标导入并挂载 .pine 脚本到主图</div>
+        </div>
+      )}
 
       {/* 激活分屏的画线/回放操作提示与移动端触控按钮 */}
       {isPaneActive && replay.selectingCutPoint && (

@@ -183,20 +183,44 @@ class ScriptModel(BaseModel):
     engine: ScriptEngine
     code: str
     params: dict[str, Any] = Field(default_factory=dict)
+    source_url: str = ""
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    mounted: bool = False
+    mount_order: int = 0
     updated_at: int
 
 
 class ScriptCreateRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=80)
+    name: str = Field(..., min_length=1, max_length=120)
     engine: ScriptEngine
-    code: str = Field(..., min_length=1, max_length=50000)
+    code: str = Field(..., min_length=1, max_length=200000)
     params: dict[str, Any] = Field(default_factory=dict)
+    source_url: str = Field(default="", max_length=2000)
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    mounted: bool = False
+    mount_order: int = 0
 
 
 class ScriptUpdateRequest(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=80)
-    code: str | None = Field(default=None, min_length=1, max_length=50000)
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    code: str | None = Field(default=None, min_length=1, max_length=200000)
     params: dict[str, Any] | None = None
+    source_url: str | None = Field(default=None, max_length=2000)
+    inputs: dict[str, Any] | None = None
+    mounted: bool | None = None
+    mount_order: int | None = None
+
+
+class ScriptImportUrlRequest(BaseModel):
+    url: str = Field(..., min_length=8, max_length=2000)
+
+
+class ScriptImportUrlResponse(BaseModel):
+    name: str
+    source_url: str
+    raw_url: str
+    code: str
+    line_count: int
 
 
 class BacktestRequest(BaseModel):

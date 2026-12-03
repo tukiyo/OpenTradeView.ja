@@ -15,6 +15,7 @@ import type {
   PersistableDrawingTool,
   Quote,
   ScriptEngine,
+  ScriptImportUrlResponse,
   ScriptRecord,
   SearchResult,
   SymbolSummary,
@@ -125,12 +126,37 @@ export const api = {
     request<{ deleted: string }>(`/api/layouts/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   listScripts: () => request<ScriptRecord[]>("/api/scripts"),
-  createScript: (payload: { name: string; engine: ScriptEngine; code: string; params?: Record<string, unknown> }) =>
+  importScriptFromUrl: (url: string) =>
+    request<ScriptImportUrlResponse>("/api/scripts/import-url", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    }),
+  createScript: (payload: {
+    name: string;
+    engine: ScriptEngine;
+    code: string;
+    params?: Record<string, unknown>;
+    source_url?: string;
+    inputs?: Record<string, unknown>;
+    mounted?: boolean;
+    mount_order?: number;
+  }) =>
     request<ScriptRecord>("/api/scripts", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  updateScript: (id: string, payload: { name?: string; code?: string; params?: Record<string, unknown> }) =>
+  updateScript: (
+    id: string,
+    payload: {
+      name?: string;
+      code?: string;
+      params?: Record<string, unknown>;
+      source_url?: string;
+      inputs?: Record<string, unknown>;
+      mounted?: boolean;
+      mount_order?: number;
+    }
+  ) =>
     request<ScriptRecord>(`/api/scripts/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(payload),

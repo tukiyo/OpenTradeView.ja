@@ -250,7 +250,19 @@ export interface ScriptRecord {
   engine: ScriptEngine;
   code: string;
   params: Record<string, unknown>;
+  source_url?: string;
+  inputs?: Record<string, unknown>;
+  mounted?: boolean;
+  mount_order?: number;
   updated_at: number;
+}
+
+export interface ScriptImportUrlResponse {
+  name: string;
+  source_url: string;
+  raw_url: string;
+  code: string;
+  line_count: number;
 }
 
 export interface BacktestTrade {
@@ -291,11 +303,152 @@ export interface BacktestRunRecord {
   created_at: number;
 }
 
+export type PinePlotStyle =
+  | "line"
+  | "linebr"
+  | "stepline"
+  | "histogram"
+  | "columns"
+  | "circles"
+  | "cross"
+  | "area"
+  | "hline";
+
 export interface ScriptPlotSeries {
   title: string;
   color: string;
   pane: "main" | "sub";
-  data: Array<{ time: number; value: number }>;
+  style?: PinePlotStyle;
+  lineWidth?: number;
+  lineStyle?: "solid" | "dashed" | "dotted";
+  display?: string;
+  data: Array<{ time: number; value: number | null }>;
+}
+
+export interface PineInputMeta {
+  id: string;
+  name: string;
+  title: string;
+  varId?: string;
+  type: "int" | "float" | "bool" | "string" | "color" | "source" | "timeframe" | "session" | string;
+  defval: unknown;
+  group?: string;
+  inline?: string;
+  tooltip?: string;
+  minval?: number;
+  maxval?: number;
+  step?: number;
+  options?: Array<string | number>;
+}
+
+export interface PineFillPoint {
+  time: number;
+  top: number;
+  bottom: number;
+  color: string;
+}
+
+export interface PineFillSpec {
+  title: string;
+  plot1: string;
+  plot2: string;
+  color: string;
+  points: PineFillPoint[];
+}
+
+export interface PineBgColorPoint {
+  time: number;
+  color: string;
+}
+
+export interface PineBarColorPoint {
+  time: number;
+  color: string;
+}
+
+export interface PineShapePoint {
+  title: string;
+  time: number;
+  location: "AboveBar" | "BelowBar" | "Top" | "Bottom" | "Absolute" | string;
+  shape: string;
+  char?: string;
+  color: string;
+  text: string;
+  textcolor: string;
+  size: "tiny" | "small" | "normal" | "large" | "auto" | string;
+}
+
+export interface PineLineDrawing {
+  id: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  xloc: "bi" | "bt" | string;
+  extend: "none" | "l" | "r" | "b" | "left" | "right" | "both" | string;
+  color: string;
+  style: string;
+  width: number;
+}
+
+export interface PineLabelDrawing {
+  id: number;
+  x: number;
+  y: number;
+  text: string;
+  xloc: "bi" | "bt" | string;
+  yloc: "pr" | "ab" | "bl" | "price" | "abovebar" | "belowbar" | string;
+  color: string;
+  style: string;
+  textcolor: string;
+  size: "tiny" | "small" | "normal" | "large" | "huge" | "auto" | string;
+  textalign?: string;
+}
+
+export interface PineBoxDrawing {
+  id: number;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  xloc: "bi" | "bt" | string;
+  extend?: string;
+  border_color: string;
+  border_style: string;
+  border_width: number;
+  bgcolor: string;
+  text: string;
+  text_color: string;
+  text_size: string;
+  text_halign?: string;
+  text_valign?: string;
+}
+
+export interface PineTableCell {
+  text: string;
+  width?: number;
+  height?: number;
+  text_color?: string;
+  text_halign?: string;
+  text_valign?: string;
+  text_size?: string;
+  bgcolor?: string;
+  tooltip?: string;
+  _merged?: boolean;
+  _merge_parent?: { row: number; col: number; colspan?: number; rowspan?: number } | null;
+}
+
+export interface PineTableDrawing {
+  id: number;
+  position: string;
+  columns: number;
+  rows: number;
+  bgcolor: string;
+  frame_color: string;
+  frame_width: number;
+  border_color: string;
+  border_width: number;
+  cells: PineTableCell[][];
 }
 
 export interface ScriptTradeMarker {
@@ -311,6 +464,30 @@ export interface ScriptOverlayState {
   visible: boolean;
   plots: ScriptPlotSeries[];
   markers: ScriptTradeMarker[];
+}
+
+export interface MountedScriptOverlay {
+  id: string;
+  scriptId: string | null;
+  name: string;
+  shortTitle?: string;
+  visible: boolean;
+  overlay: boolean;
+  running?: boolean;
+  error?: string | null;
+  inputs: Record<string, unknown>;
+  inputMetas: PineInputMeta[];
+  plots: ScriptPlotSeries[];
+  fills: PineFillSpec[];
+  bgcolors: PineBgColorPoint[];
+  barcolors: PineBarColorPoint[];
+  shapes: PineShapePoint[];
+  lines: PineLineDrawing[];
+  labels: PineLabelDrawing[];
+  boxes: PineBoxDrawing[];
+  tables: PineTableDrawing[];
+  markers: ScriptTradeMarker[];
+  warnings?: string[];
 }
 
 export type AlertConditionKind =

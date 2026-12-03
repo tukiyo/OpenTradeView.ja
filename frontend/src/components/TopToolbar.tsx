@@ -6,6 +6,7 @@ import {
   Bookmark,
   Calendar,
   Clock,
+  FileCode2,
   LayoutGrid,
   Moon,
   RefreshCw,
@@ -81,6 +82,7 @@ export function TopToolbar() {
     toggleColorScheme,
     setSearchModalOpen,
     setIndicatorModalOpen,
+    setPineImportModalOpen,
     loadPaneData,
     setSplitMode,
     setSyncOption,
@@ -172,6 +174,15 @@ export function TopToolbar() {
         >
           <Activity className="w-3.5 h-3.5 text-[var(--tv-accent)]" />
           <span>技术指标</span>
+        </button>
+
+        <button
+          onClick={() => setPineImportModalOpen(true)}
+          className="flex items-center gap-1 px-2 py-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] cursor-pointer shrink-0"
+          title="从本地文件或 GitHub 链接导入 .pine 脚本"
+        >
+          <FileCode2 className="w-3.5 h-3.5 text-[#26a69a]" />
+          <span>导入 Pine</span>
         </button>
 
         <button
@@ -488,6 +499,15 @@ export function TopToolbar() {
               className="touch-target w-9 h-9 flex items-center justify-center rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] cursor-pointer"
             >
               <Activity className="w-4 h-4 text-[var(--tv-accent)]" />
+            </button>
+
+            <button
+              onClick={() => setPineImportModalOpen(true)}
+              aria-label="导入 Pine 脚本"
+              title="导入 .pine"
+              className="touch-target w-9 h-9 flex items-center justify-center rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] cursor-pointer"
+            >
+              <FileCode2 className="w-4 h-4 text-[#26a69a]" />
             </button>
 
             <button

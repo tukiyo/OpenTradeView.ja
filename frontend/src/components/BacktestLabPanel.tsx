@@ -55,7 +55,7 @@ export function BacktestLabPanel() {
   const {
     scripts,
     timezone,
-    scriptOverlay,
+    mountedScripts,
     backtestRuns,
     lastBacktestRun,
     loadScripts,
@@ -65,6 +65,7 @@ export function BacktestLabPanel() {
     setScriptOverlay,
     toggleScriptOverlayVisible,
   } = useAppStore();
+  const scriptOverlay = mountedScripts.find((m) => m.id === "backtest-overlay") ?? null;
 
   const [engine, setEngine] = useState<"python" | "pine">("python");
   const [selectedScriptId, setSelectedScriptId] = useState<string>("");

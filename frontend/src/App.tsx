@@ -7,6 +7,8 @@ import { IndicatorModal } from "./components/IndicatorModal";
 import { LeftDrawingBar } from "./components/LeftDrawingBar";
 import { MobileBottomNav } from "./components/MobileBottomNav";
 import { PasswordGate } from "./components/PasswordGate";
+import { PineImportModal } from "./components/PineImportModal";
+import { PineInputsModal } from "./components/PineInputsModal";
 import { ReplayControlBar } from "./components/ReplayControlBar";
 import { RightWatchlistPanel } from "./components/RightWatchlistPanel";
 import { SymbolSearchModal } from "./components/SymbolSearchModal";
@@ -29,6 +31,7 @@ export default function App() {
     loadWatchlist,
     bootstrapDefaultLayout,
     loadAlerts,
+    loadScripts,
     upsertQuote,
     upsertLiveBar,
     pushAlertToast,
@@ -48,7 +51,8 @@ export default function App() {
     void loadWatchlist();
     void bootstrapDefaultLayout();
     void loadAlerts();
-  }, [authChecked, authRequired, authenticated, loadWatchlist, bootstrapDefaultLayout, loadAlerts]);
+    void loadScripts();
+  }, [authChecked, authRequired, authenticated, loadWatchlist, bootstrapDefaultLayout, loadAlerts, loadScripts]);
 
   const sockRef = useRef<ReturnType<typeof createQuoteSocket> | null>(null);
 
@@ -152,6 +156,8 @@ export default function App() {
       <AlertToastStack />
       <SymbolSearchModal />
       <IndicatorModal />
+      <PineImportModal />
+      <PineInputsModal />
     </div>
   );
 }

@@ -79,6 +79,10 @@ CREATE TABLE IF NOT EXISTS scripts (
     engine TEXT NOT NULL,
     code TEXT NOT NULL,
     params_json TEXT NOT NULL DEFAULT '{}',
+    source_url TEXT NOT NULL DEFAULT '',
+    inputs_json TEXT NOT NULL DEFAULT '{}',
+    mounted INTEGER NOT NULL DEFAULT 0,
+    mount_order INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
 );
 
@@ -139,10 +143,25 @@ def get_db(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    """对历史数据库执行幂等列迁移，确保老表结构平滑升级。"""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(scripts)").fetchall()}
+    migrations = [
+        ("source_url", "TEXT NOT NULL DEFAULT ''"),
+        ("inputs_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("mounted", "INTEGER NOT NULL DEFAULT 0"),
+        ("mount_order", "INTEGER NOT NULL DEFAULT 0"),
+    ]
+    for col_name, col_def in migrations:
+        if col_name not in cols:
+            conn.execute(f"ALTER TABLE scripts ADD COLUMN {col_name} {col_def}")
+
+
 def init_db(db_path: str | None = None) -> None:
     """初始化表结构并写入默认自选列表（仅在 watchlist 为空时）。"""
     with get_db(db_path) as conn:
         conn.executescript(SCHEMA_SQL)
+        _migrate_schema(conn)
         count_row = conn.execute("SELECT COUNT(*) AS cnt FROM watchlist").fetchone()
         if count_row and count_row["cnt"] == 0:
             now_ts = int(time.time())
