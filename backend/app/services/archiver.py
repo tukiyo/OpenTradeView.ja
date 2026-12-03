@@ -1,7 +1,7 @@
-"""后台定时增量归档服务。
+"""后台定时增量归档与保留期清理服务。
 
-定期对自选股列表拉取 1m/5m/15m/1h/1d 最新 K 线并写入 SQLite，
-长期在 VM 102 运行后可沉淀超出 Yahoo 7天/60天免费窗口的本地分钟线历史。
+定期对自选股列表分批轮转拉取 1m/5m/15m/1h/1d 最新 K 线写入 SQLite，
+并在每轮结束后按策略清理超期高频分钟数据，实现长期沉淀与体积封顶。
 """
 
 import asyncio
@@ -16,14 +16,23 @@ ARCHIVE_INTERVALS = ("1m", "5m", "15m", "1h", "1d")
 
 
 class BackgroundArchiver:
-    def __init__(self, bar_store: BarStoreService, interval_sec: int = 300, db_path: str | None = None) -> None:
+    def __init__(
+        self,
+        bar_store: BarStoreService,
+        interval_sec: int = 300,
+        db_path: str | None = None,
+        batch_size: int = 15,
+    ) -> None:
         self.bar_store = bar_store
         self.interval_sec = max(60, interval_sec)
         self.db_path = db_path
+        self.batch_size = max(1, batch_size)
+        self._cursor = 0
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self.last_run_at: int = 0
         self.last_archived_bars: int = 0
+        self.last_pruned_bars: int = 0
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -41,11 +50,23 @@ class BackgroundArchiver:
 
     def _get_watchlist_symbols(self) -> list[str]:
         with get_db(self.db_path) as conn:
-            rows = conn.execute("SELECT symbol FROM watchlist ORDER BY sort_order ASC").fetchall()
+            rows = conn.execute("SELECT symbol FROM watchlist ORDER BY sort_order ASC, added_at ASC").fetchall()
         return [str(r["symbol"]) for r in rows]
 
+    def _next_batch(self, symbols: list[str]) -> list[str]:
+        if not symbols:
+            return []
+        n = len(symbols)
+        if n <= self.batch_size:
+            self._cursor = 0
+            return symbols
+        start = self._cursor % n
+        batch = [symbols[(start + i) % n] for i in range(self.batch_size)]
+        self._cursor = (start + self.batch_size) % n
+        return batch
+
     async def run_once(self) -> int:
-        symbols = self._get_watchlist_symbols()
+        symbols = self._next_batch(self._get_watchlist_symbols())
         total_saved = 0
         for sym in symbols:
             if self._stop_event.is_set():
@@ -65,6 +86,7 @@ class BackgroundArchiver:
                 # 温和节流，避免连续高频打到 Yahoo 429
                 await asyncio.sleep(0.35)
         self.last_archived_bars = total_saved
+        self.last_pruned_bars = self.bar_store.prune_old_bars()
         return total_saved
 
     async def _run_loop(self) -> None:

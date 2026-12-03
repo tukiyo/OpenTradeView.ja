@@ -133,12 +133,17 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const updateDrawing = useAppStore((s) => s.updateDrawing);
   const enterReplayAtIndex = useAppStore((s) => s.enterReplayAtIndex);
   const exitReplay = useAppStore((s) => s.exitReplay);
+  const loadOlderPaneBars = useAppStore((s) => s.loadOlderPaneBars);
 
   const paperPriceLinesRef = useRef<IPriceLine[]>([]);
   const lastScreenshotIdRef = useRef<number>(0);
   const seriesStructKeyRef = useRef<string>("");
   const lastBarCountRef = useRef<number>(0);
   const lastBarTsRef = useRef<number | null>(null);
+  const prevHistoryKeyRef = useRef<string>("");
+  const prevFirstTsRef = useRef<number | null>(null);
+  const prevTotalCountRef = useRef<number>(0);
+  const olderLoadAtRef = useRef<number>(0);
   const builtinUpdatersRef = useRef<Array<(nextBars: Bar[], lastBar: Bar) => void>>([]);
 
   const [hoverBar, setHoverBar] = useState<Bar | null>(null);
@@ -149,7 +154,7 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
   const [countdownText, setCountdownText] = useState<string | null>(null);
 
   const isPaneActive = activePaneId === paneId;
-  const { symbol, interval, bars: rawBars, barsLoading, barsError, chartStyle, indicators, drawings } = pane;
+  const { symbol, interval, bars: rawBars, barsLoading, loadingOlderBars, hasMoreHistory, barsError, chartStyle, indicators, drawings } = pane;
   const isReplayPane = replay.active && replay.paneId === paneId && replay.cutoffIndex !== null;
   const bars = useMemo(
     () => (isReplayPane && replay.cutoffIndex !== null ? sliceReplayBars(rawBars, replay.cutoffIndex) : rawBars),
@@ -179,6 +184,9 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     magnetMode,
     syncOptions,
     isPaneActive,
+    isReplayPane,
+    loadingOlderBars: Boolean(loadingOlderBars),
+    hasMoreHistory: hasMoreHistory ?? true,
   });
   liveStateRef.current = {
     barMap,
@@ -190,6 +198,9 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     magnetMode,
     syncOptions,
     isPaneActive,
+    isReplayPane,
+    loadingOlderBars: Boolean(loadingOlderBars),
+    hasMoreHistory: hasMoreHistory ?? true,
   };
 
   // 工具切换时清空未完成的草稿点
@@ -321,12 +332,24 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
       }
     };
 
+    const handleVisibleLogicalRange = (range: { from: number; to: number } | null) => {
+      const st = liveStateRef.current;
+      if (!range || range.from >= 60) return;
+      if (st.isReplayPane || !st.hasMoreHistory || st.loadingOlderBars || st.bars.length === 0) return;
+      const nowMs = Date.now();
+      if (nowMs - olderLoadAtRef.current < 600) return;
+      olderLoadAtRef.current = nowMs;
+      void loadOlderPaneBars(paneId);
+    };
+
     chart.subscribeCrosshairMove(handleCrosshairMove);
     chart.timeScale().subscribeVisibleTimeRangeChange(handleVisibleTimeRange);
+    chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleLogicalRange);
 
     return () => {
       chart.unsubscribeCrosshairMove(handleCrosshairMove);
       chart.timeScale().unsubscribeVisibleTimeRangeChange(handleVisibleTimeRange);
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleVisibleLogicalRange);
       chartSyncBus.unregister(paneId);
       chart.remove();
       chartRef.current = null;
@@ -461,6 +484,16 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     const chart = chartRef.current;
     if (!chart) return;
 
+    const prevLogicalRange = chart.timeScale().getVisibleLogicalRange();
+    const historyKey = `${symbol}:${interval}`;
+    const isPrependedHistory =
+      prevHistoryKeyRef.current === historyKey &&
+      prevFirstTsRef.current !== null &&
+      bars.length > prevTotalCountRef.current &&
+      bars.length > 0 &&
+      bars[0].ts < prevFirstTsRef.current;
+    const prependedCount = isPrependedHistory ? bars.length - prevTotalCountRef.current : 0;
+
     const barColorMap = new Map<number, string>();
     if (isPaneActive && visibilityLayers.scriptsAndPositions) {
       for (const sc of mountedScripts) {
@@ -537,6 +570,9 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
         }
         lastBarCountRef.current = bars.length;
         lastBarTsRef.current = lastBar.ts;
+        prevHistoryKeyRef.current = historyKey;
+        prevFirstTsRef.current = bars[0]?.ts ?? null;
+        prevTotalCountRef.current = bars.length;
         setHoverBar((prev) =>
           prev === null || prev.ts === prevLastTs || prev.ts === lastBar.ts ? lastBar : prev
         );
@@ -897,7 +933,18 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
     seriesStructKeyRef.current = structKey;
     lastBarCountRef.current = bars.length;
     lastBarTsRef.current = bars.length > 0 ? bars[bars.length - 1].ts : null;
-    setHoverBar(bars.length > 0 ? bars[bars.length - 1] : null);
+    prevHistoryKeyRef.current = historyKey;
+    prevFirstTsRef.current = bars[0]?.ts ?? null;
+    prevTotalCountRef.current = bars.length;
+
+    if (isPrependedHistory && prependedCount > 0 && prevLogicalRange !== null) {
+      chart.timeScale().setVisibleLogicalRange({
+        from: prevLogicalRange.from + prependedCount,
+        to: prevLogicalRange.to + prependedCount,
+      });
+    } else {
+      setHoverBar(bars.length > 0 ? bars[bars.length - 1] : null);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode, isPaneActive, mountedScripts, visibilityLayers, compareSymbols]);
 
@@ -1603,6 +1650,11 @@ export function ChartContainer({ paneId }: ChartContainerProps) {
               </span>
             )}
           </>
+        )}
+        {loadingOlderBars && (
+          <span className="px-1.5 py-0.2 rounded bg-[#2962ff24] text-[#60a5fa] text-[10px]">
+            加载更早历史...
+          </span>
         )}
       </div>
 

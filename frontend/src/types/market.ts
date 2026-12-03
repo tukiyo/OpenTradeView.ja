@@ -115,6 +115,7 @@ export interface BarsResponse {
   session_mode: SessionMode;
   market_type: string;
   cache_hit: boolean;
+  has_more?: boolean;
   bars: Bar[];
 }
 
@@ -231,6 +232,8 @@ export interface ChartPaneState {
   indicators: IndicatorConfig[];
   bars: Bar[];
   barsLoading: boolean;
+  loadingOlderBars?: boolean;
+  hasMoreHistory?: boolean;
   barsError: string | null;
   cacheHit: boolean;
   marketType: string;

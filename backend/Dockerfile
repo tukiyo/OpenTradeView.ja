@@ -11,6 +11,7 @@ COPY pyproject.toml ./
 RUN uv pip install --system --no-cache .
 
 COPY app ./app
+COPY scripts ./scripts
 
 RUN mkdir -p /app/data
 

@@ -164,6 +164,7 @@ export type DrawingCommand =
 
 // 为同一会话内的 request.security 多周期拉取提供 15s 内存级 Promise 去重缓存
 const securityBarsCache = new Map<string, { ts: number; promise: Promise<Bar[]> }>();
+const groupQuoteLastPrefetch = new Map<string, number>();
 
 async function fetchBarsCached(symbol: string, interval: string, sessionMode: SessionMode): Promise<Bar[]> {
   const key = `${symbol}::${interval}::${sessionMode}`;
@@ -220,6 +221,8 @@ function makePane(id: string, symbol: string, interval: Interval = "5m", indicat
     indicators: (indicators ?? DEFAULT_INDICATORS).map((i) => ({ ...i, params: { ...i.params } })),
     bars: [],
     barsLoading: false,
+    loadingOlderBars: false,
+    hasMoreHistory: true,
     barsError: null,
     cacheHit: false,
     marketType: "us_equity",
@@ -501,7 +504,9 @@ interface AppState {
   deleteHeatmapPreset: (id: string) => Promise<void>;
 
   loadPaneData: (paneId: string, refresh?: boolean) => Promise<void>;
+  loadOlderPaneBars: (paneId: string) => Promise<number>;
   loadAllPanesData: (refresh?: boolean) => Promise<void>;
+  prefetchGroupQuotes: (symbols: string[]) => Promise<void>;
   upsertLiveBar: (symbol: string, interval: string, bar: Bar) => void;
   upsertQuote: (quote: Quote) => void;
   setStreamStatus: (
@@ -1683,9 +1688,44 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadWatchlist: async () => {
     const list = await api.getWatchlist();
     set({ watchlist: list });
-    for (const item of list.slice(0, 6)) {
+    for (const item of list.slice(0, 8)) {
       api.getQuote(item.symbol).then((q) => get().upsertQuote(q)).catch(() => undefined);
     }
+  },
+
+  prefetchGroupQuotes: async (symbols) => {
+    const now = Date.now();
+    const currentQuotes = get().quotes;
+    const candidates: string[] = [];
+    for (const raw of symbols) {
+      const sym = raw.trim().toUpperCase();
+      if (!sym) continue;
+      if (currentQuotes[sym]?.price !== null && currentQuotes[sym]?.price !== undefined) {
+        const lastAt = groupQuoteLastPrefetch.get(sym) ?? 0;
+        if (now - lastAt < 60_000) continue;
+      }
+      const lastAt = groupQuoteLastPrefetch.get(sym) ?? 0;
+      if (now - lastAt < 60_000) continue;
+      groupQuoteLastPrefetch.set(sym, now);
+      candidates.push(sym);
+      if (candidates.length >= 25) break;
+    }
+    if (candidates.length === 0) return;
+
+    const concurrency = 4;
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(concurrency, candidates.length) }, async () => {
+      while (cursor < candidates.length) {
+        const sym = candidates[cursor++];
+        try {
+          const q = await api.getQuote(sym);
+          get().upsertQuote(q);
+        } catch {
+          // ignore
+        }
+      }
+    });
+    await Promise.all(workers);
   },
 
   addToWatchlist: async (symbol, name = "") => {
@@ -1794,9 +1834,11 @@ export const useAppStore = create<AppState>((set, get) => ({
             ...p,
             bars: barsRes.bars,
             cacheHit: barsRes.cache_hit,
+            hasMoreHistory: barsRes.has_more ?? false,
             marketType: barsRes.market_type,
             drawings: drawingsRes,
             barsLoading: false,
+            loadingOlderBars: false,
           };
         }),
       }));
@@ -1818,6 +1860,53 @@ export const useAppStore = create<AppState>((set, get) => ({
             : p
         ),
       }));
+    }
+  },
+
+  loadOlderPaneBars: async (paneId) => {
+    const pane = get().panes.find((p) => p.id === paneId);
+    if (
+      !pane ||
+      pane.loadingOlderBars ||
+      pane.hasMoreHistory === false ||
+      pane.bars.length === 0 ||
+      get().replay.active
+    ) {
+      return 0;
+    }
+    const { symbol, interval, sessionMode } = pane;
+    const beforeTs = pane.bars[0].ts;
+
+    set((s) => ({
+      panes: s.panes.map((p) => (p.id === paneId ? { ...p, loadingOlderBars: true } : p)),
+    }));
+
+    try {
+      const res = await api.getBars(symbol, interval, sessionMode, false, { limit: 1200, beforeTs });
+      let addedCount = 0;
+      set((s) => ({
+        panes: s.panes.map((p) => {
+          if (p.id !== paneId) return p;
+          if (p.symbol !== symbol || p.interval !== interval || p.sessionMode !== sessionMode) {
+            return { ...p, loadingOlderBars: false };
+          }
+          const existingFirstTs = p.bars[0]?.ts ?? beforeTs;
+          const older = res.bars.filter((b) => b.ts < existingFirstTs);
+          addedCount = older.length;
+          return {
+            ...p,
+            bars: older.length > 0 ? [...older, ...p.bars] : p.bars,
+            hasMoreHistory: Boolean(res.has_more),
+            loadingOlderBars: false,
+          };
+        }),
+      }));
+      return addedCount;
+    } catch {
+      set((s) => ({
+        panes: s.panes.map((p) => (p.id === paneId ? { ...p, loadingOlderBars: false } : p)),
+      }));
+      return 0;
     }
   },
 

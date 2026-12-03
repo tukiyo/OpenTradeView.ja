@@ -21,6 +21,7 @@ async def get_bars(
     interval: str = Query(default="5m", pattern="^(1m|2m|3m|5m|10m|15m|30m|1h|2h|4h|6h|12h|1d|1wk|1mo)$"),
     session_mode: Literal["eth", "rth"] = Query(default="eth"),
     limit: int = Query(default=800, ge=10, le=5000),
+    before_ts: int | None = Query(default=None, ge=1),
     refresh: bool = Query(default=False),
 ):
     bar_store = request.app.state.bar_store
@@ -30,6 +31,7 @@ async def get_bars(
             interval=interval,
             session_mode=session_mode,
             limit=limit,
+            before_ts=before_ts,
             refresh=refresh,
         )
     except Exception as exc:

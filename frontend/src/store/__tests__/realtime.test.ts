@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { api } from "../../services/api";
 import { useAppStore } from "../useAppStore";
 import type { Bar, Quote } from "../../types/market";
 
@@ -91,5 +92,45 @@ describe("实时行情状态与增量 K 线 Store", () => {
     expect(st.connected).toBe(true);
     expect(st.mode).toBe("live");
     expect(st.provider).toBe("yahoo_ws");
+  });
+
+  it("loadOlderPaneBars 支持去重前置拼接历史并同步 hasMoreHistory", async () => {
+    const pane = useAppStore.getState().panes[0];
+    const currentBars: Bar[] = [
+      { ts: 1764700300, open: 10, high: 11, low: 9, close: 10.5, volume: 100, session: "regular", trade_date: "2025-12-02" },
+      { ts: 1764700600, open: 10.5, high: 11.5, low: 10, close: 11, volume: 120, session: "regular", trade_date: "2025-12-02" },
+    ];
+    useAppStore.setState((s) => ({
+      panes: s.panes.map((p, idx) =>
+        idx === 0 ? { ...p, symbol: "NVDA", interval: "1d", bars: currentBars, hasMoreHistory: true, loadingOlderBars: false } : p
+      ),
+    }));
+
+    const spy = vi.spyOn(api, "getBars").mockResolvedValueOnce({
+      symbol: "NVDA",
+      interval: "1d",
+      session_mode: "eth",
+      market_type: "us_equity",
+      cache_hit: false,
+      has_more: false,
+      bars: [
+        { ts: 1764600000, open: 8, high: 9, low: 7.5, close: 8.5, volume: 80, session: "regular", trade_date: "2025-12-01" },
+        // 包含一条同时间戳边界数据，应被去重过滤
+        { ts: 1764700300, open: 10, high: 11, low: 9, close: 10.5, volume: 100, session: "regular", trade_date: "2025-12-02" },
+      ],
+    });
+
+    const added = await useAppStore.getState().loadOlderPaneBars(pane.id);
+    expect(added).toBe(1);
+    const updated = useAppStore.getState().panes[0];
+    expect(updated.bars).toHaveLength(3);
+    expect(updated.bars[0].ts).toBe(1764600000);
+    expect(updated.hasMoreHistory).toBe(false);
+    expect(updated.loadingOlderBars).toBe(false);
+    spy.mockRestore();
+
+    useAppStore.setState((s) => ({
+      panes: s.panes.map((p, idx) => (idx === 0 ? { ...p, symbol: pane.symbol, interval: pane.interval, bars: pane.bars } : p)),
+    }));
   });
 });

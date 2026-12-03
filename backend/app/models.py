@@ -21,6 +21,7 @@ class BarsResponse(BaseModel):
     session_mode: Literal["eth", "rth"]
     market_type: str
     cache_hit: bool
+    has_more: bool = False
     bars: list[BarModel]
 
 

@@ -71,10 +71,19 @@ export const api = {
       body: JSON.stringify({ password }),
     }),
   searchSymbols: (q: string) => request<SearchResult[]>(`/api/search?q=${encodeURIComponent(q)}`),
-  getBars: (symbol: string, interval: string, sessionMode: "eth" | "rth", refresh = false) =>
-    request<BarsResponse>(
-      `/api/bars?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&session_mode=${sessionMode}&limit=1200&refresh=${refresh}`
-    ),
+  getBars: (
+    symbol: string,
+    interval: string,
+    sessionMode: "eth" | "rth",
+    refresh = false,
+    options?: { limit?: number; beforeTs?: number }
+  ) => {
+    const limit = options?.limit ?? 1200;
+    const beforeQuery = options?.beforeTs ? `&before_ts=${encodeURIComponent(String(options.beforeTs))}` : "";
+    return request<BarsResponse>(
+      `/api/bars?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&session_mode=${sessionMode}&limit=${limit}${beforeQuery}&refresh=${refresh}`
+    );
+  },
   getQuote: (symbol: string) => request<Quote>(`/api/quote?symbol=${encodeURIComponent(symbol)}`),
   getSummary: (symbol: string) => request<SymbolSummary>(`/api/summary/${encodeURIComponent(symbol)}`),
   getEvents: (symbol: string) => request<MarketEvent[]>(`/api/events/${encodeURIComponent(symbol)}`),

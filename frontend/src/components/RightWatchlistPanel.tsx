@@ -14,7 +14,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useActivePane, useAppStore } from "../store/useAppStore";
 import type { WatchlistFlagColor } from "../types/market";
 import { DRAWING_TOOL_LABELS } from "../utils/drawingMath";
@@ -77,6 +77,7 @@ export function RightWatchlistPanel({
     clearPaneDrawings,
     toggleIndicator,
     removeIndicator,
+    prefetchGroupQuotes,
   } = useAppStore();
 
   const { symbol, drawings, indicators } = pane;
@@ -88,6 +89,15 @@ export function RightWatchlistPanel({
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const draggingRef = useRef(false);
 
+  const groupCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of watchlist) {
+      const gid = item.group_id || "default";
+      map.set(gid, (map.get(gid) ?? 0) + 1);
+    }
+    return map;
+  }, [watchlist]);
+
   const filteredWatchlist = useMemo(() => {
     return watchlist.filter((item) => {
       const grp = item.group_id || "default";
@@ -96,6 +106,12 @@ export function RightWatchlistPanel({
       return true;
     });
   }, [watchlist, activeWatchlistGroupId, activeFlagFilter]);
+
+  useEffect(() => {
+    if (filteredWatchlist.length > 0) {
+      void prefetchGroupQuotes(filteredWatchlist.map((w) => w.symbol));
+    }
+  }, [activeWatchlistGroupId, filteredWatchlist, prefetchGroupQuotes]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, typeof filteredWatchlist>();
@@ -311,7 +327,7 @@ export function RightWatchlistPanel({
                     : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] bg-[var(--tv-bg)]/60"
                 }`}
               >
-                {g.name}
+                {g.name} ({groupCounts.get(g.id) ?? 0})
               </button>
             ))}
             <button

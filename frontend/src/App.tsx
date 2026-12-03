@@ -89,10 +89,24 @@ export default function App() {
 
   const sockRef = useRef<ReturnType<typeof createQuoteSocket> | null>(null);
 
+  const activeWatchlistGroupId = useAppStore((s) => s.activeWatchlistGroupId);
   const subscribedSymbolsKey = useMemo(() => {
-    const set = new Set([...watchlist.map((w) => w.symbol), ...panes.map((p) => p.symbol)]);
-    return Array.from(set).sort().join(",");
-  }, [watchlist, panes]);
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    const add = (sym: string) => {
+      const s = sym.trim().toUpperCase();
+      if (s && !seen.has(s)) {
+        seen.add(s);
+        ordered.push(s);
+      }
+    };
+    panes.forEach((p) => add(p.symbol));
+    watchlist
+      .filter((w) => activeWatchlistGroupId === "all" || (w.group_id || "default") === activeWatchlistGroupId)
+      .forEach((w) => add(w.symbol));
+    watchlist.forEach((w) => add(w.symbol));
+    return ordered.join(",");
+  }, [watchlist, panes, activeWatchlistGroupId]);
 
   const activePanesKey = useMemo(() => {
     const seen = new Set<string>();

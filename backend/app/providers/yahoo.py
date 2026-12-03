@@ -10,7 +10,7 @@
 import asyncio
 import math
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 import httpx
@@ -32,7 +32,7 @@ from app.sessions import classify_bar_session, detect_market_type, get_current_m
 
 DEFAULT_PERIOD_MAP: dict[str, str] = {
     "1m": "7d",
-    "2m": "30d",
+    "2m": "60d",
     "3m": "7d",
     "5m": "60d",
     "10m": "60d",
@@ -134,6 +134,41 @@ class YahooProvider(MarketDataProvider):
         self._events_cache: dict[str, tuple[float, list[MarketEventModel]]] = {}
         self._fundamentals_cache: dict[str, tuple[float, FundamentalsResponse]] = {}
 
+    def _df_to_bars(self, sym: str, df: pd.DataFrame, interval_for_session: str) -> list[BarModel]:
+        """将 yfinance DataFrame 统一转换为 BarModel 列表并标注交易时段。"""
+        if df is None or df.empty:
+            return []
+        bars: list[BarModel] = []
+        idx = df.index
+        if idx.tz is None:
+            idx = idx.tz_localize("UTC")
+        else:
+            idx = idx.tz_convert("UTC")
+
+        for ts_pd, row in zip(idx, df.itertuples(index=False)):
+            open_val = getattr(row, "Open", None)
+            high_val = getattr(row, "High", None)
+            low_val = getattr(row, "Low", None)
+            close_val = getattr(row, "Close", None)
+            vol_val = getattr(row, "Volume", 0.0)
+            if pd.isna(open_val) or pd.isna(high_val) or pd.isna(low_val) or pd.isna(close_val):
+                continue
+            ts_sec = int(ts_pd.timestamp())
+            session, trade_date = classify_bar_session(sym, ts_sec, interval=interval_for_session)
+            bars.append(
+                BarModel(
+                    ts=ts_sec,
+                    open=float(open_val),
+                    high=float(high_val),
+                    low=float(low_val),
+                    close=float(close_val),
+                    volume=0.0 if pd.isna(vol_val) else float(vol_val),
+                    session=session,
+                    trade_date=trade_date,
+                )
+            )
+        return bars
+
     async def fetch_bars(self, symbol: str, interval: str, period: str | None = None) -> list[BarModel]:
         sym = symbol.strip().upper()
         spec = RESAMPLE_SPEC.get(interval)
@@ -149,40 +184,7 @@ class YahooProvider(MarketDataProvider):
                 auto_adjust=False,
                 actions=False,
             )
-            if df is None or df.empty:
-                return []
-
-            bars: list[BarModel] = []
-            # 统一转成 UTC Unix 秒级时间戳
-            idx = df.index
-            if idx.tz is None:
-                idx = idx.tz_localize("UTC")
-            else:
-                idx = idx.tz_convert("UTC")
-
-            for ts_pd, row in zip(idx, df.itertuples(index=False)):
-                open_val = getattr(row, "Open", None)
-                high_val = getattr(row, "High", None)
-                low_val = getattr(row, "Low", None)
-                close_val = getattr(row, "Close", None)
-                vol_val = getattr(row, "Volume", 0.0)
-                if pd.isna(open_val) or pd.isna(high_val) or pd.isna(low_val) or pd.isna(close_val):
-                    continue
-                ts_sec = int(ts_pd.timestamp())
-                session, trade_date = classify_bar_session(sym, ts_sec, interval=fetch_interval)
-                bars.append(
-                    BarModel(
-                        ts=ts_sec,
-                        open=float(open_val),
-                        high=float(high_val),
-                        low=float(low_val),
-                        close=float(close_val),
-                        volume=0.0 if pd.isna(vol_val) else float(vol_val),
-                        session=session,
-                        trade_date=trade_date,
-                    )
-                )
-            return bars
+            return self._df_to_bars(sym, df, fetch_interval)
 
         async with self._sem:
             raw_bars = await asyncio.to_thread(_sync_history)
@@ -190,6 +192,52 @@ class YahooProvider(MarketDataProvider):
         if spec is not None:
             return aggregate_bars(sym, raw_bars, spec[1], interval)
         return raw_bars
+
+    async def fetch_bars_deep_history(self, symbol: str, interval: str) -> list[BarModel]:
+        """按周期回补 Yahoo 允许的最大历史窗口（1m 分段拉近 28 天，1d 拉 10 年，1wk/1mo 拉 max）。"""
+        sym = symbol.strip().upper()
+        if interval in ("1m", "3m"):
+            now_dt = datetime.now(timezone.utc)
+            by_ts: dict[int, BarModel] = {}
+            for chunk_idx in range(4):
+                end_dt = now_dt - timedelta(days=7 * chunk_idx)
+                start_dt = now_dt - timedelta(days=7 * (chunk_idx + 1))
+
+                def _sync_chunk(s_dt: datetime = start_dt, e_dt: datetime = end_dt) -> list[BarModel]:
+                    ticker = yf.Ticker(sym)
+                    df = ticker.history(
+                        start=s_dt,
+                        end=e_dt,
+                        interval="1m",
+                        prepost=True,
+                        auto_adjust=False,
+                        actions=False,
+                    )
+                    return self._df_to_bars(sym, df, "1m")
+
+                try:
+                    async with self._sem:
+                        chunk_bars = await asyncio.to_thread(_sync_chunk)
+                    for b in chunk_bars:
+                        by_ts[b.ts] = b
+                except Exception:
+                    # 早于可用区间时停步即可，保留已拿到的数据
+                    if chunk_idx > 0:
+                        break
+                await asyncio.sleep(0.15)
+
+            merged = [by_ts[ts] for ts in sorted(by_ts)]
+            if interval == "3m":
+                return aggregate_bars(sym, merged, 180, "3m")
+            return merged
+
+        if interval in ("2m", "5m", "10m", "15m", "30m"):
+            return await self.fetch_bars(sym, interval, period="60d")
+        if interval in ("1h", "2h", "4h", "6h", "12h"):
+            return await self.fetch_bars(sym, interval, period="730d")
+        if interval == "1d":
+            return await self.fetch_bars(sym, interval, period="10y")
+        return await self.fetch_bars(sym, interval, period="max")
 
     async def fetch_quote(self, symbol: str) -> QuoteModel:
         sym = symbol.strip().upper()

@@ -41,7 +41,6 @@ CREATE TABLE IF NOT EXISTS bars (
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (symbol, interval, ts)
 );
-CREATE INDEX IF NOT EXISTS idx_bars_symbol_interval_ts ON bars(symbol, interval, ts);
 
 CREATE TABLE IF NOT EXISTS watchlist (
     symbol TEXT PRIMARY KEY,
@@ -227,7 +226,8 @@ def get_db(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
 
 
 def _migrate_schema(conn: sqlite3.Connection) -> None:
-    """对历史数据库执行幂等列迁移，确保老表结构平滑升级。"""
+    """对历史数据库执行幂等列迁移与冗余索引清理，确保老表结构平滑升级。"""
+    conn.execute("DROP INDEX IF EXISTS idx_bars_symbol_interval_ts")
     cols = {row["name"] for row in conn.execute("PRAGMA table_info(scripts)").fetchall()}
     migrations = [
         ("source_url", "TEXT NOT NULL DEFAULT ''"),

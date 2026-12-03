@@ -20,6 +20,10 @@ class MarketDataProvider(ABC):
     async def fetch_bars(self, symbol: str, interval: str, period: str | None = None) -> list[BarModel]:
         """拉取指定标的和周期的历史 K 线。"""
 
+    async def fetch_bars_deep_history(self, symbol: str, interval: str) -> list[BarModel]:
+        """拉取该数据源允许的最大深度历史 K 线，默认回退到 fetch_bars。"""
+        return await self.fetch_bars(symbol, interval, period=None)
+
     @abstractmethod
     async def fetch_quote(self, symbol: str) -> QuoteModel:
         """拉取单标的最新报价快照。"""
