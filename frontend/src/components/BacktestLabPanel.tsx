@@ -4,6 +4,7 @@ import { api } from "../services/api";
 import { useActivePane, useAppStore } from "../store/useAppStore";
 import type { BacktestEquityPoint, BacktestRunRecord, ScriptTradeMarker } from "../types/market";
 import { runPineScript } from "../utils/pineRunner";
+import { simulateIndicatorSignalBacktest } from "../utils/pineSignalBacktest";
 import { formatPrice, formatUnixTime } from "../utils/time";
 
 function EquitySvgChart({ points, initialCash }: { points: BacktestEquityPoint[]; initialCash: number }) {
@@ -140,26 +141,58 @@ export function BacktestLabPanel() {
         setLastBacktestRun(run);
         applyRunToChart(run, []);
       } else {
-        const pineRes = await runPineScript(code, pane.bars, pane.symbol, pane.interval);
-        if (!pineRes.metrics) {
-          throw new Error("请使用 Pine strategy(...) 与 strategy.entry(...) 语句进行策略回测");
+        const activeSaved = scripts.find((s) => s.id === selectedScriptId);
+        const activeMounted = mountedScripts.find((m) => m.id === selectedScriptId);
+        const scriptInputs = activeMounted?.inputs ?? activeSaved?.inputs;
+
+        const pineRes = await runPineScript(code, pane.bars, pane.symbol, pane.interval, {
+          inputs: scriptInputs,
+          fetchBars: async (sym, iv) => (await api.getBars(sym, iv, pane.sessionMode, false, { limit: 1500 })).bars,
+        });
+
+        let metrics = pineRes.metrics;
+        let trades = pineRes.trades;
+        let equityCurve = pineRes.equityCurve;
+        let markers = pineRes.markers;
+
+        if (!metrics) {
+          const sim = simulateIndicatorSignalBacktest({
+            bars: pane.bars,
+            shapes: pineRes.shapes,
+            labels: pineRes.labels,
+            code,
+            initialCash: cash,
+            commissionRate: comm,
+            slippageBps: slip,
+          });
+          if (!sim) {
+            throw new Error(
+              "该脚本仅为画线指标、未产生买卖信号（BUY/SELL），请使用带买卖信号的指标（如 ASM Pro）或 Pine strategy(...) 脚本进行回测"
+            );
+          }
+          metrics = sim.metrics;
+          trades = sim.trades;
+          equityCurve = sim.equityCurve;
+          markers = sim.markers;
         }
+
         const localRun: BacktestRunRecord = {
           id: `pine-${Date.now()}`,
           script_id: selectedScriptId || null,
           symbol: pane.symbol,
           interval: pane.interval,
-          metrics: pineRes.metrics,
-          trades: pineRes.trades,
-          equity_curve: pineRes.equityCurve,
+          metrics,
+          trades,
+          equity_curve: equityCurve,
           created_at: Math.floor(Date.now() / 1000),
         };
         setLastBacktestRun(localRun);
+        const alreadyMounted = Boolean(activeMounted && activeMounted.id !== "backtest-overlay");
         setScriptOverlay({
           name: pineRes.title,
           visible: true,
-          plots: pineRes.plots,
-          markers: pineRes.markers,
+          plots: alreadyMounted ? [] : pineRes.plots,
+          markers,
         });
       }
       setMobileSection("report");
