@@ -8,20 +8,20 @@ from app.models import (
     BarModel,
     FundamentalsResponse,
     MarketEventModel,
+    NewsItemModel,
     QuoteModel,
     SearchResultModel,
 )
 
 
 class MarketDataProvider(ABC):
-    """行情数据提供者基类，便于后续接入除 Yahoo 之外的其他数据源。"""
+    """行情数据提供者基类。"""
 
     @abstractmethod
     async def fetch_bars(self, symbol: str, interval: str, period: str | None = None) -> list[BarModel]:
         """拉取指定标的和周期的历史 K 线。"""
 
     async def fetch_bars_deep_history(self, symbol: str, interval: str) -> list[BarModel]:
-        """拉取该数据源允许的最大深度历史 K 线，默认回退到 fetch_bars。"""
         return await self.fetch_bars(symbol, interval, period=None)
 
     @abstractmethod
@@ -37,13 +37,15 @@ class MarketDataProvider(ABC):
         """拉取标的基本面与概况信息。"""
 
     async def fetch_events(self, symbol: str) -> list[MarketEventModel]:
-        """拉取财报(E)/分红(D)/拆股(S)事件。"""
         return []
+
+    async def fetch_news(self, symbol: str) -> list[NewsItemModel]:
+        """轻量拉取单标的新闻流，默认降级复用 fetch_fundamentals。"""
+        return (await self.fetch_fundamentals(symbol, "annual")).news
 
     async def fetch_fundamentals(
         self, symbol: str, period_type: Literal["annual", "quarterly"] = "annual"
     ) -> FundamentalsResponse:
-        """拉取财务三表、分析师评级与关联新闻。"""
         return FundamentalsResponse(
             symbol=symbol.strip().upper(),
             period_type=period_type,

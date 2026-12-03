@@ -1,14 +1,18 @@
-"""实时报价与当前 K 线增量 WebSocket 广播服务（Yahoo 实时流 + 轮询兜底）。"""
+"""实时报价与 K 线增量 WebSocket 广播服务（倒排索引 + 预编码并发扇出 + 有界缓存）。"""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+from datetime import date, datetime, timezone
 from typing import Any
 
 from fastapi import WebSocket
 
+from app.core.cache import TTLCache
+from app.core.timeframes import INTRADAY_INTERVAL_SECONDS
 from app.models import BarModel, QuoteModel
 from app.providers.base import MarketDataProvider
 from app.services.bar_store import BarStoreService
@@ -17,136 +21,81 @@ from app.sessions import classify_bar_session
 
 logger = logging.getLogger("openview.streamer")
 
-INTRADAY_INTERVAL_SECONDS: dict[str, int] = {
-    "1m": 60,
-    "2m": 120,
-    "3m": 180,
-    "5m": 300,
-    "10m": 600,
-    "15m": 900,
-    "30m": 1800,
-    "1h": 3600,
-    "2h": 7200,
-    "4h": 14400,
-    "6h": 21600,
-    "12h": 43200,
-}
+
+def _same_macro_period(prev_date: str, new_date: str, interval: str) -> bool:
+    if not prev_date or prev_date == new_date:
+        return True
+    if interval == "1wk":
+        try:
+            return date.fromisoformat(prev_date).isocalendar()[:2] == date.fromisoformat(new_date).isocalendar()[:2]
+        except ValueError:
+            return prev_date == new_date
+    return prev_date[:7] == new_date[:7] if interval == "1mo" else False
 
 
-def apply_tick_to_bar(
-    last_bar: BarModel | None,
-    symbol: str,
-    interval: str,
-    price: float,
-    tick_ts: int,
-    volume_delta: float = 0.0,
-) -> BarModel | None:
-    """将实时成交 Tick 增量合成为当前周期最新 K 线（支持跨周期自动开新柱）。"""
+def apply_tick_to_bar(last_bar: BarModel | None, symbol: str, interval: str, price: float, tick_ts: int, volume_delta: float = 0.0) -> BarModel | None:
+    """将实时成交 Tick 增量合成为当前周期最新 K 线（支持日/周/月跨期开新柱与美股 1h :30 网格对齐）。"""
     if last_bar is None:
         return None
-
     vol_inc = max(0.0, float(volume_delta))
     if interval in ("1d", "1wk", "1mo"):
-        return last_bar.model_copy(
-            update={
-                "high": max(last_bar.high, price),
-                "low": min(last_bar.low, price),
-                "close": price,
-                "volume": last_bar.volume + vol_inc,
-            }
-        )
+        if tick_ts < last_bar.ts:
+            return None
+        session, trade_date = classify_bar_session(symbol, tick_ts, interval=interval)
+        if _same_macro_period(last_bar.trade_date, trade_date, interval):
+            return last_bar.model_copy(update={"high": max(last_bar.high, price), "low": min(last_bar.low, price), "close": price, "volume": last_bar.volume + vol_inc})
+        new_ts = int(datetime.fromisoformat(trade_date).replace(tzinfo=timezone.utc).timestamp())
+        return BarModel(ts=new_ts if new_ts > last_bar.ts else tick_ts, open=price, high=price, low=price, close=price, volume=vol_inc, session=session, trade_date=trade_date)
 
     step = INTRADAY_INTERVAL_SECONDS.get(interval)
     if step is None:
         return None
-
-    if step <= 1800 and last_bar.ts % step != 0:
+    # 美股 1h/高周期若基准落在 :30 网格，沿用 :30 相位偏移，防止与历史 :30 柱分叉
+    offset = 1800 if (step >= 3600 and last_bar.ts % 3600 == 1800) else 0
+    if offset == 0 and step <= 1800 and last_bar.ts % step != 0:
         last_bar = last_bar.model_copy(update={"ts": (last_bar.ts // step) * step})
-
-    bucket_ts = (tick_ts // step) * step
+    bucket_ts = ((tick_ts - offset) // step) * step + offset
     if bucket_ts < last_bar.ts:
         return None
-
     if bucket_ts == last_bar.ts:
-        return last_bar.model_copy(
-            update={
-                "high": max(last_bar.high, price),
-                "low": min(last_bar.low, price),
-                "close": price,
-                "volume": last_bar.volume + vol_inc,
-            }
-        )
-
+        return last_bar.model_copy(update={"high": max(last_bar.high, price), "low": min(last_bar.low, price), "close": price, "volume": last_bar.volume + vol_inc})
     session, trade_date = classify_bar_session(symbol, bucket_ts, interval=interval)
-    return BarModel(
-        ts=bucket_ts,
-        open=price,
-        high=price,
-        low=price,
-        close=price,
-        volume=vol_inc,
-        session=session,
-        trade_date=trade_date,
-    )
+    return BarModel(ts=bucket_ts, open=price, high=price, low=price, close=price, volume=vol_inc, session=session, trade_date=trade_date)
 
 
 class QuoteStreamer:
-    """管理 WebSocket 客户端订阅，优先通过 Yahoo 实时流推送，断线自动降级并发轮询。"""
+    """管理 WebSocket 客户端订阅，优先 Yahoo 实时流，断线自动降级并发轮询。"""
 
     def __init__(
-        self,
-        provider: MarketDataProvider,
-        bar_store: BarStoreService,
-        poll_interval_sec: int = 5,
-        enable_yahoo_ws: bool = False,
-        bar_sync_interval_sec: int = 45,
-        yahoo_client: YahooLiveClient | None = None,
-        throttle_sec: float = 0.15,
-        flush_interval_sec: float = 0.2,
-        reconnect_grace_sec: float = 3.0,
+        self, provider: MarketDataProvider, bar_store: BarStoreService, poll_interval_sec: int = 5,
+        enable_yahoo_ws: bool = False, bar_sync_interval_sec: int = 45, yahoo_client: YahooLiveClient | None = None,
+        throttle_sec: float = 0.15, flush_interval_sec: float = 0.2, reconnect_grace_sec: float = 3.0,
     ) -> None:
-        self.provider = provider
-        self.bar_store = bar_store
-        self.poll_interval_sec = max(1, poll_interval_sec)
-        self.enable_yahoo_ws = bool(enable_yahoo_ws or yahoo_client is not None)
-        self.bar_sync_interval_sec = max(10, bar_sync_interval_sec)
-        self.throttle_sec = max(0.0, throttle_sec)
-        self.flush_interval_sec = max(0.05, flush_interval_sec)
-        self.reconnect_grace_sec = max(0.0, reconnect_grace_sec)
-
-        self._yahoo_client: YahooLiveClient | None = (
-            yahoo_client if yahoo_client is not None else (YahooLiveClient() if self.enable_yahoo_ws else None)
-        )
+        self.provider, self.bar_store = provider, bar_store
+        self.poll_interval_sec, self.enable_yahoo_ws = max(1, poll_interval_sec), bool(enable_yahoo_ws or yahoo_client is not None)
+        self.bar_sync_interval_sec, self.throttle_sec = max(10, bar_sync_interval_sec), max(0.0, throttle_sec)
+        self.flush_interval_sec, self.reconnect_grace_sec = max(0.05, flush_interval_sec), max(0.0, reconnect_grace_sec)
+        self._yahoo_client = yahoo_client if yahoo_client is not None else (YahooLiveClient() if self.enable_yahoo_ws else None)
         self._stream_mode: str = "live" if self.enable_yahoo_ws else "polling"
         self._reconnecting_since: float | None = None
-
         self._clients: dict[WebSocket, dict[str, Any]] = {}
-        self._latest_quotes: dict[str, QuoteModel] = {}
-        self._latest_bars: dict[tuple[str, str], BarModel] = {}
-        self._last_day_volume: dict[str, float] = {}
+        self._symbol_clients: dict[str, set[WebSocket]] = {}
+        self._pair_clients: dict[tuple[str, str], set[WebSocket]] = {}
+        self._latest_quotes: TTLCache[str, QuoteModel] = TTLCache(maxsize=512, default_ttl=3600)
+        self._latest_bars: TTLCache[tuple[str, str], BarModel] = TTLCache(maxsize=512, default_ttl=3600)
+        self._missing_bar_pairs: TTLCache[tuple[str, str], bool] = TTLCache(maxsize=512, default_ttl=15)
+        self._last_day_volume: dict[str, tuple[str, float]] = {}
         self._last_sent_at: dict[str, float] = {}
         self._dirty_symbols: set[str] = set()
-
-        self._loop_task: asyncio.Task[None] | None = None
-        self._yahoo_task: asyncio.Task[None] | None = None
-        self._flush_task: asyncio.Task[None] | None = None
+        self._loop_task = self._yahoo_task = self._flush_task = None
         self._warmup_tasks: set[asyncio.Task[None]] = set()
         self._stop_event = asyncio.Event()
 
     def _provider_label(self) -> str:
-        if self.enable_yahoo_ws and self._stream_mode == "live":
-            return "yahoo_ws"
-        if self.enable_yahoo_ws and self._stream_mode == "reconnecting":
-            return "yahoo_ws"
-        return "polling"
+        return "yahoo_ws" if (self.enable_yahoo_ws and self._stream_mode in ("live", "reconnecting")) else "polling"
 
     def _build_status_payload(self) -> dict[str, Any]:
-        return {
-            "type": "stream_status",
-            "mode": self._stream_mode,
-            "provider": self._provider_label(),
-            "connected": True,
-        }
+        return {"type": "stream_status", "mode": self._stream_mode, "provider": self._provider_label(), "connected": True}
 
     def start(self) -> None:
         self._stop_event.clear()
@@ -154,10 +103,7 @@ class QuoteStreamer:
             self._loop_task = asyncio.create_task(self._run_loop(), name="openview-streamer")
         if self.enable_yahoo_ws and self._yahoo_client is not None:
             if self._yahoo_task is None or self._yahoo_task.done():
-                self._yahoo_task = asyncio.create_task(
-                    self._yahoo_client.run(self._handle_yahoo_raw_message, self._handle_yahoo_status),
-                    name="openview-yahoo-live",
-                )
+                self._yahoo_task = asyncio.create_task(self._yahoo_client.run(self._handle_yahoo_raw_message, self._handle_yahoo_status), name="openview-yahoo-live")
             if self._flush_task is None or self._flush_task.done():
                 self._flush_task = asyncio.create_task(self._flush_loop(), name="openview-streamer-flush")
 
@@ -176,240 +122,135 @@ class QuoteStreamer:
 
     async def register(self, ws: WebSocket) -> None:
         await ws.accept()
-        self._clients[ws] = {
-            "symbols": set(),
-            "active_symbol": None,
-            "interval": "5m",
-            "active_panes": [],
-        }
-        await self._broadcast_payload(ws, self._build_status_payload())
+        self._clients[ws] = {"symbols": set(), "active_panes": set()}
+        await self._send_one(ws, self._build_status_payload())
+
+    def _remove_client_indexes(self, ws: WebSocket, state: dict[str, Any]) -> None:
+        for key, table in (("symbols", self._symbol_clients), ("active_panes", self._pair_clients)):
+            for item in state.get(key, ()):
+                if (bucket := table.get(item)) is not None:
+                    bucket.discard(ws)
+                    if not bucket:
+                        table.pop(item, None)
 
     def unregister(self, ws: WebSocket) -> None:
-        self._clients.pop(ws, None)
+        if (state := self._clients.pop(ws, None)):
+            self._remove_client_indexes(ws, state)
         self._sync_yahoo_subscriptions()
 
-    def _collect_all_subscriptions(self) -> tuple[set[str], set[tuple[str, str]]]:
-        all_symbols: set[str] = set()
-        active_pairs: set[tuple[str, str]] = set()
-        for state in list(self._clients.values()):
-            all_symbols.update(state["symbols"])
-            panes = state.get("active_panes") or []
-            if panes:
-                for sym, iv in panes:
-                    active_pairs.add((sym, iv))
-            elif state.get("active_symbol"):
-                active_pairs.add((state["active_symbol"], state.get("interval", "5m")))
-        return all_symbols, active_pairs
-
     def _sync_yahoo_subscriptions(self) -> None:
-        if not self.enable_yahoo_ws or self._yahoo_client is None:
-            return
-        all_symbols, _ = self._collect_all_subscriptions()
-        self._yahoo_client.set_subscriptions(all_symbols)
+        if self.enable_yahoo_ws and self._yahoo_client is not None:
+            self._yahoo_client.set_subscriptions(set(self._symbol_clients.keys()))
+
+    def _track_task(self, coro: Any, name: str) -> None:
+        t = asyncio.create_task(coro, name=name)
+        self._warmup_tasks.add(t)
+        t.add_done_callback(self._warmup_tasks.discard)
 
     def _schedule_warmup(self, missing_symbols: list[str], missing_pairs: list[tuple[str, str]]) -> None:
-        if self._stop_event.is_set() or (not missing_symbols and not missing_pairs):
-            return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        if loop.is_closed():
-            return
+        if not self._stop_event.is_set() and (missing_symbols or missing_pairs):
+            try:
+                if not asyncio.get_running_loop().is_closed():
+                    self._track_task(self._fetch_and_broadcast(missing_symbols[:10], missing_pairs[:6], refresh_bars=False), "openview-streamer-warmup")
+            except RuntimeError:
+                pass
 
-        async def _warmup() -> None:
-            sem = asyncio.Semaphore(4)
-
-            async def _fetch_q(sym: str) -> None:
-                if sym in self._latest_quotes:
-                    return
-                async with sem:
-                    try:
-                        q = await self.provider.fetch_quote(sym)
-                        if sym not in self._latest_quotes:
-                            self._latest_quotes[sym] = q
-                            await self._broadcast_symbol_update(sym, quote=q, bars_to_send={})
-                    except Exception as exc:
-                        logger.debug("初始化报价预热失败 %s: %s", sym, exc)
-
-            async def _fetch_b(sym: str, iv: str) -> None:
-                if (sym, iv) in self._latest_bars:
-                    return
-                async with sem:
-                    try:
-                        resp = await self.bar_store.get_bars(sym, interval=iv, session_mode="eth", limit=2, refresh=False)
-                        if resp.bars and (sym, iv) not in self._latest_bars:
-                            self._latest_bars[(sym, iv)] = resp.bars[-1]
-                    except Exception as exc:
-                        logger.debug("初始化 K 线基准预热失败 %s %s: %s", sym, iv, exc)
-
-            tasks = [_fetch_q(s) for s in missing_symbols[:10]] + [_fetch_b(s, iv) for s, iv in missing_pairs[:6]]
-            if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
-
-        task = loop.create_task(_warmup(), name="openview-streamer-warmup")
-        self._warmup_tasks.add(task)
-        task.add_done_callback(lambda t: self._warmup_tasks.discard(t))
-
-    def update_subscription(
-        self,
-        ws: WebSocket,
-        symbols: list[str],
-        active_symbol: str | None = None,
-        interval: str | None = None,
-        active_panes: list[tuple[str, str]] | None = None,
-    ) -> None:
+    def update_subscription(self, ws: WebSocket, symbols: list[str], active_symbol: str | None = None, interval: str | None = None, active_panes: list[tuple[str, str]] | None = None) -> None:
         state = self._clients.get(ws)
         if state is None:
             return
-
+        self._remove_client_indexes(ws, state)
         norm_symbols = {s.strip().upper() for s in symbols if s and s.strip()}
         norm_active_sym = active_symbol.strip().upper() if active_symbol and active_symbol.strip() else None
         norm_interval = (interval or "5m").strip() or "5m"
-
-        norm_panes: list[tuple[str, str]] = []
-        seen_panes: set[tuple[str, str]] = set()
+        norm_panes: set[tuple[str, str]] = set()
         if active_panes:
             for s, iv in active_panes:
-                sym_u = (s or "").strip().upper()
-                iv_s = (iv or "5m").strip() or "5m"
-                if sym_u and (sym_u, iv_s) not in seen_panes:
-                    seen_panes.add((sym_u, iv_s))
-                    norm_panes.append((sym_u, iv_s))
+                if (sym_u := (s or "").strip().upper()):
+                    norm_panes.add((sym_u, (iv or "5m").strip() or "5m"))
                     norm_symbols.add(sym_u)
-
-        if not norm_panes and norm_active_sym:
-            norm_panes.append((norm_active_sym, norm_interval))
-
+        elif norm_active_sym:
+            norm_panes.add((norm_active_sym, norm_interval))
         if norm_active_sym:
             norm_symbols.add(norm_active_sym)
-
-        state["symbols"] = norm_symbols
-        state["active_symbol"] = norm_active_sym
-        state["interval"] = norm_interval
-        state["active_panes"] = norm_panes
-
+        state["symbols"], state["active_panes"] = norm_symbols, norm_panes
+        for sym in norm_symbols:
+            self._symbol_clients.setdefault(sym, set()).add(ws)
+        for pair in norm_panes:
+            self._pair_clients.setdefault(pair, set()).add(ws)
         self._sync_yahoo_subscriptions()
 
-        # 若内存已有缓存，立即向当前订阅客户端补发首帧；无缓存则异步预热
-        missing_symbols: list[str] = []
-        missing_pairs: list[tuple[str, str]] = []
         try:
-            loop = asyncio.get_running_loop()
-            can_schedule = not loop.is_closed()
+            can_schedule = not asyncio.get_running_loop().is_closed()
         except RuntimeError:
             can_schedule = False
-
-        cached_quotes_to_send: list[dict[str, Any]] = []
+        missing_symbols: list[str] = []
+        missing_pairs: list[tuple[str, str]] = []
+        snapshots: list[dict[str, Any]] = []
         for sym in sorted(norm_symbols):
-            q = self._latest_quotes.get(sym)
-            if q is not None:
-                cached_quotes_to_send.append({"type": "quote", "data": q.model_dump()})
+            if (q := self._latest_quotes.get(sym)) is not None:
+                snapshots.append({"type": "quote", "data": q.model_dump()})
             else:
                 missing_symbols.append(sym)
-
-        cached_bars_to_send: list[dict[str, Any]] = []
-        for sym, iv in norm_panes:
-            b = self._latest_bars.get((sym, iv))
-            if b is None:
-                try:
-                    cached, _ = self.bar_store.read_cached_bars(sym, iv, session_mode="eth", limit=1)
-                    if cached:
-                        b = cached[-1]
-                        self._latest_bars[(sym, iv)] = b
-                except Exception:
-                    b = None
-            if b is not None:
-                cached_bars_to_send.append({"type": "bar", "symbol": sym, "interval": iv, "bar": b.model_dump()})
+        for sym, iv in sorted(norm_panes):
+            if (b := self._latest_bars.get((sym, iv))) is not None:
+                snapshots.append({"type": "bar", "symbol": sym, "interval": iv, "bar": b.model_dump()})
             else:
                 missing_pairs.append((sym, iv))
-
-        if can_schedule and (cached_quotes_to_send or cached_bars_to_send):
+        if can_schedule and snapshots:
             async def _send_cached() -> None:
-                for payload in cached_quotes_to_send + cached_bars_to_send:
-                    if ws not in self._clients:
+                for payload in snapshots:
+                    if ws not in self._clients or not await self._send_one(ws, payload):
                         return
-                    await self._broadcast_payload(ws, payload)
-
-            t = asyncio.create_task(_send_cached(), name="openview-streamer-snapshot")
-            self._warmup_tasks.add(t)
-            t.add_done_callback(lambda done: self._warmup_tasks.discard(done))
-
+            self._track_task(_send_cached(), "openview-streamer-snapshot")
         if can_schedule and (missing_symbols or missing_pairs):
             self._schedule_warmup(missing_symbols, missing_pairs)
 
-    async def _broadcast_payload(self, ws: WebSocket, payload: dict[str, Any]) -> bool:
+    async def _send_one(self, ws: WebSocket, payload: dict[str, Any], encoded: str | None = None) -> bool:
         try:
-            await ws.send_json(payload)
+            if encoded is not None and hasattr(ws, "send_text"):
+                await asyncio.wait_for(ws.send_text(encoded), timeout=2.0)
+            else:
+                await asyncio.wait_for(ws.send_json(payload), timeout=2.0)
             return True
         except Exception:
             return False
 
-    async def broadcast_all(self, payload: dict[str, Any]) -> None:
-        """向全部在线 WebSocket 客户端广播消息（用于告警实时弹窗与状态推送）。"""
-        dead: list[WebSocket] = []
-        for ws in list(self._clients.keys()):
-            ok = await self._broadcast_payload(ws, payload)
+    async def _fanout(self, targets: list[WebSocket], payload: dict[str, Any]) -> None:
+        if not targets:
+            return
+        encoded = json.dumps(payload, ensure_ascii=False)
+        results = await asyncio.gather(*(self._send_one(ws, payload, encoded) for ws in targets))
+        for ws, ok in zip(targets, results):
             if not ok:
-                dead.append(ws)
-        for ws in dead:
-            self.unregister(ws)
+                self.unregister(ws)
 
-    def _client_wants_pair(self, state: dict[str, Any], sym: str, iv: str) -> bool:
-        panes = state.get("active_panes") or []
-        if panes:
-            return (sym, iv) in panes
-        return state.get("active_symbol") == sym and state.get("interval", "5m") == iv
+    async def broadcast_all(self, payload: dict[str, Any]) -> None:
+        await self._fanout(list(self._clients.keys()), payload)
 
-    async def _broadcast_symbol_update(
-        self,
-        sym: str,
-        quote: QuoteModel | None,
-        bars_to_send: dict[tuple[str, str], BarModel],
-    ) -> None:
+    async def _broadcast_symbol_update(self, sym: str, quote: QuoteModel | None, bars_to_send: dict[tuple[str, str], BarModel]) -> None:
         if not self._clients:
             return
-        quote_payload = {"type": "quote", "data": quote.model_dump()} if quote is not None else None
-        dead_clients: list[WebSocket] = []
+        if quote is not None and (targets := list(self._symbol_clients.get(sym, ()))):
+            await self._fanout(targets, {"type": "quote", "data": quote.model_dump()})
+        for (b_sym, b_iv), bar in bars_to_send.items():
+            if b_sym == sym and (pair_targets := list(self._pair_clients.get((b_sym, b_iv), ()))):
+                await self._fanout(pair_targets, {"type": "bar", "symbol": b_sym, "interval": b_iv, "bar": bar.model_dump()})
 
-        for ws, state in list(self._clients.items()):
-            if quote_payload is not None and sym in state["symbols"]:
-                ok = await self._broadcast_payload(ws, quote_payload)
-                if not ok:
-                    dead_clients.append(ws)
-                    continue
-            for (b_sym, b_iv), bar in bars_to_send.items():
-                if b_sym != sym:
-                    continue
-                if self._client_wants_pair(state, b_sym, b_iv):
-                    ok = await self._broadcast_payload(
-                        ws,
-                        {
-                            "type": "bar",
-                            "symbol": b_sym,
-                            "interval": b_iv,
-                            "bar": bar.model_dump(),
-                        },
-                    )
-                    if not ok:
-                        dead_clients.append(ws)
-                        break
-
-        for ws in dead_clients:
-            self.unregister(ws)
+    async def _set_mode(self, mode: str) -> None:
+        if self._stream_mode != mode:
+            self._stream_mode = mode
+            await self.broadcast_all(self._build_status_payload())
 
     async def _handle_yahoo_status(self, status: str) -> None:
         if status == "live":
             self._reconnecting_since = None
-            if self._stream_mode != "live":
-                self._stream_mode = "live"
-                await self.broadcast_all(self._build_status_payload())
+            await self._set_mode("live")
         elif status == "reconnecting":
             if self._reconnecting_since is None:
                 self._reconnecting_since = time.monotonic()
             if self._stream_mode == "live":
-                self._stream_mode = "reconnecting"
-                await self.broadcast_all(self._build_status_payload())
+                await self._set_mode("reconnecting")
 
     async def _handle_yahoo_raw_message(self, raw: dict[str, Any]) -> None:
         sym_hint = str(raw.get("id") or "").strip().upper()
@@ -417,56 +258,44 @@ class QuoteStreamer:
         normalized = normalize_yahoo_tick(raw, prev_quote=prev_quote)
         if normalized is None:
             return
-
         quote, tick_ts, day_volume = normalized
         sym = quote.symbol
-
+        if prev_quote and prev_quote.updated_at and tick_ts < prev_quote.updated_at:
+            return
         if self._stream_mode != "live" or self._reconnecting_since is not None:
             self._reconnecting_since = None
-            if self._stream_mode != "live":
-                self._stream_mode = "live"
-                await self.broadcast_all(self._build_status_payload())
+            await self._set_mode("live")
 
         volume_delta = 0.0
         if day_volume is not None:
-            prev_day_vol = self._last_day_volume.get(sym)
-            if prev_day_vol is not None and day_volume > prev_day_vol:
-                volume_delta = day_volume - prev_day_vol
-            self._last_day_volume[sym] = day_volume
+            _, trade_date = classify_bar_session(sym, tick_ts, interval="1m")
+            if (prev_rec := self._last_day_volume.get(sym)) is not None:
+                prev_date, prev_vol = prev_rec
+                volume_delta = (day_volume - prev_vol) if (prev_date == trade_date and day_volume >= prev_vol) else (day_volume if prev_date != trade_date else 0.0)
+            self._last_day_volume[sym] = (trade_date, day_volume)
 
-        self._latest_quotes[sym] = quote
-        _, active_pairs = self._collect_all_subscriptions()
+        self._latest_quotes.set(sym, quote)
         updated_bars: dict[tuple[str, str], BarModel] = {}
-
-        for p_sym, p_iv in active_pairs:
-            if p_sym != sym:
+        for p_sym, p_iv in list(self._pair_clients.keys()):
+            if p_sym != sym or quote.price is None:
                 continue
             seed_bar = self._latest_bars.get((p_sym, p_iv))
-            if seed_bar is None:
+            if seed_bar is None and not self._missing_bar_pairs.get((p_sym, p_iv)):
                 try:
-                    cached, _ = self.bar_store.read_cached_bars(p_sym, p_iv, session_mode="eth", limit=1)
+                    cached, _ = await asyncio.to_thread(self.bar_store.read_cached_bars, p_sym, p_iv, "eth", 1)
                     if cached:
                         seed_bar = cached[-1]
-                        self._latest_bars[(p_sym, p_iv)] = seed_bar
+                        self._latest_bars.set((p_sym, p_iv), seed_bar)
+                    else:
+                        self._missing_bar_pairs.set((p_sym, p_iv), True)
                 except Exception:
-                    seed_bar = None
-            if seed_bar is None or quote.price is None:
-                continue
-            next_bar = apply_tick_to_bar(
-                seed_bar,
-                symbol=p_sym,
-                interval=p_iv,
-                price=quote.price,
-                tick_ts=tick_ts,
-                volume_delta=volume_delta,
-            )
-            if next_bar is not None:
-                self._latest_bars[(p_sym, p_iv)] = next_bar
+                    self._missing_bar_pairs.set((p_sym, p_iv), True)
+            if seed_bar is not None and (next_bar := apply_tick_to_bar(seed_bar, p_sym, p_iv, quote.price, tick_ts, volume_delta)) is not None:
+                self._latest_bars.set((p_sym, p_iv), next_bar)
                 updated_bars[(p_sym, p_iv)] = next_bar
 
         now = time.monotonic()
-        last_sent = self._last_sent_at.get(sym, 0.0)
-        if self.throttle_sec <= 0 or (now - last_sent) >= self.throttle_sec:
+        if self.throttle_sec <= 0 or (now - self._last_sent_at.get(sym, 0.0)) >= self.throttle_sec:
             self._dirty_symbols.discard(sym)
             self._last_sent_at[sym] = now
             await self._broadcast_symbol_update(sym, quote=quote, bars_to_send=updated_bars)
@@ -480,139 +309,53 @@ class QuoteStreamer:
                 break
             except asyncio.TimeoutError:
                 pass
-
             if not self._dirty_symbols:
                 continue
-
             now = time.monotonic()
-            ready = [
-                sym
-                for sym in list(self._dirty_symbols)
-                if (now - self._last_sent_at.get(sym, 0.0)) >= self.throttle_sec
-            ]
-            if not ready:
-                continue
-
-            _, active_pairs = self._collect_all_subscriptions()
-            for sym in ready:
+            for sym in [s for s in list(self._dirty_symbols) if (now - self._last_sent_at.get(s, 0.0)) >= self.throttle_sec]:
                 self._dirty_symbols.discard(sym)
                 self._last_sent_at[sym] = now
-                quote = self._latest_quotes.get(sym)
-                bars_to_send = {
-                    (p_sym, p_iv): self._latest_bars[(p_sym, p_iv)]
-                    for (p_sym, p_iv) in active_pairs
-                    if p_sym == sym and (p_sym, p_iv) in self._latest_bars
-                }
-                await self._broadcast_symbol_update(sym, quote=quote, bars_to_send=bars_to_send)
+                bars_to_send = {pair: b for pair in list(self._pair_clients.keys()) if pair[0] == sym and (b := self._latest_bars.get(pair)) is not None}
+                await self._broadcast_symbol_update(sym, quote=self._latest_quotes.get(sym), bars_to_send=bars_to_send)
 
-    async def _sync_bars_once(self) -> None:
-        """低频校准：在 Yahoo WS 正常时周期拉取完整 OHLCV 与缺失标的快照。"""
-        if not self._clients:
-            return
-        all_symbols, active_pairs = self._collect_all_subscriptions()
-        if not all_symbols and not active_pairs:
-            return
-
+    async def _fetch_and_broadcast(self, symbols: list[str], pairs: list[tuple[str, str]], *, refresh_bars: bool) -> None:
         sem = asyncio.Semaphore(4)
-        missing_quotes = [s for s in sorted(all_symbols)[:20] if s not in self._latest_quotes]
 
-        async def _sync_quote(sym: str) -> None:
+        async def _do_quote(sym: str) -> None:
             async with sem:
                 try:
                     q = await self.provider.fetch_quote(sym)
-                    self._latest_quotes[sym] = q
+                    self._latest_quotes.set(sym, q)
                     await self._broadcast_symbol_update(sym, quote=q, bars_to_send={})
                 except Exception as exc:
-                    logger.debug("低频补全报价失败 %s: %s", sym, exc)
+                    logger.debug("报价拉取失败 %s: %s", sym, exc)
 
-        async def _sync_bar(sym: str, iv: str) -> None:
+        async def _do_bar(sym: str, iv: str) -> None:
             async with sem:
                 try:
-                    resp = await self.bar_store.get_bars(sym, interval=iv, session_mode="eth", limit=2, refresh=True)
+                    resp = await self.bar_store.get_bars(sym, interval=iv, session_mode="eth", limit=2, refresh=refresh_bars)
                     if not resp.bars:
                         return
                     fetched_bar = resp.bars[-1]
                     cur_bar = self._latest_bars.get((sym, iv))
                     if cur_bar is None or fetched_bar.ts >= cur_bar.ts:
-                        self._latest_bars[(sym, iv)] = fetched_bar
+                        self._latest_bars.set((sym, iv), fetched_bar)
+                        self._missing_bar_pairs.delete((sym, iv))
                         await self._broadcast_symbol_update(sym, quote=None, bars_to_send={(sym, iv): fetched_bar})
                 except Exception as exc:
-                    logger.debug("低频校准 K 线失败 %s %s: %s", sym, iv, exc)
+                    logger.debug("K 线拉取失败 %s %s: %s", sym, iv, exc)
 
-        tasks = [_sync_quote(s) for s in missing_quotes] + [
-            _sync_bar(sym, iv) for sym, iv in list(active_pairs)[:8]
-        ]
-        if tasks:
+        if (tasks := [_do_quote(s) for s in symbols] + [_do_bar(s, iv) for s, iv in pairs]):
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    async def _sync_bars_once(self) -> None:
+        if self._clients:
+            missing_q = [s for s in sorted(self._symbol_clients.keys())[:20] if self._latest_quotes.get(s) is None]
+            await self._fetch_and_broadcast(missing_q, list(self._pair_clients.keys())[:8], refresh_bars=True)
+
     async def _tick_once(self) -> None:
-        """轮询兜底：当未启用 Yahoo WS 或长连接断开时并发拉取最新报价与 K 线。"""
-        if not self._clients:
-            return
-
-        all_symbols, active_pairs = self._collect_all_subscriptions()
-        if not all_symbols:
-            return
-
-        sem = asyncio.Semaphore(4)
-        quote_map: dict[str, dict[str, Any]] = {}
-        bar_map: dict[tuple[str, str], dict[str, Any]] = {}
-
-        async def _fetch_q(sym: str) -> None:
-            async with sem:
-                try:
-                    quote = await self.provider.fetch_quote(sym)
-                    self._latest_quotes[sym] = quote
-                    quote_map[sym] = quote.model_dump()
-                except Exception as exc:
-                    logger.debug("实时报价拉取失败 %s: %s", sym, exc)
-
-        async def _fetch_b(sym: str, iv: str) -> None:
-            async with sem:
-                try:
-                    resp = await self.bar_store.get_bars(sym, interval=iv, session_mode="eth", limit=2, refresh=True)
-                    if resp.bars:
-                        latest = resp.bars[-1]
-                        self._latest_bars[(sym, iv)] = latest
-                        bar_map[(sym, iv)] = latest.model_dump()
-                except Exception as exc:
-                    logger.debug("实时 Bar 拉取失败 %s %s: %s", sym, iv, exc)
-
-        await asyncio.gather(
-            *([_fetch_q(sym) for sym in list(all_symbols)[:20]] + [_fetch_b(sym, iv) for sym, iv in list(active_pairs)[:6]]),
-            return_exceptions=True,
-        )
-
-        dead_clients: list[WebSocket] = []
-        for ws, state in list(self._clients.items()):
-            for sym in state["symbols"]:
-                if sym in quote_map:
-                    ok = await self._broadcast_payload(ws, {"type": "quote", "data": quote_map[sym]})
-                    if not ok:
-                        dead_clients.append(ws)
-                        break
-            if ws in dead_clients:
-                continue
-            panes = state.get("active_panes") or (
-                [(state["active_symbol"], state.get("interval", "5m"))] if state.get("active_symbol") else []
-            )
-            for sym, iv in panes:
-                if (sym, iv) in bar_map:
-                    ok = await self._broadcast_payload(
-                        ws,
-                        {
-                            "type": "bar",
-                            "symbol": sym,
-                            "interval": iv,
-                            "bar": bar_map[(sym, iv)],
-                        },
-                    )
-                    if not ok:
-                        dead_clients.append(ws)
-                        break
-
-        for ws in dead_clients:
-            self.unregister(ws)
+        if self._clients and self._symbol_clients:
+            await self._fetch_and_broadcast(list(self._symbol_clients.keys())[:20], list(self._pair_clients.keys())[:6], refresh_bars=True)
 
     async def _run_loop(self) -> None:
         last_bar_sync = 0.0
@@ -620,13 +363,8 @@ class QuoteStreamer:
             try:
                 now = time.monotonic()
                 if self.enable_yahoo_ws and self._yahoo_client is not None:
-                    if (
-                        self._reconnecting_since is not None
-                        and (now - self._reconnecting_since) >= self.reconnect_grace_sec
-                    ):
-                        if self._stream_mode != "polling":
-                            self._stream_mode = "polling"
-                            await self.broadcast_all(self._build_status_payload())
+                    if self._reconnecting_since is not None and (now - self._reconnecting_since) >= self.reconnect_grace_sec:
+                        await self._set_mode("polling")
                         await self._tick_once()
                         wait_timeout = self.poll_interval_sec
                     elif self._stream_mode == "live":
@@ -637,15 +375,12 @@ class QuoteStreamer:
                     else:
                         wait_timeout = 1
                 else:
-                    if self._stream_mode != "polling":
-                        self._stream_mode = "polling"
-                        await self.broadcast_all(self._build_status_payload())
+                    await self._set_mode("polling")
                     await self._tick_once()
                     wait_timeout = self.poll_interval_sec
             except Exception as exc:
                 logger.debug("WebSocket 广播循环异常: %s", exc)
                 wait_timeout = self.poll_interval_sec
-
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=wait_timeout)
             except asyncio.TimeoutError:

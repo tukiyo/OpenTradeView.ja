@@ -1,676 +1,379 @@
 import type { IChartApi, ISeriesApi, SeriesType, Time } from "lightweight-charts";
 import type { Bar, DrawingObject, DrawingPoint, DrawingStyle, DrawingTool } from "../types/market";
-import {
-  computeAnchoredVWAP,
-  computeFRVP,
-  computeHarmonicRatios,
-  computeMeasureMetrics,
-  computePositionMetrics,
-} from "../utils/drawingMath";
+import { computeAbcdRatios, computeAnchoredVWAP, computeFibSpiralPoints, computeFibTimeZoneOffsets, computeFRVP, computeHarmonicRatios, computeInfoLineMetrics, computeMeasureMetrics, computePositionMetrics } from "../utils/drawingMath";
 import { formatPrice } from "../utils/time";
-import { renderExtendedTool } from "./drawingExtendedRenderers";
-import { renderFibGannTool } from "./drawingFibGannRenderers";
 
-export interface ScreenPoint {
-  x: number;
-  y: number;
-}
-
+export interface ScreenPoint { x: number; y: number; }
 export interface RenderedDrawing {
-  id: string;
-  tool_type: DrawingTool;
-  points: DrawingPoint[];
-  screenPoints: ScreenPoint[];
-  style: DrawingStyle;
-  selected: boolean;
-  locked: boolean;
-  isDraft?: boolean;
-  bounds?: { x1: number; y1: number; x2: number; y2: number };
+  id: string; tool_type: DrawingTool; points: DrawingPoint[]; screenPoints: ScreenPoint[];
+  style: DrawingStyle; selected: boolean; locked: boolean; isDraft?: boolean; bounds?: { x1: number; y1: number; x2: number; y2: number };
 }
 
-export function setDash(ctx: CanvasRenderingContext2D, lineStyle?: "solid" | "dashed" | "dotted") {
-  if (lineStyle === "dashed") ctx.setLineDash([6, 4]);
-  else if (lineStyle === "dotted") ctx.setLineDash([2, 3]);
-  else ctx.setLineDash([]);
-}
+const FIB_RET_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1], FIB_RET_COLORS = ["#787b86", "#ef5350", "#f59e0b", "#22c55e", "#2962ff", "#a855f7", "#787b86"];
+const FIB_EXT_LEVELS = [0, 0.618, 1, 1.272, 1.618, 2.618], FIB_CH_RATIOS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0, 1.618];
+const FIB_FAN_RATIOS = [0.236, 0.382, 0.5, 0.618, 0.786, 1.0], FIB_ARC_RATIOS = [0.382, 0.5, 0.618, 0.786, 1.0, 1.618];
+const GANN_FAN_SLOPES = [
+  { label: "8×1", kx: 1, ky: 8, color: "#64748b" }, { label: "4×1", kx: 1, ky: 4, color: "#0ea5e9" }, { label: "3×1", kx: 1, ky: 3, color: "#22c55e" },
+  { label: "2×1", kx: 1, ky: 2, color: "#eab308" }, { label: "1×1", kx: 1, ky: 1, color: "#ef5350" }, { label: "1×2", kx: 2, ky: 1, color: "#f97316" },
+  { label: "1×3", kx: 3, ky: 1, color: "#a855f7" }, { label: "1×4", kx: 4, ky: 1, color: "#3b82f6" }, { label: "1×8", kx: 8, ky: 1, color: "#64748b" },
+];
 
-export function drawBadge(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  text: string,
-  bgColor: string,
-  textColor = "#ffffff"
-) {
-  ctx.save();
-  ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
-  const metrics = ctx.measureText(text);
-  const padX = 6;
-  const h = 18;
-  const w = metrics.width + padX * 2;
-  ctx.fillStyle = bgColor;
-  ctx.beginPath();
-  ctx.roundRect(x, y - h / 2, w, h, 3);
-  ctx.fill();
-  ctx.fillStyle = textColor;
-  ctx.textBaseline = "middle";
-  ctx.fillText(text, x + padX, y);
-  ctx.restore();
-}
-
-export function drawAnchor(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
-  ctx.save();
-  ctx.setLineDash([]);
-  ctx.fillStyle = "#ffffff";
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.restore();
-}
-
+export const setDash = (ctx: CanvasRenderingContext2D, ls?: "solid" | "dashed" | "dotted") => ctx.setLineDash(ls === "dashed" ? [6, 4] : ls === "dotted" ? [2, 3] : []);
 export function withAlpha(hex: string, alpha: number): string {
-  if (!hex.startsWith("#") || (hex.length !== 7 && hex.length !== 4)) {
-    return `rgba(41, 98, 255, ${alpha})`;
-  }
-  const full = hex.length === 4 ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}` : hex;
-  const r = parseInt(full.slice(1, 3), 16);
-  const g = parseInt(full.slice(3, 5), 16);
-  const b = parseInt(full.slice(5, 7), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  if (!hex.startsWith("#") || (hex.length !== 7 && hex.length !== 4)) return `rgba(41, 98, 255, ${alpha})`;
+  const f = hex.length === 4 ? `#${hex[1]}${hex[1]}${hex[2]}${hex[2]}${hex[3]}${hex[3]}` : hex;
+  return `rgba(${parseInt(f.slice(1, 3), 16)}, ${parseInt(f.slice(3, 5), 16)}, ${parseInt(f.slice(5, 7), 16)}, ${alpha})`;
+}
+export function drawBadge(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, bg: string, fg = "#ffffff") {
+  ctx.save(); ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
+  const w = ctx.measureText(text).width + 12;
+  ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(x, y - 9, w, 18, 3); ctx.fill();
+  ctx.fillStyle = fg; ctx.textBaseline = "middle"; ctx.fillText(text, x + 6, y); ctx.restore();
+}
+export function drawAnchor(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
+  ctx.save(); ctx.setLineDash([]); ctx.fillStyle = "#ffffff"; ctx.strokeStyle = color; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore();
+}
+const strokeLine = (ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number) => { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); };
+const extendRay = (ctx: CanvasRenderingContext2D, x0: number, y0: number, dx: number, dy: number, w: number, h: number) => {
+  if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) return;
+  const s = (Math.max(w, h) * 2.5) / Math.hypot(dx, dy);
+  strokeLine(ctx, x0, y0, x0 + dx * s, y0 + dy * s);
+};
+const strokePoly = (ctx: CanvasRenderingContext2D, pts: ScreenPoint[], close = false) => {
+  if (pts.length < 2) return;
+  ctx.beginPath(); ctx.moveTo(pts[0].x, pts[0].y); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y); if (close) ctx.closePath(); ctx.stroke();
+};
+const fillTri = (ctx: CanvasRenderingContext2D, a: ScreenPoint, b: ScreenPoint, c: ScreenPoint, color: string) => {
+  ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.closePath(); ctx.fill();
+};
+const drawArrowHead = (ctx: CanvasRenderingContext2D, fx: number, fy: number, tx: number, ty: number, color: string, len = 11) => {
+  const ang = Math.atan2(ty - fy, tx - fx);
+  ctx.save(); ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(tx, ty);
+  ctx.lineTo(tx - len * Math.cos(ang - Math.PI / 6), ty - len * Math.sin(ang - Math.PI / 6));
+  ctx.lineTo(tx - len * Math.cos(ang + Math.PI / 6), ty - len * Math.sin(ang + Math.PI / 6));
+  ctx.closePath(); ctx.fill(); ctx.restore();
+};
+const timeToX = (tsApi: ReturnType<IChartApi["timeScale"]>, time: number, w: number): number => {
+  const x = tsApi.timeToCoordinate(time as Time); if (x !== null) return Number(x);
+  const r = tsApi.getVisibleRange();
+  return r && typeof r.from === "number" && typeof r.to === "number" && r.to > r.from ? ((time - r.from) / (r.to - r.from)) * w : 80;
+};
+
+export function projectDrawing(d: Pick<DrawingObject, "id" | "points" | "style" | "locked"> & { tool_type: DrawingTool; isDraft?: boolean }, chart: IChartApi, series: ISeriesApi<SeriesType, Time>, selected: boolean): RenderedDrawing | null {
+  if (!d.points.length) return null;
+  const tsApi = chart.timeScale(), w = tsApi.width(), screenPoints: ScreenPoint[] = [];
+  for (const pt of d.points) { const y = series.priceToCoordinate(pt.price); if (y === null) return null; screenPoints.push({ x: timeToX(tsApi, pt.time, w), y: Number(y) }); }
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const p of screenPoints) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); }
+  return { id: d.id, tool_type: d.tool_type, points: d.points, screenPoints, style: d.style, selected, locked: d.locked, isDraft: d.isDraft, bounds: { x1, y1, x2, y2 } };
 }
 
-export function projectDrawing(
-  d: Pick<DrawingObject, "id" | "points" | "style" | "locked"> & { tool_type: DrawingTool; isDraft?: boolean },
-  chart: IChartApi,
-  series: ISeriesApi<SeriesType, Time>,
-  selected: boolean
-): RenderedDrawing | null {
-  if (d.points.length === 0) return null;
-  const tsApi = chart.timeScale();
-  const screenPoints: ScreenPoint[] = [];
-
-  for (const pt of d.points) {
-    const y = series.priceToCoordinate(pt.price);
-    if (y === null) return null;
-    let x = tsApi.timeToCoordinate(pt.time as Time);
-    if (x === null) {
-      // 超出当前视图的时间点估算大致像素位置，保证线段与锚点依然连续绘制
-      const range = tsApi.getVisibleRange();
-      if (range && typeof range.from === "number" && typeof range.to === "number" && range.to > range.from) {
-        const w = tsApi.width();
-        x = (((pt.time - range.from) / (range.to - range.from)) * w) as unknown as typeof x;
-      } else {
-        x = 80 as unknown as typeof x;
-      }
-    }
-    screenPoints.push({ x: Number(x), y: Number(y) });
-  }
-
-  const xs = screenPoints.map((p) => p.x);
-  const ys = screenPoints.map((p) => p.y);
-  return {
-    id: d.id,
-    tool_type: d.tool_type,
-    points: d.points,
-    screenPoints,
-    style: d.style,
-    selected,
-    locked: d.locked,
-    isDraft: d.isDraft,
-    bounds: {
-      x1: Math.min(...xs),
-      y1: Math.min(...ys),
-      x2: Math.max(...xs),
-      y2: Math.max(...ys),
-    },
-  };
-}
-
-export function renderDrawingItem(
-  ctx: CanvasRenderingContext2D,
-  item: RenderedDrawing,
-  width: number,
-  height: number,
-  chart: IChartApi,
-  series: ISeriesApi<SeriesType, Time>,
-  bars: Bar[]
-): void {
-  const color = item.style.color || "#2962ff";
-  const lineWidth = item.style.lineWidth || 2;
-  const pts = item.screenPoints;
-  if (pts.length === 0) return;
-
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = lineWidth;
-  setDash(ctx, item.style.lineStyle);
+export function renderDrawingItem(ctx: CanvasRenderingContext2D, item: RenderedDrawing, width: number, height: number, chart: IChartApi, series: ISeriesApi<SeriesType, Time>, bars: Bar[]): void {
+  const pts = item.screenPoints; if (!pts.length) return;
+  const color = item.style.color || "#2962ff", lw = item.style.lineWidth || 2, p0 = pts[0], p1 = pts[1], p2 = pts[2];
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = lw; setDash(ctx, item.style.lineStyle);
 
   switch (item.tool_type) {
-    case "horizontal_line": {
-      const y = pts[0].y;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-      ctx.stroke();
-      drawBadge(ctx, Math.max(8, width - 92), y, formatPrice(item.points[0].price), color);
-      if (item.selected) drawAnchor(ctx, Math.min(width - 110, Math.max(40, pts[0].x)), y, color);
+    case "horizontal_line":
+    case "horizontal_ray":
+      strokeLine(ctx, item.tool_type === "horizontal_ray" ? p0.x : 0, p0.y, width, p0.y);
+      drawBadge(ctx, Math.max(8, width - 92), p0.y, formatPrice(item.points[0].price), color);
+      if (item.selected && item.tool_type === "horizontal_line") drawAnchor(ctx, Math.min(width - 110, Math.max(40, p0.x)), p0.y, color);
       break;
-    }
-
-    case "vertical_line": {
-      const x = pts[0].x;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
-      ctx.stroke();
-      if (item.selected) drawAnchor(ctx, x, Math.min(height - 30, Math.max(30, pts[0].y)), color);
+    case "vertical_line":
+      strokeLine(ctx, p0.x, 0, p0.x, height);
+      if (item.selected) drawAnchor(ctx, p0.x, Math.min(height - 30, Math.max(30, p0.y)), color);
       break;
-    }
-
-    case "trend_line": {
-      if (pts.length >= 2) {
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        ctx.lineTo(pts[1].x, pts[1].y);
-        ctx.stroke();
-      }
-      break;
-    }
-
-    case "ray": {
-      if (pts.length >= 2) {
-        const dx = pts[1].x - pts[0].x;
-        const dy = pts[1].y - pts[0].y;
-        const len = Math.hypot(dx, dy);
-        if (len > 0.5) {
-          const scale = Math.max(width, height) * 2 / len;
-          ctx.beginPath();
-          ctx.moveTo(pts[0].x, pts[0].y);
-          ctx.lineTo(pts[0].x + dx * scale, pts[0].y + dy * scale);
-          ctx.stroke();
+    case "trend_line":
+    case "info_line":
+    case "arrow_line":
+      if (p1) {
+        strokeLine(ctx, p0.x, p0.y, p1.x, p1.y);
+        if (item.tool_type === "arrow_line") drawArrowHead(ctx, p0.x, p0.y, p1.x, p1.y, color);
+        if (item.tool_type === "info_line" && item.points.length >= 2) {
+          const m = computeInfoLineMetrics(bars, item.points[0], item.points[1], p1.x - p0.x, p1.y - p0.y), sgn = m.priceDiff >= 0 ? "+" : "";
+          drawBadge(ctx, (p0.x + p1.x) / 2 + 8, (p0.y + p1.y) / 2 - 12, `${sgn}${formatPrice(m.priceDiff)} (${sgn}${m.pctChange.toFixed(2)}%) | ${m.barCount}根 ${m.durationLabel} | ${m.angleDeg.toFixed(1)}°`, color);
         }
       }
       break;
-    }
-
-    case "parallel_channel": {
-      if (pts.length >= 2) {
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        ctx.lineTo(pts[1].x, pts[1].y);
-        ctx.stroke();
-        if (pts.length >= 3) {
-          // 计算 p3 到 p1-p2 的垂直/平行偏移
-          const dx = pts[1].x - pts[0].x;
-          const dy = pts[1].y - pts[0].y;
-          const offY = pts[2].y - (pts[0].y + (dx !== 0 ? ((pts[2].x - pts[0].x) / dx) * dy : 0));
-          const p3 = { x: pts[0].x, y: pts[0].y + offY };
-          const p4 = { x: pts[1].x, y: pts[1].y + offY };
-
-          ctx.fillStyle = withAlpha(color, 0.12);
-          ctx.beginPath();
-          ctx.moveTo(pts[0].x, pts[0].y);
-          ctx.lineTo(pts[1].x, pts[1].y);
-          ctx.lineTo(p4.x, p4.y);
-          ctx.lineTo(p3.x, p3.y);
-          ctx.closePath();
-          ctx.fill();
-
-          ctx.beginPath();
-          ctx.moveTo(p3.x, p3.y);
-          ctx.lineTo(p4.x, p4.y);
-          ctx.stroke();
-
-          ctx.save();
-          ctx.setLineDash([4, 4]);
-          ctx.strokeStyle = withAlpha(color, 0.7);
-          ctx.beginPath();
-          ctx.moveTo(pts[0].x, pts[0].y + offY / 2);
-          ctx.lineTo(pts[1].x, pts[1].y + offY / 2);
-          ctx.stroke();
-          ctx.restore();
+    case "ray": if (p1) extendRay(ctx, p0.x, p0.y, p1.x - p0.x, p1.y - p0.y, width, height); break;
+    case "extended_line":
+      if (p1) {
+        const dx = p1.x - p0.x, dy = p1.y - p0.y, len = Math.hypot(dx, dy);
+        if (len > 0.5) { const s = (Math.max(width, height) * 2) / len; strokeLine(ctx, p0.x - dx * s, p0.y - dy * s, p0.x + dx * s, p0.y + dy * s); }
+      }
+      break;
+    case "parallel_channel":
+      if (p1) {
+        strokeLine(ctx, p0.x, p0.y, p1.x, p1.y);
+        if (p2) {
+          const dx = p1.x - p0.x, dy = p1.y - p0.y, offY = p2.y - (p0.y + (dx !== 0 ? ((p2.x - p0.x) / dx) * dy : 0));
+          ctx.fillStyle = withAlpha(color, 0.12); ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.lineTo(p1.x, p1.y + offY); ctx.lineTo(p0.x, p0.y + offY); ctx.closePath(); ctx.fill();
+          strokeLine(ctx, p0.x, p0.y + offY, p1.x, p1.y + offY);
+          ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = withAlpha(color, 0.7); strokeLine(ctx, p0.x, p0.y + offY / 2, p1.x, p1.y + offY / 2); ctx.restore();
         }
       }
       break;
-    }
-
-    case "rectangle": {
-      if (pts.length >= 2) {
-        const x = Math.min(pts[0].x, pts[1].x);
-        const y = Math.min(pts[0].y, pts[1].y);
-        const w = Math.abs(pts[1].x - pts[0].x);
-        const h = Math.abs(pts[1].y - pts[0].y);
-        ctx.fillStyle = withAlpha(color, 0.14);
-        ctx.fillRect(x, y, w, h);
-        ctx.strokeRect(x, y, w, h);
+    case "rectangle":
+    case "zoom_box":
+    case "measure":
+    case "price_range":
+    case "date_range":
+    case "date_price_range":
+      if (p1) {
+        const x = Math.min(p0.x, p1.x), y = Math.min(p0.y, p1.y), w = Math.max(item.tool_type === "rectangle" ? 0 : 4, Math.abs(p1.x - p0.x)), h = Math.max(item.tool_type === "rectangle" ? 0 : 4, Math.abs(p1.y - p0.y));
+        if (item.tool_type === "rectangle") { ctx.fillStyle = withAlpha(color, 0.14); ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h); }
+        else if (item.tool_type === "zoom_box") { ctx.fillStyle = "rgba(41, 98, 255, 0.18)"; ctx.fillRect(x, y, w, h); ctx.strokeStyle = "#2962ff"; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]); ctx.strokeRect(x, y, w, h); drawBadge(ctx, x + 6, y + 12, "松开放大此区域", "#2962ff"); }
+        else if (item.points.length >= 2) {
+          const m = computeMeasureMetrics(bars, item.points[0], item.points[1]), isUp = m.priceDiff >= 0, col = item.tool_type === "date_range" ? "#3b82f6" : isUp ? "#26a69a" : "#ef5350", sgn = isUp ? "+" : "";
+          ctx.fillStyle = item.tool_type === "measure" ? (isUp ? "rgba(38,166,154,0.22)" : "rgba(239,83,80,0.22)") : withAlpha(col, 0.16);
+          ctx.fillRect(x, y, w, h); ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.strokeRect(x, y, w, h);
+          const txt = item.tool_type === "price_range" ? `${sgn}${formatPrice(m.priceDiff)} (${sgn}${m.pctChange.toFixed(2)}%)`
+            : item.tool_type === "date_range" ? `${m.barCount} 根 K 线 · ${m.durationLabel}`
+            : item.tool_type === "measure" ? `${sgn}${formatPrice(m.priceDiff)} (${sgn}${m.pctChange.toFixed(2)}%) | ${m.barCount}根 | ${m.durationLabel}`
+            : `${sgn}${formatPrice(m.priceDiff)} (${sgn}${m.pctChange.toFixed(2)}%) · ${m.barCount}根 · ${m.durationLabel}`;
+          drawBadge(ctx, x + 6, y + h / 2, txt, col);
+        }
       }
       break;
-    }
-
-    case "fib_retracement": {
-      if (pts.length >= 2) {
-        const levels = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
-        const levelColors = ["#787b86", "#ef5350", "#f59e0b", "#22c55e", "#2962ff", "#a855f7", "#787b86"];
-        const xLeft = Math.min(pts[0].x, pts[1].x);
-        const xRight = Math.max(Math.max(pts[0].x, pts[1].x), xLeft + 180);
-        const pStart = item.points[0].price;
-        const pEnd = item.points[1].price;
-        const diffPrice = pEnd - pStart;
-
-        // 对角基准虚线
-        ctx.save();
-        ctx.setLineDash([4, 4]);
-        ctx.strokeStyle = withAlpha(color, 0.55);
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        ctx.lineTo(pts[1].x, pts[1].y);
-        ctx.stroke();
-        ctx.restore();
-
-        let prevY: number | null = null;
-        levels.forEach((lv, idx) => {
-          const lvPrice = pEnd - diffPrice * lv;
-          const lvY = series.priceToCoordinate(lvPrice);
-          if (lvY === null) return;
-          const c = levelColors[idx % levelColors.length];
-          if (prevY !== null) {
-            ctx.fillStyle = withAlpha(c, 0.06);
-            ctx.fillRect(xLeft, Math.min(prevY, lvY), xRight - xLeft, Math.abs(lvY - prevY));
-          }
-          prevY = lvY;
-          ctx.strokeStyle = c;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(xLeft, lvY);
-          ctx.lineTo(xRight, lvY);
-          ctx.stroke();
-
-          ctx.fillStyle = c;
-          ctx.font = "11px monospace";
-          ctx.fillText(`${lv} (${formatPrice(lvPrice)})`, xLeft + 4, lvY - 3);
+    case "ellipse":
+      if (p1) { ctx.fillStyle = withAlpha(color, 0.14); ctx.beginPath(); ctx.ellipse((p0.x + p1.x) / 2, (p0.y + p1.y) / 2, Math.max(4, Math.abs(p1.x - p0.x) / 2), Math.max(4, Math.abs(p1.y - p0.y) / 2), 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+      break;
+    case "triangle": if (p1) { ctx.fillStyle = withAlpha(color, 0.14); strokePoly(ctx, pts, pts.length >= 3); if (pts.length >= 3) ctx.fill(); } break;
+    case "fib_retracement":
+    case "fib_extension":
+      if (p1) {
+        ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = withAlpha(color, 0.55); strokePoly(ctx, p2 ? [p0, p1, p2] : [p0, p1]); ctx.restore();
+        if (item.tool_type === "fib_retracement") {
+          const xL = Math.min(p0.x, p1.x), xR = Math.max(Math.max(p0.x, p1.x), xL + 180), diff = item.points[1].price - item.points[0].price;
+          let prevY: number | null = null;
+          FIB_RET_LEVELS.forEach((lv, idx) => {
+            const p = item.points[1].price - diff * lv, y = series.priceToCoordinate(p); if (y === null) return;
+            const c = FIB_RET_COLORS[idx % FIB_RET_COLORS.length];
+            if (prevY !== null) { ctx.fillStyle = withAlpha(c, 0.06); ctx.fillRect(xL, Math.min(prevY, y), xR - xL, Math.abs(y - prevY)); }
+            prevY = y; ctx.strokeStyle = c; ctx.lineWidth = 1; strokeLine(ctx, xL, y, xR, y); ctx.fillStyle = c; ctx.font = "11px monospace"; ctx.fillText(`${lv} (${formatPrice(p)})`, xL + 4, y - 3);
+          });
+        } else if (p2) {
+          const move = item.points[1].price - item.points[0].price, base = item.points[2].price, xL = p2.x, xR = Math.max(xL + 200, width * 0.85);
+          for (const lv of FIB_EXT_LEVELS) { const p = base + move * lv, y = series.priceToCoordinate(p); if (y !== null) { ctx.strokeStyle = color; ctx.lineWidth = 1; strokeLine(ctx, xL, y, xR, y); ctx.fillStyle = color; ctx.font = "11px monospace"; ctx.fillText(`Ext ${lv} (${formatPrice(p)})`, xL + 4, y - 3); } }
+        }
+      }
+      break;
+    case "fib_channel":
+      if (p1) {
+        const ref = p2 ?? { x: p1.x, y: p1.y - 45 }, offX = ref.x - p0.x, offY = ref.y - p0.y, dx = p1.x - p0.x, dy = p1.y - p0.y, ext = Math.max(1, (Math.abs(dx) > 1 ? width / Math.abs(dx) + 1 : 2) * 0.5);
+        FIB_CH_RATIOS.forEach((r, idx) => {
+          const sx = p0.x + offX * r, sy = p0.y + offY * r;
+          ctx.strokeStyle = r === 0.618 || r === 1 ? "#f59e0b" : color; ctx.lineWidth = r === 0 || r === 1 ? 1.8 : 1; ctx.setLineDash(r === 0 || r === 1 ? [] : [4, 3]);
+          strokeLine(ctx, sx, sy, sx + dx * ext, sy + dy * ext);
+          if (idx % 2 === 0 || r === 0.618) drawBadge(ctx, sx + 6, sy, r.toFixed(3), "rgba(30,34,45,0.85)");
         });
       }
       break;
-    }
-
-    case "fib_extension": {
-      if (pts.length >= 2) {
-        ctx.save();
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        ctx.lineTo(pts[1].x, pts[1].y);
-        if (pts[2]) ctx.lineTo(pts[2].x, pts[2].y);
-        ctx.stroke();
-        ctx.restore();
-
-        if (pts.length >= 3) {
-          const levels = [0, 0.618, 1, 1.272, 1.618, 2.618];
-          const move = item.points[1].price - item.points[0].price;
-          const base = item.points[2].price;
-          const xLeft = pts[2].x;
-          const xRight = Math.max(xLeft + 200, width * 0.85);
-          levels.forEach((lv) => {
-            const p = base + move * lv;
-            const y = series.priceToCoordinate(p);
-            if (y === null) return;
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(xLeft, y);
-            ctx.lineTo(xRight, y);
-            ctx.stroke();
-            ctx.fillStyle = color;
-            ctx.font = "11px monospace";
-            ctx.fillText(`Ext ${lv} (${formatPrice(p)})`, xLeft + 4, y - 3);
-          });
+    case "fib_time_zone":
+      if (p1 && item.points.length >= 2) {
+        const tsApi = chart.timeScale();
+        for (const { ratio, time } of computeFibTimeZoneOffsets(item.points[0].time, item.points[1].time)) {
+          const x = timeToX(tsApi, time, width); if (x < -20 || x > width + 20) continue;
+          ctx.strokeStyle = ratio === 1 || ratio === 5 || ratio === 13 ? "#f59e0b" : color; ctx.lineWidth = ratio <= 1 ? 1.8 : 1; ctx.setLineDash(ratio <= 1 ? [] : [4, 4]);
+          strokeLine(ctx, x, 0, x, height); drawBadge(ctx, x + 4, 24, String(ratio), "rgba(30,34,45,0.85)");
         }
       }
       break;
-    }
-
-    case "gann_box": {
-      if (pts.length >= 2) {
-        const x = Math.min(pts[0].x, pts[1].x);
-        const y = Math.min(pts[0].y, pts[1].y);
-        const w = Math.abs(pts[1].x - pts[0].x);
-        const h = Math.abs(pts[1].y - pts[0].y);
-        ctx.fillStyle = withAlpha(color, 0.06);
-        ctx.fillRect(x, y, w, h);
-        ctx.strokeRect(x, y, w, h);
-
-        const ratios = [0.25, 0.382, 0.5, 0.618, 0.75];
-        ctx.save();
-        ctx.lineWidth = 1;
-        ctx.strokeStyle = withAlpha(color, 0.55);
-        ctx.setLineDash([3, 3]);
+    case "fib_trend_time":
+      if (p1) {
+        const ref = p2 ?? p1, unitX = p1.x - p0.x;
+        ctx.strokeStyle = withAlpha(color, 0.55); ctx.setLineDash([4, 3]); strokePoly(ctx, [p0, p1, ref]);
+        for (const r of [0, 0.382, 0.5, 0.618, 1.0, 1.618, 2.618]) {
+          const x = ref.x + unitX * r; if (x < -20 || x > width + 20) continue;
+          ctx.strokeStyle = r === 0.618 || r === 1.618 ? "#f59e0b" : color; ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]); strokeLine(ctx, x, 0, x, height); drawBadge(ctx, x + 4, 40, r.toFixed(3), "rgba(30,34,45,0.85)");
+        }
+      }
+      break;
+    case "fib_speed_fan":
+      if (p1) {
+        ctx.strokeStyle = withAlpha(color, 0.35); ctx.setLineDash([3, 3]); ctx.strokeRect(Math.min(p0.x, p1.x), Math.min(p0.y, p1.y), Math.abs(p1.x - p0.x), Math.abs(p1.y - p0.y));
+        const dx = p1.x - p0.x, dy = p1.y - p0.y;
+        for (const r of FIB_FAN_RATIOS) {
+          ctx.strokeStyle = r === 0.618 || r === 0.5 ? "#f59e0b" : color; ctx.lineWidth = r === 1 ? 1.8 : 1.1; ctx.setLineDash(r === 1 ? [] : [4, 3]);
+          extendRay(ctx, p0.x, p0.y, dx, dy * r, width, height); extendRay(ctx, p0.x, p0.y, dx * r, dy, width, height); drawBadge(ctx, p0.x + dx * r, p0.y + dy, r.toFixed(3), "rgba(30,34,45,0.85)");
+        }
+      }
+      break;
+    case "fib_circles":
+    case "fib_speed_arcs":
+      if (p1) {
+        const isCircle = item.tool_type === "fib_circles", baseR = Math.max(8, Math.hypot(p1.x - p0.x, p1.y - p0.y));
+        ctx.strokeStyle = withAlpha(color, 0.45); ctx.setLineDash([3, 3]); strokeLine(ctx, p0.x, p0.y, p1.x, p1.y);
+        const ratios = isCircle ? FIB_ARC_RATIOS : FIB_FAN_RATIOS, cx = isCircle ? p0.x : p1.x, cy = isCircle ? p0.y : p1.y;
+        const a0 = isCircle ? 0 : p1.y <= p0.y ? 0 : Math.PI, a1 = isCircle ? Math.PI * 2 : p1.y <= p0.y ? Math.PI : Math.PI * 2;
         for (const r of ratios) {
-          ctx.beginPath();
-          ctx.moveTo(x, y + h * r);
-          ctx.lineTo(x + w, y + h * r);
-          ctx.moveTo(x + w * r, y);
-          ctx.lineTo(x + w * r, y + h);
-          ctx.stroke();
+          ctx.strokeStyle = r === 0.618 || (isCircle ? r === 1 : r === 0.5) ? "#f59e0b" : color; ctx.lineWidth = isCircle ? (r === 1 ? 1.8 : 1.1) : 1.3; ctx.setLineDash([]);
+          ctx.beginPath(); ctx.arc(cx, cy, baseR * r, a0, a1); ctx.stroke();
+          if (isCircle) drawBadge(ctx, cx + baseR * r - 14, cy, r.toFixed(3), "rgba(30,34,45,0.8)");
         }
-        // 江恩 1x1, 2x1, 1x2 扇形角线
-        ctx.setLineDash([]);
-        ctx.strokeStyle = "#f59e0b";
-        ctx.beginPath();
-        ctx.moveTo(x, y + h);
-        ctx.lineTo(x + w, y);
-        ctx.moveTo(x, y + h);
-        ctx.lineTo(x + w * 0.5, y);
-        ctx.moveTo(x, y + h);
-        ctx.lineTo(x + w, y + h * 0.5);
-        ctx.stroke();
-        ctx.restore();
       }
       break;
-    }
-
-    case "long_position":
-    case "short_position": {
-      if (pts.length >= 3) {
-        const [entryPt, targetPt, stopPt] = pts;
-        const x1 = entryPt.x;
-        const x2 = Math.abs(targetPt.x - entryPt.x) > 40 ? targetPt.x : x1 + 150;
-        const boxLeft = Math.min(x1, x2);
-        const boxW = Math.max(90, Math.abs(x2 - x1));
-
-        // 盈利区 (绿色)
-        ctx.fillStyle = "rgba(38, 166, 154, 0.24)";
-        ctx.fillRect(boxLeft, Math.min(entryPt.y, targetPt.y), boxW, Math.abs(targetPt.y - entryPt.y));
-        ctx.strokeStyle = "#26a69a";
-        ctx.lineWidth = 1;
-        ctx.strokeRect(boxLeft, Math.min(entryPt.y, targetPt.y), boxW, Math.abs(targetPt.y - entryPt.y));
-
-        // 止损区 (红色)
-        ctx.fillStyle = "rgba(239, 83, 80, 0.24)";
-        ctx.fillRect(boxLeft, Math.min(entryPt.y, stopPt.y), boxW, Math.abs(stopPt.y - entryPt.y));
-        ctx.strokeStyle = "#ef5350";
-        ctx.strokeRect(boxLeft, Math.min(entryPt.y, stopPt.y), boxW, Math.abs(stopPt.y - entryPt.y));
-
-        // 入场中线
-        ctx.strokeStyle = "#d1d4dc";
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(boxLeft, entryPt.y);
-        ctx.lineTo(boxLeft + boxW, entryPt.y);
-        ctx.stroke();
-
-        const m = computePositionMetrics(
-          item.tool_type,
-          item.points[0].price,
-          item.points[1].price,
-          item.points[2].price
-        );
-        drawBadge(
-          ctx,
-          boxLeft + 6,
-          targetPt.y,
-          `止盈 ${formatPrice(item.points[1].price)} (${m.rewardPct >= 0 ? "+" : ""}${m.rewardPct.toFixed(2)}%)`,
-          "#26a69a"
-        );
-        drawBadge(
-          ctx,
-          boxLeft + 6,
-          entryPt.y,
-          `盈亏比 1:${m.riskRewardRatio.toFixed(2)}`,
-          "#1e222d"
-        );
-        drawBadge(
-          ctx,
-          boxLeft + 6,
-          stopPt.y,
-          `止损 ${formatPrice(item.points[2].price)} (-${Math.abs(m.riskPct).toFixed(2)}%)`,
-          "#ef5350"
-        );
+    case "fib_spiral":
+      if (p1) {
+        const sp = computeFibSpiralPoints(p0.x, p0.y, Math.max(12, Math.hypot(p1.x - p0.x, p1.y - p0.y)), Math.atan2(p1.y - p0.y, p1.x - p0.x), 140);
+        ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = lw; ctx.setLineDash([]); strokePoly(ctx, sp);
+        ctx.strokeStyle = withAlpha(color, 0.45); ctx.setLineDash([4, 3]); strokeLine(ctx, p0.x, p0.y, p1.x, p1.y);
       }
       break;
-    }
-
-    case "frvp": {
-      if (pts.length >= 2) {
-        const xLeft = Math.min(pts[0].x, pts[1].x);
-        const xRight = Math.max(pts[0].x, pts[1].x);
-        const rangeW = Math.max(40, xRight - xLeft);
-        const frvp = computeFRVP(bars, item.points[0].time, item.points[1].time, 24);
-        if (frvp) {
-          const yTop = series.priceToCoordinate(frvp.maxPrice) ?? Math.min(pts[0].y, pts[1].y);
-          const yBot = series.priceToCoordinate(frvp.minPrice) ?? Math.max(pts[0].y, pts[1].y);
-          ctx.fillStyle = "rgba(41, 98, 255, 0.05)";
-          ctx.fillRect(xLeft, yTop, rangeW, yBot - yTop);
-          ctx.strokeStyle = withAlpha(color, 0.5);
-          ctx.lineWidth = 1;
-          ctx.strokeRect(xLeft, yTop, rangeW, yBot - yTop);
-
-          const maxBarW = rangeW * 0.65;
-          const maxVol = Math.max(1, frvp.pocVolume);
-          for (const bin of frvp.bins) {
-            const by1 = series.priceToCoordinate(bin.priceHigh);
-            const by2 = series.priceToCoordinate(bin.priceLow);
-            if (by1 === null || by2 === null) continue;
-            const bh = Math.max(1.5, Math.abs(by2 - by1) - 1);
-            const yPos = Math.min(by1, by2);
-            const upW = (bin.upVolume / maxVol) * maxBarW;
-            const downW = (bin.downVolume / maxVol) * maxBarW;
-
-            const inVA = bin.priceMid >= frvp.valPrice && bin.priceMid <= frvp.vahPrice;
-            ctx.fillStyle = inVA ? "rgba(38, 166, 154, 0.65)" : "rgba(38, 166, 154, 0.3)";
-            ctx.fillRect(xLeft, yPos, upW, bh);
-            ctx.fillStyle = inVA ? "rgba(239, 83, 80, 0.65)" : "rgba(239, 83, 80, 0.3)";
-            ctx.fillRect(xLeft + upW, yPos, downW, bh);
+    case "fib_wedge":
+      if (p1) {
+        const ref = p2 ?? { x: p1.x, y: p0.y + (p0.y - p1.y) * 0.6 }, a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(ref.y - p0.y, ref.x - p0.x);
+        const r = Math.max(16, Math.hypot(p1.x - p0.x, p1.y - p0.y), Math.hypot(ref.x - p0.x, ref.y - p0.y));
+        ctx.setLineDash([]); strokePoly(ctx, [p1, p0, ref]);
+        for (const ratio of FIB_FAN_RATIOS) { ctx.strokeStyle = ratio === 0.618 ? "#f59e0b" : withAlpha(color, 0.75); ctx.lineWidth = 1.1; ctx.beginPath(); ctx.arc(p0.x, p0.y, r * ratio, Math.min(a1, a2), Math.max(a1, a2)); ctx.stroke(); }
+      }
+      break;
+    case "pitchfan":
+    case "pitchfork":
+      if (p1) {
+        const isFork = item.tool_type === "pitchfork", ref = p2 ?? (isFork ? { x: p1.x + 25, y: p1.y + 35 } : { x: p1.x + 40, y: p1.y + 30 }), mx = (p1.x + ref.x) / 2, my = (p1.y + ref.y) / 2;
+        ctx.strokeStyle = withAlpha(color, 0.5); ctx.setLineDash([3, 3]); strokeLine(ctx, p1.x, p1.y, ref.x, ref.y);
+        if (isFork) {
+          const dx = mx - p0.x, dy = my - p0.y, s = (Math.max(width, height) * 1.8) / (Math.hypot(dx, dy) || 1);
+          for (const rail of [{ ox: mx, oy: my, dash: false, w: 1.8, c: color }, { ox: p1.x, oy: p1.y, dash: false, w: 1.4, c: color }, { ox: ref.x, oy: ref.y, dash: false, w: 1.4, c: color }, { ox: (p1.x + mx) / 2, oy: (p1.y + my) / 2, dash: true, w: 1, c: withAlpha(color, 0.65) }, { ox: (ref.x + mx) / 2, oy: (ref.y + my) / 2, dash: true, w: 1, c: withAlpha(color, 0.65) }]) {
+            ctx.strokeStyle = rail.c; ctx.lineWidth = rail.w; ctx.setLineDash(rail.dash ? [4, 4] : []); strokeLine(ctx, rail.ox, rail.oy, rail.ox + dx * s, rail.oy + dy * s);
           }
-
-          // POC 高亮线 + VAH / VAL 虚线
-          const pocY = series.priceToCoordinate(frvp.pocPrice);
-          const vahY = series.priceToCoordinate(frvp.vahPrice);
-          const valY = series.priceToCoordinate(frvp.valPrice);
-          if (pocY !== null) {
-            ctx.strokeStyle = "#facc15";
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(xLeft, pocY);
-            ctx.lineTo(xRight, pocY);
-            ctx.stroke();
-            drawBadge(ctx, xRight + 4, pocY, `POC ${formatPrice(frvp.pocPrice)}`, "#ca8a04");
-          }
-          ctx.save();
-          ctx.setLineDash([4, 3]);
-          ctx.strokeStyle = "#38bdf8";
-          ctx.lineWidth = 1;
-          if (vahY !== null) {
-            ctx.beginPath();
-            ctx.moveTo(xLeft, vahY);
-            ctx.lineTo(xRight, vahY);
-            ctx.stroke();
-          }
-          if (valY !== null) {
-            ctx.beginPath();
-            ctx.moveTo(xLeft, valY);
-            ctx.lineTo(xRight, valY);
-            ctx.stroke();
-          }
-          ctx.restore();
         } else {
-          ctx.strokeRect(xLeft, Math.min(pts[0].y, pts[1].y), rangeW, Math.abs(pts[1].y - pts[0].y));
+          for (const r of [0, 0.25, 0.5, 0.75, 1.0]) { ctx.strokeStyle = r === 0.5 ? "#ef5350" : color; ctx.lineWidth = r === 0.5 ? 1.8 : 1.1; ctx.setLineDash(r === 0.5 ? [] : [4, 3]); extendRay(ctx, p0.x, p0.y, p1.x + (ref.x - p1.x) * r - p0.x, p1.y + (ref.y - p1.y) * r - p0.y, width, height); }
+          extendRay(ctx, p0.x, p0.y, mx - p0.x, my - p0.y, width, height);
         }
       }
       break;
-    }
-
-    case "anchored_vwap": {
-      const avwap = computeAnchoredVWAP(bars, item.points[0].time);
-      const tsApi = chart.timeScale();
-      if (avwap.length > 0) {
-        const drawLine = (getter: (p: (typeof avwap)[0]) => number, strokeColor: string, dashed = false) => {
-          ctx.save();
-          ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = dashed ? 1 : 2;
-          if (dashed) ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          let started = false;
-          for (const pt of avwap) {
-            const px = tsApi.timeToCoordinate(pt.time as Time);
-            const py = series.priceToCoordinate(getter(pt));
-            if (px === null || py === null) continue;
-            if (!started) {
-              ctx.moveTo(px, py);
-              started = true;
-            } else {
-              ctx.lineTo(px, py);
-            }
-          }
-          ctx.stroke();
-          ctx.restore();
-        };
-        drawLine((p) => p.vwap, color === "#2962ff" ? "#f59e0b" : color, false);
-        drawLine((p) => p.upper, withAlpha("#f59e0b", 0.55), true);
-        drawLine((p) => p.lower, withAlpha("#f59e0b", 0.55), true);
-      }
-      drawBadge(ctx, pts[0].x + 8, pts[0].y - 12, "AVWAP", "#d97706");
-      break;
-    }
-
-    case "path": {
-      if (pts.length >= 2) {
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-        ctx.stroke();
-
-        // 末段箭头
-        const last = pts[pts.length - 1];
-        const prev = pts[pts.length - 2];
-        const angle = Math.atan2(last.y - prev.y, last.x - prev.x);
-        const headLen = 10;
-        ctx.beginPath();
-        ctx.moveTo(last.x, last.y);
-        ctx.lineTo(last.x - headLen * Math.cos(angle - Math.PI / 6), last.y - headLen * Math.sin(angle - Math.PI / 6));
-        ctx.moveTo(last.x, last.y);
-        ctx.lineTo(last.x - headLen * Math.cos(angle + Math.PI / 6), last.y - headLen * Math.sin(angle + Math.PI / 6));
-        ctx.stroke();
+    case "gann_box":
+    case "gann_square":
+    case "gann_square_fixed":
+      if (p1) {
+        const x = Math.min(p0.x, p1.x), y = Math.min(p0.y, p1.y), rw = Math.abs(p1.x - p0.x), rh = Math.abs(p1.y - p0.y), isBox = item.tool_type === "gann_box", sz = Math.max(16, rw, rh);
+        const w = item.tool_type === "gann_square_fixed" ? sz : isBox ? rw : Math.max(16, rw), h = item.tool_type === "gann_square_fixed" ? sz : isBox ? rh : Math.max(16, rh);
+        ctx.fillStyle = withAlpha(color, 0.06); ctx.fillRect(x, y, w, h); ctx.lineWidth = isBox ? lw : 1.6; if (!isBox) ctx.setLineDash([]); ctx.strokeRect(x, y, w, h);
+        if (isBox) {
+          ctx.save(); ctx.lineWidth = 1; ctx.strokeStyle = withAlpha(color, 0.55); ctx.setLineDash([3, 3]);
+          for (const r of [0.25, 0.382, 0.5, 0.618, 0.75]) { strokeLine(ctx, x, y + h * r, x + w, y + h * r); strokeLine(ctx, x + w * r, y, x + w * r, y + h); }
+          ctx.setLineDash([]); ctx.strokeStyle = "#f59e0b"; strokeLine(ctx, x, y + h, x + w, y); strokeLine(ctx, x, y + h, x + w * 0.5, y); strokeLine(ctx, x, y + h, x + w, y + h * 0.5); ctx.restore();
+        } else {
+          ctx.strokeStyle = withAlpha(color, 0.35); ctx.lineWidth = 1;
+          for (let i = 1; i < 8; i++) { ctx.setLineDash(i === 4 ? [] : [3, 3]); strokeLine(ctx, x + w * (i / 8), y, x + w * (i / 8), y + h); strokeLine(ctx, x, y + h * (i / 8), x + w, y + h * (i / 8)); }
+          ctx.strokeStyle = withAlpha("#f59e0b", 0.75); ctx.setLineDash([]); strokeLine(ctx, x, y, x + w, y + h); strokeLine(ctx, x, y + h, x + w, y);
+          ctx.strokeStyle = withAlpha("#26a69a", 0.65); ctx.beginPath(); ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); ctx.stroke();
+          const pMax = series.coordinateToPrice(y);
+          if (pMax !== null && series.coordinateToPrice(y + h) !== null) drawBadge(ctx, x + 4, y + 10, `${item.tool_type === "gann_square_fixed" ? "固定" : ""}江恩正方 ${formatPrice(pMax)}`, color);
+        }
       }
       break;
-    }
-
-    case "text_note": {
-      const label = item.style.text?.trim() || "双击/上方栏编辑标注";
-      drawBadge(ctx, pts[0].x, pts[0].y, label, color);
+    case "gann_fan":
+      if (p1) {
+        const dx = Math.abs(p1.x - p0.x) < 8 ? 40 : p1.x - p0.x, dy = Math.abs(p1.y - p0.y) < 8 ? -40 : p1.y - p0.y;
+        for (const f of GANN_FAN_SLOPES) {
+          ctx.strokeStyle = f.color; ctx.lineWidth = f.label === "1×1" ? 2 : 1.1; ctx.setLineDash(f.label === "1×1" ? [] : [4, 3]);
+          const rx = dx * f.kx, ry = dy * f.ky, len = Math.hypot(rx, ry);
+          extendRay(ctx, p0.x, p0.y, rx, ry, width, height);
+          if (len > 0) drawBadge(ctx, p0.x + (rx / len) * 90, p0.y + (ry / len) * 90, f.label, withAlpha(f.color, 0.85));
+        }
+      }
       break;
-    }
-
-    case "elliott_wave": {
-      if (pts.length >= 2) {
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-        ctx.stroke();
+    case "long_position":
+    case "short_position":
+      if (p2) {
+        const x2 = Math.abs(p1.x - p0.x) > 40 ? p1.x : p0.x + 150, left = Math.min(p0.x, x2), boxW = Math.max(90, Math.abs(x2 - p0.x));
+        ctx.fillStyle = "rgba(38, 166, 154, 0.24)"; ctx.fillRect(left, Math.min(p0.y, p1.y), boxW, Math.abs(p1.y - p0.y));
+        ctx.strokeStyle = "#26a69a"; ctx.lineWidth = 1; ctx.strokeRect(left, Math.min(p0.y, p1.y), boxW, Math.abs(p1.y - p0.y));
+        ctx.fillStyle = "rgba(239, 83, 80, 0.24)"; ctx.fillRect(left, Math.min(p0.y, p2.y), boxW, Math.abs(p2.y - p0.y));
+        ctx.strokeStyle = "#ef5350"; ctx.strokeRect(left, Math.min(p0.y, p2.y), boxW, Math.abs(p2.y - p0.y));
+        ctx.strokeStyle = "#d1d4dc"; ctx.lineWidth = 1.5; strokeLine(ctx, left, p0.y, left + boxW, p0.y);
+        const m = computePositionMetrics(item.tool_type, item.points[0].price, item.points[1].price, item.points[2].price);
+        drawBadge(ctx, left + 6, p1.y, `止盈 ${formatPrice(item.points[1].price)} (${m.rewardPct >= 0 ? "+" : ""}${m.rewardPct.toFixed(2)}%)`, "#26a69a");
+        drawBadge(ctx, left + 6, p0.y, `盈亏比 1:${m.riskRewardRatio.toFixed(2)}`, "#1e222d");
+        drawBadge(ctx, left + 6, p2.y, `止损 ${formatPrice(item.points[2].price)} (-${Math.abs(m.riskPct).toFixed(2)}%)`, "#ef5350");
       }
-      pts.forEach((p, idx) => {
-        drawBadge(ctx, p.x - 10, p.y - 16, `(${idx})`, color);
-      });
       break;
-    }
-
-    case "harmonic_xabcd": {
-      const labels = ["X", "A", "B", "C", "D"];
-      if (pts.length >= 3) {
-        ctx.fillStyle = withAlpha(color, 0.14);
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        ctx.lineTo(pts[1].x, pts[1].y);
-        ctx.lineTo(pts[2].x, pts[2].y);
-        ctx.closePath();
-        ctx.fill();
-      }
-      if (pts.length >= 5) {
-        ctx.fillStyle = withAlpha("#a855f7", 0.16);
-        ctx.beginPath();
-        ctx.moveTo(pts[2].x, pts[2].y);
-        ctx.lineTo(pts[3].x, pts[3].y);
-        ctx.lineTo(pts[4].x, pts[4].y);
-        ctx.closePath();
-        ctx.fill();
-      }
-      if (pts.length >= 2) {
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-        ctx.stroke();
-      }
-      const ratios = computeHarmonicRatios(item.points);
-      if (ratios && pts.length >= 5) {
-        ctx.save();
-        ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = withAlpha(color, 0.65);
-        ctx.beginPath();
-        ctx.moveTo(pts[0].x, pts[0].y);
-        ctx.lineTo(pts[2].x, pts[2].y);
-        ctx.moveTo(pts[1].x, pts[1].y);
-        ctx.lineTo(pts[3].x, pts[3].y);
-        ctx.moveTo(pts[0].x, pts[0].y);
-        ctx.lineTo(pts[4].x, pts[4].y);
-        ctx.stroke();
+    case "frvp":
+      if (p1) {
+        const xL = Math.min(p0.x, p1.x), xR = Math.max(p0.x, p1.x), rangeW = Math.max(40, xR - xL), frvp = computeFRVP(bars, item.points[0].time, item.points[1].time, 24);
+        if (!frvp) { ctx.strokeRect(xL, Math.min(p0.y, p1.y), rangeW, Math.abs(p1.y - p0.y)); break; }
+        const yT = series.priceToCoordinate(frvp.maxPrice) ?? Math.min(p0.y, p1.y), yB = series.priceToCoordinate(frvp.minPrice) ?? Math.max(p0.y, p1.y);
+        ctx.fillStyle = "rgba(41, 98, 255, 0.05)"; ctx.fillRect(xL, yT, rangeW, yB - yT); ctx.strokeStyle = withAlpha(color, 0.5); ctx.lineWidth = 1; ctx.strokeRect(xL, yT, rangeW, yB - yT);
+        const maxBarW = rangeW * 0.65, maxVol = Math.max(1, frvp.pocVolume);
+        for (const bin of frvp.bins) {
+          const by1 = series.priceToCoordinate(bin.priceHigh), by2 = series.priceToCoordinate(bin.priceLow); if (by1 === null || by2 === null) continue;
+          const bh = Math.max(1.5, Math.abs(by2 - by1) - 1), yPos = Math.min(by1, by2), upW = (bin.upVolume / maxVol) * maxBarW, dnW = (bin.downVolume / maxVol) * maxBarW, inVA = bin.priceMid >= frvp.valPrice && bin.priceMid <= frvp.vahPrice;
+          ctx.fillStyle = inVA ? "rgba(38,166,154,0.65)" : "rgba(38,166,154,0.3)"; ctx.fillRect(xL, yPos, upW, bh);
+          ctx.fillStyle = inVA ? "rgba(239,83,80,0.65)" : "rgba(239,83,80,0.3)"; ctx.fillRect(xL + upW, yPos, dnW, bh);
+        }
+        const pocY = series.priceToCoordinate(frvp.pocPrice);
+        if (pocY !== null) { ctx.strokeStyle = "#facc15"; ctx.lineWidth = 2; strokeLine(ctx, xL, pocY, xR, pocY); drawBadge(ctx, xR + 4, pocY, `POC ${formatPrice(frvp.pocPrice)}`, "#ca8a04"); }
+        ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 1;
+        for (const vp of [frvp.vahPrice, frvp.valPrice]) { const vy = series.priceToCoordinate(vp); if (vy !== null) strokeLine(ctx, xL, vy, xR, vy); }
         ctx.restore();
-
-        drawBadge(ctx, pts[4].x + 8, pts[4].y, `${ratios.patternName} (${ratios.adXa.toFixed(3)})`, "#7c3aed");
-      }
-      pts.forEach((p, idx) => {
-        drawBadge(ctx, p.x - 8, p.y - 16, labels[idx] ?? String(idx), "#1e222d");
-      });
-      break;
-    }
-
-    case "measure": {
-      if (pts.length >= 2) {
-        const m = computeMeasureMetrics(bars, item.points[0], item.points[1]);
-        const isUp = m.priceDiff >= 0;
-        const fill = isUp ? "rgba(38, 166, 154, 0.22)" : "rgba(239, 83, 80, 0.22)";
-        const stroke = isUp ? "#26a69a" : "#ef5350";
-        const x = Math.min(pts[0].x, pts[1].x);
-        const y = Math.min(pts[0].y, pts[1].y);
-        const w = Math.abs(pts[1].x - pts[0].x);
-        const h = Math.abs(pts[1].y - pts[0].y);
-
-        ctx.fillStyle = fill;
-        ctx.fillRect(x, y, w, h);
-        ctx.strokeStyle = stroke;
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(x, y, w, h);
-
-        const label = `${m.priceDiff >= 0 ? "+" : ""}${formatPrice(m.priceDiff)} (${m.pctChange >= 0 ? "+" : ""}${m.pctChange.toFixed(2)}%) | ${m.barCount}根 | ${m.durationLabel}`;
-        drawBadge(ctx, x + 6, y + h / 2, label, stroke);
       }
       break;
-    }
-
-    default: {
-      const handled =
-        renderFibGannTool(ctx, item, width, height, chart, series) ||
-        renderExtendedTool(ctx, item, width, height, chart, series, bars);
-      void handled;
+    case "anchored_vwap": {
+      const avwap = computeAnchoredVWAP(bars, item.points[0].time), tsApi = chart.timeScale();
+      const plot = (get: (pt: (typeof avwap)[0]) => number, col: string, dash: boolean) => {
+        ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = dash ? 1 : 2; if (dash) ctx.setLineDash([4, 4]); ctx.beginPath();
+        let started = false;
+        for (const pt of avwap) { const px = tsApi.timeToCoordinate(pt.time as Time), py = series.priceToCoordinate(get(pt)); if (px !== null && py !== null) { if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py); } }
+        ctx.stroke(); ctx.restore();
+      };
+      if (avwap.length > 0) { plot((p) => p.vwap, color === "#2962ff" ? "#f59e0b" : color, false); plot((p) => p.upper, withAlpha("#f59e0b", 0.55), true); plot((p) => p.lower, withAlpha("#f59e0b", 0.55), true); }
+      drawBadge(ctx, p0.x + 8, p0.y - 12, "AVWAP", "#d97706");
       break;
     }
-  }
-
-  const hideAnchorsForFreehand = item.tool_type === "brush" || item.tool_type === "highlighter";
-  if (
-    item.selected &&
-    item.tool_type !== "horizontal_line" &&
-    item.tool_type !== "vertical_line" &&
-    !hideAnchorsForFreehand
-  ) {
-    for (const pt of pts) {
-      drawAnchor(ctx, pt.x, pt.y, color);
+    case "path":
+    case "elliott_wave":
+    case "harmonic_xabcd":
+    case "head_shoulders":
+    case "abcd_pattern": {
+      if (item.tool_type === "harmonic_xabcd") { if (p2) fillTri(ctx, p0, p1, p2, withAlpha(color, 0.14)); if (pts.length >= 5) fillTri(ctx, p2, pts[3], pts[4], withAlpha("#a855f7", 0.16)); }
+      else if (item.tool_type === "abcd_pattern") { if (p2) fillTri(ctx, p0, p1, p2, withAlpha(color, 0.14)); if (pts.length >= 4) fillTri(ctx, p1, p2, pts[3], withAlpha("#7c3aed", 0.14)); }
+      strokePoly(ctx, pts);
+      if (item.tool_type === "path" && p1) {
+        const last = pts[pts.length - 1], prev = pts[pts.length - 2], ang = Math.atan2(last.y - prev.y, last.x - prev.x);
+        strokeLine(ctx, last.x, last.y, last.x - 10 * Math.cos(ang - Math.PI / 6), last.y - 10 * Math.sin(ang - Math.PI / 6));
+        strokeLine(ctx, last.x, last.y, last.x - 10 * Math.cos(ang + Math.PI / 6), last.y - 10 * Math.sin(ang + Math.PI / 6));
+      } else if (item.tool_type === "harmonic_xabcd") {
+        const r = computeHarmonicRatios(item.points);
+        if (r && pts.length >= 5) { ctx.save(); ctx.setLineDash([3, 3]); ctx.strokeStyle = withAlpha(color, 0.65); strokeLine(ctx, p0.x, p0.y, p2.x, p2.y); strokeLine(ctx, p1.x, p1.y, pts[3].x, pts[3].y); strokeLine(ctx, p0.x, p0.y, pts[4].x, pts[4].y); ctx.restore(); drawBadge(ctx, pts[4].x + 8, pts[4].y, `${r.patternName} (${r.adXa.toFixed(3)})`, "#7c3aed"); }
+      } else if (item.tool_type === "head_shoulders" && pts.length >= 5) {
+        const dx = pts[4].x - p2.x, dy = pts[4].y - p2.y; ctx.strokeStyle = "#f59e0b"; ctx.setLineDash([5, 4]); strokeLine(ctx, p2.x - dx * 0.4, p2.y - dy * 0.4, pts[4].x + dx * 1.2, pts[4].y + dy * 1.2);
+      } else if (item.tool_type === "abcd_pattern" && pts.length >= 4 && item.points.length >= 4) {
+        const r = computeAbcdRatios(item.points[0], item.points[1], item.points[2], item.points[3]); drawBadge(ctx, pts[3].x + 8, pts[3].y, `ABCD (${r.bcAb.toFixed(2)} / ${r.cdBc.toFixed(2)})`, "#7c3aed");
+      }
+      const labelSets: Partial<Record<DrawingTool, string[]>> = { harmonic_xabcd: ["X", "A", "B", "C", "D"], head_shoulders: ["左底", "左肩", "颈1", "头部", "颈2", "右肩", "右底"], abcd_pattern: ["A", "B", "C", "D"] };
+      if (item.tool_type === "elliott_wave") pts.forEach((p, idx) => drawBadge(ctx, p.x - 10, p.y - 16, `(${idx})`, color));
+      else if (labelSets[item.tool_type]) { const ls = labelSets[item.tool_type]!; pts.forEach((p, idx) => drawBadge(ctx, p.x - 8, p.y - 16, ls[idx] ?? String(idx), "#1e222d")); }
+      break;
     }
-  } else if (item.selected && hideAnchorsForFreehand && pts.length >= 2) {
-    drawAnchor(ctx, pts[0].x, pts[0].y, color);
-    drawAnchor(ctx, pts[pts.length - 1].x, pts[pts.length - 1].y, color);
+    case "brush":
+    case "highlighter":
+      if (p1) {
+        const isHi = item.tool_type === "highlighter";
+        ctx.strokeStyle = isHi ? withAlpha(item.style.color || "#facc15", 0.35) : color; ctx.lineWidth = isHi ? Math.max(12, item.style.lineWidth || 14) : lw;
+        ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.setLineDash([]); ctx.beginPath(); ctx.moveTo(p0.x, p0.y);
+        for (let i = 1; i < pts.length - 1; i++) ctx.quadraticCurveTo(pts[i].x, pts[i].y, (pts[i].x + pts[i + 1].x) / 2, (pts[i].y + pts[i + 1].y) / 2);
+        ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y); ctx.stroke();
+      }
+      break;
+    case "arrow_up":
+    case "arrow_down": {
+      const s = item.tool_type === "arrow_up" ? -1 : 1; ctx.fillStyle = item.style.color || (s < 0 ? "#26a69a" : "#ef5350");
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y + s * 12); ctx.lineTo(p0.x + 9, p0.y); ctx.lineTo(p0.x + 3.5, p0.y); ctx.lineTo(p0.x + 3.5, p0.y - s * 10); ctx.lineTo(p0.x - 3.5, p0.y - s * 10); ctx.lineTo(p0.x - 3.5, p0.y); ctx.lineTo(p0.x - 9, p0.y); ctx.closePath(); ctx.fill();
+      break;
+    }
+    case "text_note": drawBadge(ctx, p0.x, p0.y, item.style.text?.trim() || "双击/上方栏编辑标注", color); break;
+    case "price_label": drawBadge(ctx, p0.x + 8, p0.y, `▸ ${formatPrice(item.points[0].price)}`, color); break;
+    case "callout": { const ep = p1 ?? { x: p0.x + 70, y: p0.y - 36 }; ctx.lineWidth = 1.5; strokeLine(ctx, p0.x, p0.y, ep.x, ep.y); drawBadge(ctx, ep.x, ep.y, item.style.text || "重点标注", color); break; }
   }
-
+  const freehand = item.tool_type === "brush" || item.tool_type === "highlighter";
+  if (item.selected && item.tool_type !== "horizontal_line" && item.tool_type !== "vertical_line") {
+    if (!freehand) for (const pt of pts) drawAnchor(ctx, pt.x, pt.y, color);
+    else if (pts.length >= 2) { drawAnchor(ctx, p0.x, p0.y, color); drawAnchor(ctx, pts[pts.length - 1].x, pts[pts.length - 1].y, color); }
+  }
   ctx.restore();
 }

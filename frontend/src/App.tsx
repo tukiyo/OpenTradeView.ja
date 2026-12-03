@@ -1,70 +1,64 @@
-import { useEffect, useMemo, useRef } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { MultiChartGrid } from "./chart/MultiChartGrid";
 import { AlertToastStack } from "./components/AlertToastStack";
 import { BottomStatusBar } from "./components/BottomStatusBar";
-import { ChartSettingsModal } from "./components/ChartSettingsModal";
-import { CompareSymbolModal } from "./components/CompareSymbolModal";
 import { DrawingPropertyBar } from "./components/DrawingPropertyBar";
 import { FloatingFavoritesBar } from "./components/FloatingFavoritesBar";
-import { IndicatorModal } from "./components/IndicatorModal";
 import { LeftDrawingBar } from "./components/LeftDrawingBar";
-import { MarketHeatmapView } from "./components/MarketHeatmapView";
 import { MobileBottomNav } from "./components/MobileBottomNav";
 import { PasswordGate } from "./components/PasswordGate";
-import { PineImportModal } from "./components/PineImportModal";
-import { PineInputsModal } from "./components/PineInputsModal";
 import { ReplayControlBar } from "./components/ReplayControlBar";
 import { RightWatchlistPanel } from "./components/RightWatchlistPanel";
-import { SymbolSearchModal } from "./components/SymbolSearchModal";
 import { TopToolbar } from "./components/TopToolbar";
 import { createQuoteSocket } from "./services/api";
 import { useActivePane, useAppStore } from "./store/useAppStore";
 import type { AlertToastPayload, Bar } from "./types/market";
 import { playAlertSound } from "./utils/sound";
 
+const SymbolSearchModal = lazy(() => import("./components/SymbolSearchModal").then((m) => ({ default: m.SymbolSearchModal })));
+const IndicatorModal = lazy(() => import("./components/IndicatorModal").then((m) => ({ default: m.IndicatorModal })));
+const PineImportModal = lazy(() => import("./components/PineImportModal").then((m) => ({ default: m.PineImportModal })));
+const PineInputsModal = lazy(() => import("./components/PineInputsModal").then((m) => ({ default: m.PineInputsModal })));
+const ChartSettingsModal = lazy(() => import("./components/ChartSettingsModal").then((m) => ({ default: m.ChartSettingsModal })));
+const CompareSymbolModal = lazy(() => import("./components/CompareSymbolModal").then((m) => ({ default: m.CompareSymbolModal })));
+const MarketHeatmapView = lazy(() => import("./components/MarketHeatmapView").then((m) => ({ default: m.MarketHeatmapView })));
+
 export default function App() {
   const activePane = useActivePane();
   const {
-    authChecked,
-    authRequired,
-    authenticated,
-    panes,
-    watchlist,
-    selectedDrawingId,
-    heatmapFullscreen,
-    checkAuth,
-    loadWatchlist,
-    loadWatchlistGroups,
-    loadHeatmapPresets,
-    bootstrapDefaultLayout,
-    loadAlerts,
-    loadScripts,
-    loadIndicatorTemplates,
-    loadPaperAccount,
-    upsertQuote,
-    upsertLiveBar,
-    setStreamStatus,
-    pushAlertToast,
-    setSearchModalOpen,
-    setPineImportModalOpen,
-    setEditingInputsScriptId,
-    setChartSettingsModalOpen,
-    setCompareModalOpen,
-    setHeatmapFullscreen,
-    setActiveTool,
-    deleteDrawing,
-    undoDrawing,
-    redoDrawing,
-    exitReplay,
-  } = useAppStore();
+    authChecked, authRequired, authenticated, panes, watchlist, selectedDrawingId, heatmapFullscreen, activeWatchlistGroupId,
+    searchModalOpen, indicatorModalOpen, pineImportModalOpen, editingInputsScriptId, chartSettingsModalOpen, compareModalOpen,
+    checkAuth, loadWatchlist, loadWatchlistGroups, loadHeatmapPresets, bootstrapDefaultLayout,
+    loadAlerts, loadScripts, loadIndicatorTemplates, loadPaperAccount,
+    upsertQuote, upsertLiveBar, setStreamStatus, pushAlertToast,
+    setSearchModalOpen, setPineImportModalOpen, setEditingInputsScriptId, setChartSettingsModalOpen,
+    setCompareModalOpen, setHeatmapFullscreen, setActiveTool, deleteDrawing, undoDrawing, redoDrawing, exitReplay,
+  } = useAppStore(
+    useShallow((s) => ({
+      authChecked: s.authChecked, authRequired: s.authRequired, authenticated: s.authenticated,
+      panes: s.panes, watchlist: s.watchlist, selectedDrawingId: s.selectedDrawingId,
+      heatmapFullscreen: s.heatmapFullscreen, activeWatchlistGroupId: s.activeWatchlistGroupId,
+      searchModalOpen: s.searchModalOpen, indicatorModalOpen: s.indicatorModalOpen,
+      pineImportModalOpen: s.pineImportModalOpen, editingInputsScriptId: s.editingInputsScriptId,
+      chartSettingsModalOpen: s.chartSettingsModalOpen, compareModalOpen: s.compareModalOpen,
+      checkAuth: s.checkAuth, loadWatchlist: s.loadWatchlist, loadWatchlistGroups: s.loadWatchlistGroups,
+      loadHeatmapPresets: s.loadHeatmapPresets, bootstrapDefaultLayout: s.bootstrapDefaultLayout,
+      loadAlerts: s.loadAlerts, loadScripts: s.loadScripts, loadIndicatorTemplates: s.loadIndicatorTemplates,
+      loadPaperAccount: s.loadPaperAccount, upsertQuote: s.upsertQuote, upsertLiveBar: s.upsertLiveBar,
+      setStreamStatus: s.setStreamStatus, pushAlertToast: s.pushAlertToast,
+      setSearchModalOpen: s.setSearchModalOpen, setPineImportModalOpen: s.setPineImportModalOpen,
+      setEditingInputsScriptId: s.setEditingInputsScriptId, setChartSettingsModalOpen: s.setChartSettingsModalOpen,
+      setCompareModalOpen: s.setCompareModalOpen, setHeatmapFullscreen: s.setHeatmapFullscreen,
+      setActiveTool: s.setActiveTool, deleteDrawing: s.deleteDrawing, undoDrawing: s.undoDrawing,
+      redoDrawing: s.redoDrawing, exitReplay: s.exitReplay,
+    }))
+  );
+
+  useEffect(() => { void checkAuth(); }, [checkAuth]);
 
   useEffect(() => {
-    void checkAuth();
-  }, [checkAuth]);
-
-  useEffect(() => {
-    if (!authChecked) return;
-    if (authRequired && !authenticated) return;
+    if (!authChecked || (authRequired && !authenticated)) return;
     void loadWatchlist();
     void loadWatchlistGroups();
     void loadHeatmapPresets();
@@ -74,36 +68,22 @@ export default function App() {
     void loadIndicatorTemplates();
     void loadPaperAccount();
   }, [
-    authChecked,
-    authRequired,
-    authenticated,
-    loadWatchlist,
-    loadWatchlistGroups,
-    loadHeatmapPresets,
-    bootstrapDefaultLayout,
-    loadAlerts,
-    loadScripts,
-    loadIndicatorTemplates,
-    loadPaperAccount,
+    authChecked, authRequired, authenticated,
+    loadWatchlist, loadWatchlistGroups, loadHeatmapPresets, bootstrapDefaultLayout,
+    loadAlerts, loadScripts, loadIndicatorTemplates, loadPaperAccount,
   ]);
 
   const sockRef = useRef<ReturnType<typeof createQuoteSocket> | null>(null);
 
-  const activeWatchlistGroupId = useAppStore((s) => s.activeWatchlistGroupId);
   const subscribedSymbolsKey = useMemo(() => {
     const ordered: string[] = [];
     const seen = new Set<string>();
     const add = (sym: string) => {
       const s = sym.trim().toUpperCase();
-      if (s && !seen.has(s)) {
-        seen.add(s);
-        ordered.push(s);
-      }
+      if (s && !seen.has(s)) { seen.add(s); ordered.push(s); }
     };
     panes.forEach((p) => add(p.symbol));
-    watchlist
-      .filter((w) => activeWatchlistGroupId === "all" || (w.group_id || "default") === activeWatchlistGroupId)
-      .forEach((w) => add(w.symbol));
+    watchlist.filter((w) => activeWatchlistGroupId === "all" || (w.group_id || "default") === activeWatchlistGroupId).forEach((w) => add(w.symbol));
     watchlist.forEach((w) => add(w.symbol));
     return ordered.join(",");
   }, [watchlist, panes, activeWatchlistGroupId]);
@@ -113,24 +93,18 @@ export default function App() {
     const list: string[] = [];
     for (const p of panes) {
       const k = `${p.symbol}:${p.interval}`;
-      if (!seen.has(k)) {
-        seen.add(k);
-        list.push(k);
-      }
+      if (!seen.has(k)) { seen.add(k); list.push(k); }
     }
     return list.join(",");
   }, [panes]);
 
-  // 持久维护单条 WebSocket 连接，仅在鉴权状态变更时建连/断开
   useEffect(() => {
     if (!authChecked || (authRequired && !authenticated)) return;
     const sock = createQuoteSocket(
       (msg) => {
-        if (msg.type === "quote" && msg.data) {
-          upsertQuote(msg.data);
-        } else if (msg.type === "bar" && msg.symbol && msg.interval && msg.bar) {
-          upsertLiveBar(msg.symbol, msg.interval, msg.bar as Bar);
-        } else if (msg.type === "stream_status") {
+        if (msg.type === "quote" && msg.data) upsertQuote(msg.data);
+        else if (msg.type === "bar" && msg.symbol && msg.interval && msg.bar) upsertLiveBar(msg.symbol, msg.interval, msg.bar as Bar);
+        else if (msg.type === "stream_status") {
           setStreamStatus({
             ...(msg.mode ? { mode: msg.mode } : {}),
             ...(msg.provider ? { provider: msg.provider } : {}),
@@ -139,99 +113,48 @@ export default function App() {
         } else if (msg.type === "alert" && msg.data) {
           const alertPayload = msg.data as unknown as AlertToastPayload;
           pushAlertToast(alertPayload);
-          if (alertPayload.sound !== false) {
-            playAlertSound();
-          }
+          if (alertPayload.sound !== false) playAlertSound();
         }
       },
-      (connected) => {
-        setStreamStatus({
-          connected,
-          ...(!connected ? { mode: "reconnecting" } : {}),
-        });
-      }
+      (connected) => setStreamStatus({ connected, ...(!connected ? { mode: "reconnecting" } : {}) })
     );
     sockRef.current = sock;
-    return () => {
-      sock.close();
-      if (sockRef.current === sock) {
-        sockRef.current = null;
-      }
-    };
+    return () => { sock.close(); if (sockRef.current === sock) sockRef.current = null; };
   }, [authChecked, authRequired, authenticated, upsertQuote, upsertLiveBar, setStreamStatus, pushAlertToast]);
 
-  // 仅在订阅标的集合或任意分屏周期变化时推送新的 subscribe 指令
   useEffect(() => {
     if (!sockRef.current) return;
     const symbols = subscribedSymbolsKey ? subscribedSymbolsKey.split(",") : [];
     const activePanes = activePanesKey
-      ? activePanesKey.split(",").map((pair) => {
-          const [symbol, interval] = pair.split(":");
-          return { symbol, interval };
-        })
+      ? activePanesKey.split(",").map((pair) => { const [symbol, interval] = pair.split(":"); return { symbol, interval }; })
       : [];
     sockRef.current.subscribe(symbols, activePane.symbol, activePane.interval, activePanes);
   }, [subscribedSymbolsKey, activePanesKey, activePane.symbol, activePane.interval]);
 
-  // 全局快捷键
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inInput = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSearchModalOpen(true);
-        return;
-      }
-      if (!inInput && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        if (e.shiftKey) void redoDrawing();
-        else void undoDrawing();
-        return;
-      }
-      if (!inInput && e.ctrlKey && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        void redoDrawing();
-        return;
-      }
-      if (!inInput && e.key === "/") {
-        e.preventDefault();
-        setSearchModalOpen(true);
-        return;
-      }
+      const k = e.key.toLowerCase();
+      if ((e.metaKey || e.ctrlKey) && k === "k") { e.preventDefault(); setSearchModalOpen(true); return; }
+      if (!inInput && (e.metaKey || e.ctrlKey) && k === "z") { e.preventDefault(); void (e.shiftKey ? redoDrawing() : undoDrawing()); return; }
+      if (!inInput && e.ctrlKey && k === "y") { e.preventDefault(); void redoDrawing(); return; }
+      if (!inInput && e.key === "/") { e.preventDefault(); setSearchModalOpen(true); return; }
       if (e.key === "Escape") {
-        setActiveTool("crosshair");
-        setSearchModalOpen(false);
-        setPineImportModalOpen(false);
-        setEditingInputsScriptId(null);
-        setChartSettingsModalOpen(false);
-        setCompareModalOpen(false);
+        setActiveTool("crosshair"); setSearchModalOpen(false); setPineImportModalOpen(false);
+        setEditingInputsScriptId(null); setChartSettingsModalOpen(false); setCompareModalOpen(false);
         setHeatmapFullscreen(false);
-        if (useAppStore.getState().replay.selectingCutPoint) {
-          exitReplay();
-        }
+        if (useAppStore.getState().replay.selectingCutPoint) exitReplay();
         return;
       }
-      if (!inInput && (e.key === "Delete" || e.key === "Backspace") && selectedDrawingId) {
-        void deleteDrawing(selectedDrawingId);
-      }
+      if (!inInput && (e.key === "Delete" || e.key === "Backspace") && selectedDrawingId) void deleteDrawing(selectedDrawingId);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    selectedDrawingId,
-    setSearchModalOpen,
-    setPineImportModalOpen,
-    setEditingInputsScriptId,
-    setChartSettingsModalOpen,
-    setCompareModalOpen,
-    setHeatmapFullscreen,
-    setActiveTool,
-    deleteDrawing,
-    undoDrawing,
-    redoDrawing,
-    exitReplay,
+    selectedDrawingId, setSearchModalOpen, setPineImportModalOpen, setEditingInputsScriptId,
+    setChartSettingsModalOpen, setCompareModalOpen, setHeatmapFullscreen, setActiveTool,
+    deleteDrawing, undoDrawing, redoDrawing, exitReplay,
   ]);
 
   if (!authChecked) {
@@ -241,10 +164,7 @@ export default function App() {
       </div>
     );
   }
-
-  if (authRequired && !authenticated) {
-    return <PasswordGate />;
-  }
+  if (authRequired && !authenticated) return <PasswordGate />;
 
   return (
     <div className="h-app-screen w-full flex flex-col overflow-hidden bg-[var(--tv-bg)] text-[var(--tv-text)]">
@@ -264,13 +184,15 @@ export default function App() {
       <MobileBottomNav />
       <FloatingFavoritesBar />
       <AlertToastStack />
-      <SymbolSearchModal />
-      <IndicatorModal />
-      <PineImportModal />
-      <PineInputsModal />
-      <ChartSettingsModal />
-      <CompareSymbolModal />
-      {heatmapFullscreen && <MarketHeatmapView mode="fullscreen" />}
+      <Suspense fallback={null}>
+        {searchModalOpen && <SymbolSearchModal />}
+        {indicatorModalOpen && <IndicatorModal />}
+        {pineImportModalOpen && <PineImportModal />}
+        {editingInputsScriptId && <PineInputsModal />}
+        {chartSettingsModalOpen && <ChartSettingsModal />}
+        {compareModalOpen && <CompareSymbolModal />}
+        {heatmapFullscreen && <MarketHeatmapView mode="fullscreen" />}
+      </Suspense>
     </div>
   );
 }

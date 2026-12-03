@@ -1,59 +1,42 @@
 """技术指标组合模板持久化路由。"""
 
-import json
 import time
 import uuid
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Request
 
+from app.core.repo import SqliteTableRepo, dumps_json, loads_json
 from app.db import get_db
 from app.models import IndicatorTemplateCreateRequest, IndicatorTemplateModel
 
 router = APIRouter(prefix="/api/indicator-templates", tags=["indicator-templates"])
+_REPO = SqliteTableRepo("indicator_templates", not_found_msg="指标模板不存在")
 
 
-def _row_to_template(row) -> IndicatorTemplateModel:
-    try:
-        indicators = json.loads(row["indicators_json"]) if row["indicators_json"] else []
-    except Exception:
-        indicators = []
+def _row_to_template(r) -> IndicatorTemplateModel:
+    inds = loads_json(r["indicators_json"], list)
     return IndicatorTemplateModel(
-        id=str(row["id"]),
-        name=str(row["name"]),
-        indicators=indicators if isinstance(indicators, list) else [],
-        updated_at=int(row["updated_at"]),
+        id=str(r["id"]), name=str(r["name"]),
+        indicators=inds if isinstance(inds, list) else [], updated_at=int(r["updated_at"]),
     )
 
 
 @router.get("", response_model=list[IndicatorTemplateModel])
 def list_indicator_templates(request: Request):
-    db_path = request.app.state.db_path
-    with get_db(db_path) as conn:
-        rows = conn.execute(
-            "SELECT id, name, indicators_json, updated_at FROM indicator_templates ORDER BY updated_at DESC, name ASC"
-        ).fetchall()
-    return [_row_to_template(r) for r in rows]
+    return _REPO.map_list(request.app.state.db_path, _row_to_template, order_by="updated_at DESC, name ASC")
 
 
 @router.post("", response_model=IndicatorTemplateModel)
 def create_indicator_template(request: Request, body: IndicatorTemplateCreateRequest):
-    db_path = request.app.state.db_path
-    tid = str(uuid.uuid4())
-    now = int(time.time())
-    with get_db(db_path) as conn:
+    tid, now, name = str(uuid.uuid4()), int(time.time()), body.name.strip()
+    with get_db(request.app.state.db_path, write=True) as conn:
         conn.execute(
             "INSERT INTO indicator_templates (id, name, indicators_json, updated_at) VALUES (?, ?, ?, ?)",
-            (tid, body.name.strip(), json.dumps(body.indicators, ensure_ascii=False), now),
+            (tid, name, dumps_json(body.indicators), now),
         )
-        row = conn.execute("SELECT * FROM indicator_templates WHERE id = ?", (tid,)).fetchone()
-    return _row_to_template(row)
+    return IndicatorTemplateModel(id=tid, name=name, indicators=body.indicators, updated_at=now)
 
 
 @router.delete("/{template_id}")
 def delete_indicator_template(request: Request, template_id: str):
-    db_path = request.app.state.db_path
-    with get_db(db_path) as conn:
-        res = conn.execute("DELETE FROM indicator_templates WHERE id = ?", (template_id,))
-        if res.rowcount == 0:
-            raise HTTPException(status_code=404, detail="指标模板不存在")
-    return {"deleted": template_id}
+    return _REPO.delete_by_id(request.app.state.db_path, template_id)

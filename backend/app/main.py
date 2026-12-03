@@ -9,7 +9,8 @@ from fastapi.staticfiles import StaticFiles
 
 from app.auth import is_request_authenticated, router as auth_router
 from app.config import settings
-from app.db import init_db
+from app.core.http_safe import close_http_client
+from app.db import close_db_connections, init_db
 from app.providers.base import MarketDataProvider
 from app.providers.yahoo import YahooProvider
 from app.routers import alerts, backtest, drawings, layouts, market, market_hub, notes, paper, scripts, templates, watchlist, ws
@@ -20,6 +21,12 @@ from app.services.market_hub import MarketHubService
 from app.services.streamer import QuoteStreamer
 
 PUBLIC_API_PATHS = {"/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+DEFAULT_LOCAL_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:8088",
+    "http://127.0.0.1:8088",
+]
 
 
 def create_app(
@@ -63,11 +70,15 @@ def create_app(
             archiver.start()
             streamer.start()
             alert_engine.start()
-        yield
-        if bg_enabled:
-            await alert_engine.stop()
-            await archiver.stop()
-            await streamer.stop()
+        try:
+            yield
+        finally:
+            if bg_enabled:
+                await alert_engine.stop()
+                await archiver.stop()
+                await streamer.stop()
+            await close_http_client()
+            close_db_connections(effective_db_path)
 
     app = FastAPI(title="OpenView API", version="0.1.0", lifespan=lifespan)
     app.state.db_path = effective_db_path
@@ -78,10 +89,14 @@ def create_app(
     app.state.alert_engine = alert_engine
     app.state.market_hub = market_hub_service
 
-    origins = [o.strip() for o in settings.openview_cors_origins.split(",") if o.strip()]
+    raw_origins = [o.strip() for o in settings.openview_cors_origins.split(",") if o.strip()]
+    if not raw_origins or raw_origins == ["*"]:
+        cors_origins = DEFAULT_LOCAL_ORIGINS
+    else:
+        cors_origins = [o for o in raw_origins if o != "*"]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=origins or ["*"],
+        allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -99,21 +114,23 @@ def create_app(
     def health_check():
         return {"status": "ok", "service": "openview-backend"}
 
-    app.include_router(auth_router)
-    app.include_router(market.router)
-    app.include_router(watchlist.router)
-    app.include_router(drawings.router)
-    app.include_router(layouts.router)
-    app.include_router(scripts.router)
-    app.include_router(backtest.router)
-    app.include_router(alerts.router)
-    app.include_router(templates.router)
-    app.include_router(paper.router)
-    app.include_router(notes.router)
-    app.include_router(market_hub.router)
-    app.include_router(ws.router)
+    for r in (
+        auth_router,
+        market.router,
+        watchlist.router,
+        drawings.router,
+        layouts.router,
+        scripts.router,
+        backtest.router,
+        alerts.router,
+        templates.router,
+        paper.router,
+        notes.router,
+        market_hub.router,
+        ws.router,
+    ):
+        app.include_router(r)
 
-    # 若存在同目录构建的前端静态包则自动挂载（单容器部署模式）
     static_dir = Path(__file__).resolve().parents[2] / "frontend_dist"
     if static_dir.is_dir():
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")

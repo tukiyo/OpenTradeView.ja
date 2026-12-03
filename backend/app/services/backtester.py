@@ -1,11 +1,16 @@
-"""Python 策略回测引擎（基于 Backtesting.py）与默认 Pine / Python 脚本模板。"""
+"""Python 策略回测引擎（隔离 Worker 进程 + AST/代理双层沙箱 + 极值保留降采样）。"""
 
 from __future__ import annotations
 
 import ast
+import atexit
+import json
 import math
+import multiprocessing
+import threading
 import time
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -13,14 +18,10 @@ import pandas as pd
 from backtesting import Backtest, Strategy
 from backtesting.lib import crossover
 
+from app.core.defaults import load_defaults
+from app.core.indicators import rsi_wilder_last
 from app.db import get_db
-from app.models import (
-    BacktestEquityPointModel,
-    BacktestMetricsModel,
-    BacktestRunModel,
-    BacktestTradeModel,
-    BarModel,
-)
+from app.models import BacktestEquityPointModel, BacktestMetricsModel, BacktestRunModel, BacktestTradeModel, BarModel
 
 
 def SMA(values: Any, n: int) -> pd.Series:
@@ -32,173 +33,56 @@ def EMA(values: Any, n: int) -> pd.Series:
 
 
 def RSI(values: Any, n: int = 14) -> pd.Series:
-    s = pd.Series(values, dtype=float)
+    s, p = pd.Series(values, dtype=float), max(2, int(n))
     delta = s.diff()
-    gain = delta.clip(lower=0.0).ewm(alpha=1.0 / max(1, int(n)), min_periods=max(1, int(n)), adjust=False).mean()
-    loss = (-delta).clip(lower=0.0).ewm(alpha=1.0 / max(1, int(n)), min_periods=max(1, int(n)), adjust=False).mean()
-    rs = gain / loss.replace(0.0, np.nan)
-    rsi = 100.0 - (100.0 / (1.0 + rs))
-    rsi = rsi.where(loss > 0, np.where(gain > 0, 100.0, 50.0))
-    return rsi.fillna(50.0)
+    gain = delta.clip(lower=0.0).ewm(alpha=1.0 / p, min_periods=p, adjust=False).mean()
+    loss = (-delta).clip(lower=0.0).ewm(alpha=1.0 / p, min_periods=p, adjust=False).mean()
+    rsi = 100.0 - (100.0 / (1.0 + gain / loss.replace(0.0, np.nan)))
+    return rsi.where(loss > 0, np.where(gain > 0, 100.0, 50.0)).fillna(50.0)
 
 
 def BOLL_UPPER(values: Any, n: int = 20, mult: float = 2.0) -> pd.Series:
-    s = pd.Series(values, dtype=float)
-    mid = s.rolling(max(2, int(n))).mean()
-    std = s.rolling(max(2, int(n))).std()
-    return mid + mult * std
+    s, p = pd.Series(values, dtype=float), max(2, int(n))
+    return s.rolling(p).mean() + mult * s.rolling(p).std()
 
 
 def BOLL_LOWER(values: Any, n: int = 20, mult: float = 2.0) -> pd.Series:
-    s = pd.Series(values, dtype=float)
-    mid = s.rolling(max(2, int(n))).mean()
-    std = s.rolling(max(2, int(n))).std()
-    return mid - mult * std
+    s, p = pd.Series(values, dtype=float), max(2, int(n))
+    return s.rolling(p).mean() - mult * s.rolling(p).std()
 
 
-DEFAULT_SCRIPTS: list[dict[str, Any]] = [
-    {
-        "id": "tpl-pine-sma-cross",
-        "name": "双均线趋势策略 (Pine v5)",
-        "engine": "pine",
-        "code": """//@version=5
-strategy("双均线趋势策略", overlay=true, initial_capital=100000, default_qty_type=strategy.percent_of_equity, default_qty_value=95, commission_type=strategy.commission.percent, commission_value=0.1)
-fastLen = input.int(10, "快线周期")
-slowLen = input.int(30, "慢线周期")
-fastMA = ta.sma(close, fastLen)
-slowMA = ta.sma(close, slowLen)
-plot(fastMA, title="快线 SMA", color=color.orange)
-plot(slowMA, title="慢线 SMA", color=color.blue)
-if ta.crossover(fastMA, slowMA)
-    strategy.entry("做多", strategy.long)
-if ta.crossunder(fastMA, slowMA)
-    strategy.close("做多")
-""",
-        "params": {"fastLen": 10, "slowLen": 30},
-    },
-    {
-        "id": "tpl-pine-rsi-reversion",
-        "name": "RSI 超买超卖均值回归 (Pine v5)",
-        "engine": "pine",
-        "code": """//@version=5
-strategy("RSI 均值回归", overlay=false, initial_capital=100000, default_qty_type=strategy.percent_of_equity, default_qty_value=95, commission_type=strategy.commission.percent, commission_value=0.1)
-rsiLen = input.int(14, "RSI 周期")
-rsiVal = ta.rsi(close, rsiLen)
-plot(rsiVal, title="RSI(14)", color=color.purple)
-hline(70, "超买", color=color.red)
-hline(30, "超卖", color=color.green)
-if ta.crossover(rsiVal, 30)
-    strategy.entry("超卖反弹", strategy.long)
-if ta.crossunder(rsiVal, 70)
-    strategy.close("超卖反弹")
-""",
-        "params": {"rsiLen": 14},
-    },
-    {
-        "id": "tpl-pine-ema-ribbon",
-        "name": "EMA 趋势通道指标 (Pine v5)",
-        "engine": "pine",
-        "code": """//@version=5
-indicator("EMA 趋势通道", overlay=true)
-ema20 = ta.ema(close, 20)
-ema50 = ta.ema(close, 50)
-ema200 = ta.ema(close, 200)
-plot(ema20, title="EMA 20", color=color.green)
-plot(ema50, title="EMA 50", color=color.yellow)
-plot(ema200, title="EMA 200", color=color.red)
-""",
-        "params": {},
-    },
-    {
-        "id": "tpl-py-sma-cross",
-        "name": "双均线交叉回测 (Python)",
-        "engine": "python",
-        "code": """class SmaCrossStrategy(Strategy):
-    n_fast = 10
-    n_slow = 30
-
-    def init(self):
-        self.fast = self.I(SMA, self.data.Close, self.n_fast)
-        self.slow = self.I(SMA, self.data.Close, self.n_slow)
-
-    def next(self):
-        if crossover(self.fast, self.slow):
-            if self.position.is_short:
-                self.position.close()
-            if not self.position:
-                self.buy()
-        elif crossover(self.slow, self.fast):
-            if self.position.is_long:
-                self.position.close()
-            if not self.position:
-                self.sell()
-""",
-        "params": {"n_fast": 10, "n_slow": 30},
-    },
-    {
-        "id": "tpl-py-rsi-reversion",
-        "name": "RSI 均值回归策略 (Python)",
-        "engine": "python",
-        "code": """class RsiReversionStrategy(Strategy):
-    rsi_period = 14
-    lower = 32
-    upper = 68
-
-    def init(self):
-        self.rsi = self.I(RSI, self.data.Close, self.rsi_period)
-
-    def next(self):
-        val = self.rsi[-1]
-        if val < self.lower and not self.position:
-            self.buy()
-        elif val > self.upper and self.position.is_long:
-            self.position.close()
-""",
-        "params": {"rsi_period": 14, "lower": 32, "upper": 68},
-    },
-    {
-        "id": "tpl-py-boll-breakout",
-        "name": "布林带通道突破 (Python)",
-        "engine": "python",
-        "code": """class BollBreakoutStrategy(Strategy):
-    period = 20
-    mult = 2.0
-
-    def init(self):
-        self.upper = self.I(BOLL_UPPER, self.data.Close, self.period, self.mult)
-        self.lower = self.I(BOLL_LOWER, self.data.Close, self.period, self.mult)
-
-    def next(self):
-        price = self.data.Close[-1]
-        if price > self.upper[-1] and not self.position:
-            self.buy()
-        elif price < self.lower[-1] and self.position.is_long:
-            self.position.close()
-""",
-        "params": {"period": 20, "mult": 2.0},
-    },
-]
-
-
+DEFAULT_SCRIPTS: list[dict[str, Any]] = load_defaults()["default_scripts"]
 ALLOWED_MODULES = {"backtesting", "backtesting.lib", "pandas", "numpy", "math"}
-FORBIDDEN_NAMES = {"__import__", "open", "eval", "exec", "compile", "globals", "locals", "vars", "getattr", "setattr"}
+FORBIDDEN_NAMES = {
+    "__import__", "open", "eval", "exec", "compile", "globals", "locals", "vars", "getattr",
+    "setattr", "delattr", "dir", "breakpoint", "input", "memoryview", "object", "type", "super",
+}
+FORBIDDEN_ATTRS = {
+    "gi_frame", "gi_code", "cr_frame", "cr_code", "ag_frame", "ag_code", "f_globals", "f_builtins",
+    "f_locals", "f_back", "f_code", "tb_frame", "func_globals", "func_code", "co_code", "co_consts",
+    "mro", "subclasses", "read_csv", "read_pickle", "read_excel", "read_json", "read_parquet",
+    "read_sql", "read_table", "read_fwf", "read_hdf", "read_feather", "to_csv", "to_pickle",
+    "to_json", "to_parquet", "to_sql", "to_hdf", "to_excel", "load", "save", "savez",
+    "savez_compressed", "fromfile", "tofile", "savetxt", "loadtxt", "genfromtxt", "memmap",
+    "ctypeslib", "io", "compat", "os", "sys", "subprocess", "system", "popen", "importlib",
+}
+_SAFE_PD = SimpleNamespace(Series=pd.Series, DataFrame=pd.DataFrame, isna=pd.isna, notna=pd.notna, concat=pd.concat, to_numeric=pd.to_numeric)
+_SAFE_NP = SimpleNamespace(array=np.array, asarray=np.asarray, where=np.where, nan=np.nan, inf=np.inf, mean=np.mean, std=np.std, sum=np.sum, abs=np.abs, sqrt=np.sqrt, log=np.log, exp=np.exp, minimum=np.minimum, maximum=np.maximum, clip=np.clip, diff=np.diff, zeros=np.zeros, ones=np.ones, full=np.full, arange=np.arange, linspace=np.linspace, isnan=np.isnan, isfinite=np.isfinite)
+_SAFE_MATH = SimpleNamespace(**{k: getattr(math, k) for k in ("abs", "fabs", "floor", "ceil", "sqrt", "exp", "log", "log10", "pow", "sin", "cos", "tan", "atan", "isnan", "isinf", "isfinite", "pi", "e") if hasattr(math, k)})
+_SAFE_BT = SimpleNamespace(Strategy=Strategy, lib=SimpleNamespace(crossover=crossover))
+_MODULE_MAP = {"pandas": _SAFE_PD, "numpy": _SAFE_NP, "math": _SAFE_MATH, "backtesting": _SAFE_BT, "backtesting.lib": _SAFE_BT.lib}
 
 
 def seed_default_scripts(db_path: str | None = None) -> None:
     """当 scripts 表为空时写入默认 Pine / Python 策略模板。"""
-    import json
-
     with get_db(db_path) as conn:
-        row = conn.execute("SELECT COUNT(*) AS cnt FROM scripts").fetchone()
-        if row and row["cnt"] > 0:
+        if (row := conn.execute("SELECT COUNT(*) AS cnt FROM scripts").fetchone()) and row["cnt"] > 0:
             return
-        now = int(time.time())
-        conn.executemany(
+    now = int(time.time())
+    with get_db(db_path, write=True) as wconn:
+        wconn.executemany(
             "INSERT OR IGNORE INTO scripts (id, name, engine, code, params_json, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            [
-                (s["id"], s["name"], s["engine"], s["code"], json.dumps(s["params"], ensure_ascii=False), now)
-                for s in DEFAULT_SCRIPTS
-            ],
+            [(s["id"], s["name"], s["engine"], s["code"], json.dumps(s["params"], ensure_ascii=False), now) for s in DEFAULT_SCRIPTS],
         )
 
 
@@ -207,78 +91,31 @@ def _validate_strategy_ast(code: str) -> None:
         tree = ast.parse(code)
     except SyntaxError as exc:
         raise ValueError(f"策略语法错误: {exc}") from exc
-
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name not in ALLOWED_MODULES:
                     raise ValueError(f"受限沙箱禁止导入模块: {alias.name}")
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            if mod not in ALLOWED_MODULES:
-                raise ValueError(f"受限沙箱禁止从模块导入: {mod}")
+        elif isinstance(node, ast.ImportFrom) and (node.module or "") not in ALLOWED_MODULES:
+            raise ValueError(f"受限沙箱禁止从模块导入: {node.module or ''}")
         elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
             raise ValueError(f"受限沙箱禁止调用标识符: {node.id}")
-        elif isinstance(node, ast.Attribute) and node.attr.startswith("__"):
-            raise ValueError(f"受限沙箱禁止访问双下划线属性: {node.attr}")
+        elif isinstance(node, ast.Attribute) and (node.attr.startswith("__") or node.attr in FORBIDDEN_ATTRS):
+            raise ValueError(f"受限沙箱禁止访问受限属性: {node.attr}")
 
 
 def _safe_import(name: str, globals_: Any = None, locals_: Any = None, fromlist: Any = (), level: int = 0) -> Any:
-    if name not in ALLOWED_MODULES:
-        raise ImportError(f"沙箱禁止导入模块: {name}")
-    return __import__(name, globals_, locals_, fromlist, level)
+    if (mod := _MODULE_MAP.get(name)) is not None:
+        return mod
+    raise ImportError(f"沙箱禁止导入模块: {name}")
 
 
 def _compile_strategy_class(code: str) -> type[Strategy]:
     _validate_strategy_ast(code)
-
-    safe_builtins = {
-        "__build_class__": __build_class__,
-        "__import__": _safe_import,
-        "abs": abs,
-        "all": all,
-        "any": any,
-        "bool": bool,
-        "dict": dict,
-        "enumerate": enumerate,
-        "float": float,
-        "int": int,
-        "len": len,
-        "list": list,
-        "max": max,
-        "min": min,
-        "range": range,
-        "round": round,
-        "set": set,
-        "sorted": sorted,
-        "str": str,
-        "sum": sum,
-        "tuple": tuple,
-        "zip": zip,
-        "Exception": Exception,
-        "ValueError": ValueError,
-    }
-    namespace: dict[str, Any] = {
-        "__builtins__": safe_builtins,
-        "__name__": "__openview_strategy__",
-        "Strategy": Strategy,
-        "crossover": crossover,
-        "pd": pd,
-        "np": np,
-        "math": math,
-        "SMA": SMA,
-        "EMA": EMA,
-        "RSI": RSI,
-        "BOLL_UPPER": BOLL_UPPER,
-        "BOLL_LOWER": BOLL_LOWER,
-    }
-    exec(compile(code, "<openview_strategy>", "exec"), namespace, namespace)
-
-    candidates = [
-        obj
-        for obj in namespace.values()
-        if isinstance(obj, type) and issubclass(obj, Strategy) and obj is not Strategy
-    ]
+    safe_builtins = {"__build_class__": __build_class__, "__import__": _safe_import, "abs": abs, "all": all, "any": any, "bool": bool, "dict": dict, "enumerate": enumerate, "float": float, "int": int, "len": len, "list": list, "max": max, "min": min, "range": range, "round": round, "set": set, "sorted": sorted, "str": str, "sum": sum, "tuple": tuple, "zip": zip, "Exception": Exception, "ValueError": ValueError}
+    ns: dict[str, Any] = {"__builtins__": safe_builtins, "__name__": "__openview_strategy__", "Strategy": Strategy, "crossover": crossover, "pd": _SAFE_PD, "np": _SAFE_NP, "math": _SAFE_MATH, "SMA": SMA, "EMA": EMA, "RSI": RSI, "BOLL_UPPER": BOLL_UPPER, "BOLL_LOWER": BOLL_LOWER}
+    exec(compile(code, "<openview_strategy>", "exec"), ns, ns)
+    candidates = [obj for obj in ns.values() if isinstance(obj, type) and issubclass(obj, Strategy) and obj is not Strategy]
     if not candidates:
         raise ValueError("策略代码中必须定义一个继承自 Strategy 的策略类")
     return candidates[-1]
@@ -287,120 +124,131 @@ def _compile_strategy_class(code: str) -> type[Strategy]:
 def _safe_float(val: Any, default: float = 0.0) -> float:
     try:
         f = float(val)
-        if math.isnan(f) or math.isinf(f):
-            return default
-        return f
+        return default if (math.isnan(f) or math.isinf(f)) else f
     except Exception:
         return default
 
 
 def _to_unix_sec(val: Any) -> int:
-    if isinstance(val, pd.Timestamp):
-        return int(val.timestamp())
-    return int(pd.Timestamp(val).timestamp())
+    return int(val.timestamp()) if isinstance(val, pd.Timestamp) else int(pd.Timestamp(val).timestamp())
 
 
-def run_python_backtest(
-    bars: list[BarModel],
-    symbol: str,
-    interval: str,
-    code: str | None = None,
-    script_id: str | None = None,
-    initial_cash: float = 100000.0,
-    commission: float = 0.001,
-    slippage_bps: float = 0.0,
-    params: dict[str, Any] | None = None,
-) -> BacktestRunModel:
-    """执行 Python Backtesting.py 策略回测并输出标准化指标、买卖点与净值曲线。"""
-    if len(bars) < 20:
-        raise ValueError(f"K 线数量不足（当前 {len(bars)} 根，回测至少需要 20 根历史 K 线）")
+def _downsample_equity_minmax(raw_eq: pd.DataFrame, initial_cash: float, max_points: int = 500) -> list[dict[str, Any]]:
+    n = len(raw_eq)
+    if n <= max_points:
+        indices = list(range(n))
+    else:
+        buckets, eq_arr = max(1, max_points // 2), raw_eq["Equity"].to_numpy(dtype=float)
+        step, chosen = n / buckets, {0, n - 1}
+        for b in range(buckets):
+            lo, hi = int(b * step), min(n, int((b + 1) * step))
+            if hi > lo:
+                seg = eq_arr[lo:hi]
+                chosen.add(lo + int(np.argmin(seg))); chosen.add(lo + int(np.argmax(seg)))
+        indices = sorted(chosen)
+    return [{"time": _to_unix_sec(raw_eq.index[i]), "equity": round(_safe_float(raw_eq["Equity"].iloc[i], initial_cash), 2)} for i in indices]
 
-    effective_code = (code or "").strip() or DEFAULT_SCRIPTS[3]["code"]
-    strategy_cls = _compile_strategy_class(effective_code)
 
-    idx = pd.to_datetime([b.ts for b in bars], unit="s", utc=True)
-    df = pd.DataFrame(
-        {
-            "Open": [float(b.open) for b in bars],
-            "High": [float(b.high) for b in bars],
-            "Low": [float(b.low) for b in bars],
-            "Close": [float(b.close) for b in bars],
-            "Volume": [float(b.volume) for b in bars],
-        },
-        index=idx,
-    )
-    # 过滤零或负价格并确保索引严格单调去重
+def _run_backtest_core(payload: dict[str, Any]) -> dict[str, Any]:
+    bars_raw, initial_cash = payload["bars"], payload["initial_cash"]
+    strategy_cls = _compile_strategy_class(payload["code"])
+    df = pd.DataFrame(bars_raw, columns=["_ts", "Open", "High", "Low", "Close", "Volume"])
+    df.index = pd.to_datetime(df.pop("_ts"), unit="s", utc=True)
     df = df[~df.index.duplicated(keep="last")].sort_index()
     df = df[(df["Open"] > 0) & (df["High"] > 0) & (df["Low"] > 0) & (df["Close"] > 0)]
     if len(df) < 20:
         raise ValueError("有效正向价格 K 线不足 20 根，无法回测")
-
-    effective_commission = max(0.0, commission + max(0.0, slippage_bps) / 10000.0)
-    bt = Backtest(
-        df,
-        strategy_cls,
-        cash=initial_cash,
-        commission=effective_commission,
-        trade_on_close=True,
-        finalize_trades=True,
-    )
-    run_kwargs: dict[str, Any] = {}
-    if params:
-        for k, v in params.items():
-            if hasattr(strategy_cls, k):
-                run_kwargs[k] = v
-
-    stats = bt.run(**run_kwargs)
-
-    metrics = BacktestMetricsModel(
-        total_return_pct=round(_safe_float(stats.get("Return [%]")), 4),
-        annual_return_pct=round(_safe_float(stats.get("Return (Ann.) [%]")), 4),
-        win_rate_pct=round(_safe_float(stats.get("Win Rate [%]")), 2),
-        profit_factor=round(_safe_float(stats.get("Profit Factor")), 3),
-        max_drawdown_pct=round(abs(_safe_float(stats.get("Max. Drawdown [%]"))), 4),
-        sharpe_ratio=round(_safe_float(stats.get("Sharpe Ratio")), 3),
-        total_trades=int(_safe_float(stats.get("# Trades"), 0)),
-        final_equity=round(_safe_float(stats.get("Equity Final [$]"), initial_cash), 2),
-    )
-
-    trades: list[BacktestTradeModel] = []
-    raw_trades = getattr(stats, "_trades", None)
-    if raw_trades is not None and not raw_trades.empty:
-        for _, row in raw_trades.iterrows():
-            size = _safe_float(row.get("Size"), 0.0)
-            trades.append(
-                BacktestTradeModel(
-                    side="long" if size >= 0 else "short",
-                    size=abs(size),
-                    entry_time=_to_unix_sec(row["EntryTime"]),
-                    exit_time=_to_unix_sec(row["ExitTime"]),
-                    entry_price=round(_safe_float(row.get("EntryPrice")), 6),
-                    exit_price=round(_safe_float(row.get("ExitPrice")), 6),
-                    pnl=round(_safe_float(row.get("PnL")), 2),
-                    return_pct=round(_safe_float(row.get("ReturnPct")) * 100.0, 4),
-                )
-            )
-
-    equity_curve: list[BacktestEquityPointModel] = []
+    bt = Backtest(df, strategy_cls, cash=initial_cash, commission=max(0.0, payload["commission"] + max(0.0, payload["slippage_bps"]) / 10000.0), trade_on_close=False, finalize_trades=True)
+    allowed_keys = {k for k, v in strategy_cls.__dict__.items() if not k.startswith("_") and isinstance(v, (int, float, bool, str))}
+    stats = bt.run(**{k: v for k, v in (payload["params"] or {}).items() if k in allowed_keys and isinstance(v, (int, float, bool, str))})
+    metrics = {
+        "total_return_pct": round(_safe_float(stats.get("Return [%]")), 4), "annual_return_pct": round(_safe_float(stats.get("Return (Ann.) [%]")), 4),
+        "win_rate_pct": round(_safe_float(stats.get("Win Rate [%]")), 2), "profit_factor": round(_safe_float(stats.get("Profit Factor")), 3),
+        "max_drawdown_pct": round(abs(_safe_float(stats.get("Max. Drawdown [%]"))), 4), "sharpe_ratio": round(_safe_float(stats.get("Sharpe Ratio")), 3),
+        "total_trades": int(_safe_float(stats.get("# Trades"), 0)), "final_equity": round(_safe_float(stats.get("Equity Final [$]"), initial_cash), 2),
+    }
+    trades: list[dict[str, Any]] = []
+    if (raw_trades := getattr(stats, "_trades", None)) is not None and not raw_trades.empty:
+        for row in raw_trades.itertuples(index=False):
+            size = _safe_float(getattr(row, "Size", 0.0), 0.0)
+            trades.append({"side": "long" if size >= 0 else "short", "size": abs(size), "entry_time": _to_unix_sec(getattr(row, "EntryTime")), "exit_time": _to_unix_sec(getattr(row, "ExitTime")), "entry_price": round(_safe_float(getattr(row, "EntryPrice")), 6), "exit_price": round(_safe_float(getattr(row, "ExitPrice")), 6), "pnl": round(_safe_float(getattr(row, "PnL")), 2), "return_pct": round(_safe_float(getattr(row, "ReturnPct")) * 100.0, 4)})
     raw_eq = getattr(stats, "_equity_curve", None)
-    if raw_eq is not None and not raw_eq.empty:
-        total_len = len(raw_eq)
-        step = max(1, total_len // 500)
-        indices = list(range(0, total_len, step))
-        if indices[-1] != total_len - 1:
-            indices.append(total_len - 1)
-        for i in indices:
-            ts_idx = raw_eq.index[i]
-            eq_val = _safe_float(raw_eq["Equity"].iloc[i], initial_cash)
-            equity_curve.append(BacktestEquityPointModel(time=_to_unix_sec(ts_idx), equity=round(eq_val, 2)))
+    return {"metrics": metrics, "trades": trades, "equity_curve": _downsample_equity_minmax(raw_eq, initial_cash) if (raw_eq is not None and not raw_eq.empty) else []}
 
-    return BacktestRunModel(
-        id=str(uuid.uuid4()),
-        script_id=script_id,
-        symbol=symbol.strip().upper(),
-        interval=interval,
-        metrics=metrics,
-        trades=trades,
-        equity_curve=equity_curve,
-        created_at=int(time.time()),
-    )
+
+def _worker_main(conn: Any) -> None:
+    while True:
+        try:
+            if (msg := conn.recv()) is None:
+                break
+        except EOFError:
+            break
+        try:
+            conn.send(("ok", _run_backtest_core(msg)))
+        except ValueError as exc:
+            conn.send(("value_error", str(exc)))
+        except Exception as exc:
+            conn.send(("error", str(exc)))
+
+
+_WORKER_LOCK, _WORKER_PROC, _WORKER_CONN = threading.Lock(), None, None
+
+
+def _shutdown_worker() -> None:
+    global _WORKER_PROC, _WORKER_CONN
+    try:
+        if _WORKER_CONN is not None:
+            _WORKER_CONN.close()
+    except Exception:
+        pass
+    if _WORKER_PROC is not None:
+        try:
+            if _WORKER_PROC.is_alive():
+                _WORKER_PROC.kill()
+            _WORKER_PROC.join(timeout=1.0)
+        except Exception:
+            pass
+    _WORKER_PROC = _WORKER_CONN = None
+
+
+atexit.register(_shutdown_worker)
+
+
+def _execute_in_isolated_worker(payload: dict[str, Any], timeout_sec: float = 15.0) -> dict[str, Any]:
+    global _WORKER_PROC, _WORKER_CONN
+    with _WORKER_LOCK:
+        if _WORKER_PROC is None or not _WORKER_PROC.is_alive() or _WORKER_CONN is None:
+            _shutdown_worker()
+            ctx = multiprocessing.get_context("spawn")
+            parent_conn, child_conn = ctx.Pipe()
+            proc = ctx.Process(target=_worker_main, args=(child_conn,), daemon=True)
+            proc.start(); child_conn.close()
+            _WORKER_PROC, _WORKER_CONN = proc, parent_conn
+        _WORKER_CONN.send(payload)
+        if not _WORKER_CONN.poll(timeout_sec):
+            _shutdown_worker()
+            raise ValueError(f"策略回测执行超时（>{timeout_sec:.0f}s），已强制终止隔离进程")
+        status, body = _WORKER_CONN.recv()
+        if status == "value_error":
+            raise ValueError(body)
+        if status == "error":
+            raise RuntimeError(body)
+        return body
+
+
+def run_python_backtest(
+    bars: list[BarModel], symbol: str, interval: str, code: str | None = None, script_id: str | None = None,
+    initial_cash: float = 100000.0, commission: float = 0.001, slippage_bps: float = 0.0,
+    params: dict[str, Any] | None = None, timeout_sec: float = 15.0,
+) -> BacktestRunModel:
+    """在隔离 Worker 进程中执行 Python Backtesting.py 策略回测（带 AST 检查与硬超时）。"""
+    if len(bars) < 20:
+        raise ValueError(f"K 线数量不足（当前 {len(bars)} 根，回测至少需要 20 根历史 K 线）")
+    effective_code = (code or "").strip() or DEFAULT_SCRIPTS[3]["code"]
+    _validate_strategy_ast(effective_code)
+    payload = {"bars": [(int(b.ts), float(b.open), float(b.high), float(b.low), float(b.close), float(b.volume)) for b in bars], "code": effective_code, "initial_cash": float(initial_cash), "commission": float(commission), "slippage_bps": float(slippage_bps), "params": params or {}}
+    res = _execute_in_isolated_worker(payload, timeout_sec=timeout_sec)
+    return BacktestRunModel(id=str(uuid.uuid4()), script_id=script_id, symbol=symbol.strip().upper(), interval=interval, metrics=BacktestMetricsModel(**res["metrics"]), trades=[BacktestTradeModel(**t) for t in res["trades"]], equity_curve=[BacktestEquityPointModel(**pt) for pt in res["equity_curve"]], created_at=int(time.time()))
+
+
+_ = rsi_wilder_last

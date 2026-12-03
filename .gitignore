@@ -14,7 +14,8 @@ frontend/.vite/
 tsconfig.tsbuildinfo
 
 # Runtime data & env
-data/
+/data/
+!backend/app/data/
 *.db
 *.db-wal
 *.db-shm

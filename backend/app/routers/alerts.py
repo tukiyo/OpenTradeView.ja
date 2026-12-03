@@ -1,12 +1,12 @@
 """告警规则管理、触发日志查询与飞书测试推送路由。"""
 
-import json
 import time
 import uuid
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.config import settings
+from app.core.repo import SqliteTableRepo, loads_json
 from app.db import get_db
 from app.models import (
     AlertCreateRequest,
@@ -15,118 +15,82 @@ from app.models import (
     AlertUpdateRequest,
     FeishuTestRequest,
 )
-from app.services.alert_engine import (
-    build_feishu_card,
-    row_to_alert,
-    send_feishu_notification,
-)
+from app.services.alert_engine import build_feishu_card, row_to_alert, send_feishu_notification
 
 router = APIRouter(prefix="/api/alerts", tags=["alerts"])
+_ALERT_REPO = SqliteTableRepo("alerts", not_found_msg="告警规则不存在")
+_LOG_REPO = SqliteTableRepo("alert_logs")
 
 
-def _row_to_log(row) -> AlertLogModel:
-    try:
-        payload = json.loads(row["payload_json"]) if row["payload_json"] else {}
-    except Exception:
-        payload = {}
+def _row_to_log(r) -> AlertLogModel:
     return AlertLogModel(
-        id=row["id"],
-        alert_id=row["alert_id"],
-        symbol=row["symbol"],
-        message=row["message"],
-        payload=payload,
-        triggered_at=row["triggered_at"],
+        id=r["id"], alert_id=r["alert_id"], symbol=r["symbol"], message=r["message"],
+        payload=loads_json(r["payload_json"], dict), triggered_at=r["triggered_at"],
     )
 
 
 @router.get("", response_model=list[AlertModel])
 def list_alerts(request: Request):
-    db_path = request.app.state.db_path
-    with get_db(db_path) as conn:
-        rows = conn.execute("SELECT * FROM alerts ORDER BY created_at DESC").fetchall()
-    return [row_to_alert(r) for r in rows]
+    return _ALERT_REPO.map_list(request.app.state.db_path, row_to_alert, order_by="created_at DESC")
 
 
 @router.get("/logs", response_model=list[AlertLogModel])
 def list_alert_logs(request: Request, limit: int = Query(default=50, ge=1, le=200)):
-    db_path = request.app.state.db_path
-    with get_db(db_path) as conn:
-        rows = conn.execute("SELECT * FROM alert_logs ORDER BY triggered_at DESC LIMIT ?", (limit,)).fetchall()
-    return [_row_to_log(r) for r in rows]
+    return _LOG_REPO.map_list(request.app.state.db_path, _row_to_log, order_by="triggered_at DESC", limit=limit)
 
 
 @router.post("", response_model=AlertModel)
 def create_alert(request: Request, body: AlertCreateRequest):
-    db_path = request.app.state.db_path
-    aid = str(uuid.uuid4())
-    now = int(time.time())
-    sym = body.symbol.strip().upper()
-    with get_db(db_path) as conn:
+    aid, now, sym = str(uuid.uuid4()), int(time.time()), body.symbol.strip().upper()
+    with get_db(request.app.state.db_path, write=True) as conn:
         conn.execute(
-            """
-            INSERT INTO alerts (id, symbol, interval, condition_json, channels_json, status, last_triggered_at, created_at)
-            VALUES (?, ?, ?, ?, ?, 'active', NULL, ?)
-            """,
+            "INSERT INTO alerts (id, symbol, interval, condition_json, channels_json, status, last_triggered_at, created_at) VALUES (?, ?, ?, ?, ?, 'active', NULL, ?)",
             (aid, sym, body.interval, body.condition.model_dump_json(), body.channels.model_dump_json(), now),
         )
-        row = conn.execute("SELECT * FROM alerts WHERE id = ?", (aid,)).fetchone()
-    return row_to_alert(row)
+    return AlertModel(
+        id=aid, symbol=sym, interval=body.interval, condition=body.condition,
+        channels=body.channels, status="active", last_triggered_at=None, created_at=now,
+    )
 
 
 @router.put("/{alert_id}", response_model=AlertModel)
 def update_alert(request: Request, alert_id: str, body: AlertUpdateRequest):
-    db_path = request.app.state.db_path
-    with get_db(db_path) as conn:
-        existing = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
-        if not existing:
+    with get_db(request.app.state.db_path, write=True) as conn:
+        ex = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
+        if not ex:
             raise HTTPException(status_code=404, detail="告警规则不存在")
-        status = body.status if body.status is not None else existing["status"]
-        cond_json = body.condition.model_dump_json() if body.condition is not None else existing["condition_json"]
-        chan_json = body.channels.model_dump_json() if body.channels is not None else existing["channels_json"]
+        cur = row_to_alert(ex)
+        next_status = body.status if body.status is not None else cur.status
+        next_cond = body.condition if body.condition is not None else cur.condition
+        next_chan = body.channels if body.channels is not None else cur.channels
         conn.execute(
             "UPDATE alerts SET status = ?, condition_json = ?, channels_json = ? WHERE id = ?",
-            (status, cond_json, chan_json, alert_id),
+            (next_status, next_cond.model_dump_json(), next_chan.model_dump_json(), alert_id),
         )
-        row = conn.execute("SELECT * FROM alerts WHERE id = ?", (alert_id,)).fetchone()
-    return row_to_alert(row)
+    return AlertModel(
+        id=alert_id, symbol=cur.symbol, interval=cur.interval, condition=next_cond,
+        channels=next_chan, status=next_status, last_triggered_at=cur.last_triggered_at, created_at=cur.created_at,
+    )
 
 
 @router.delete("/{alert_id}")
 def delete_alert(request: Request, alert_id: str):
-    db_path = request.app.state.db_path
-    with get_db(db_path) as conn:
-        res = conn.execute("DELETE FROM alerts WHERE id = ?", (alert_id,))
-        if res.rowcount == 0:
-            raise HTTPException(status_code=404, detail="告警规则不存在")
-    return {"deleted": alert_id}
+    return _ALERT_REPO.delete_by_id(request.app.state.db_path, alert_id)
 
 
 @router.post("/{alert_id}/evaluate")
 async def evaluate_alert_now(request: Request, alert_id: str):
-    engine = request.app.state.alert_engine
     try:
-        hit, log_item, detail = await engine.evaluate_single(alert_id, ignore_cooldown=True)
+        hit, log_item, detail = await request.app.state.alert_engine.evaluate_single(alert_id, ignore_cooldown=True)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="告警规则不存在") from exc
-    return {
-        "triggered": hit,
-        "detail": detail,
-        "log": log_item.model_dump() if log_item else None,
-    }
+    return {"triggered": hit, "detail": detail, "log": log_item.model_dump() if log_item else None}
 
 
 @router.post("/test-feishu")
 async def test_feishu_webhook(body: FeishuTestRequest):
     url = body.webhook_url.strip() or settings.feishu_webhook_url
     secret = body.secret.strip() or settings.feishu_webhook_secret
-    now = int(time.time())
-    card = build_feishu_card(
-        symbol="TEST",
-        interval="5m",
-        price=100.0,
-        title="OpenView 飞书告警测试卡片",
-        message=body.message,
-        triggered_at=now,
-    )
+    card = build_feishu_card("TEST", "5m", 100.0, "OpenView 飞书告警测试卡片", body.message, int(time.time()))
     ok, detail = await send_feishu_notification(url, secret, card)
     return {"ok": ok, "detail": detail}

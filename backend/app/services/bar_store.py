@@ -1,127 +1,111 @@
-"""SQLite 本地 K 线持久化缓存、历史分页与保留期清理服务。"""
+"""SQLite 本地 K 线持久化缓存、O(1) 元数据表、热页缓存与保留期清理服务。"""
+
+from __future__ import annotations
 
 import asyncio
 import time
+from collections import OrderedDict
 from typing import Literal
 
+from app.core.cache import TTLCache
+from app.core.timeframes import (
+    INCREMENTAL_PERIOD_MAP,
+    RETENTION_DAYS_BY_INTERVAL,
+    TTL_BY_INTERVAL,
+)
 from app.db import get_db
 from app.models import BarModel, BarsResponse
 from app.providers.base import MarketDataProvider
-from app.sessions import detect_market_type
-
-TTL_BY_INTERVAL: dict[str, int] = {
-    "1m": 20,
-    "2m": 30,
-    "3m": 30,
-    "5m": 30,
-    "10m": 45,
-    "15m": 60,
-    "30m": 120,
-    "1h": 180,
-    "2h": 240,
-    "4h": 300,
-    "6h": 300,
-    "12h": 600,
-    "1d": 600,
-    "1wk": 1800,
-    "1mo": 3600,
-}
-
-# 自动滚动保留天数（None 表示永久保留），防止高频分钟库长期膨胀
-RETENTION_DAYS_BY_INTERVAL: dict[str, int | None] = {
-    "1m": 180,
-    "2m": 180,
-    "3m": 180,
-    "5m": 730,
-    "10m": 730,
-    "15m": 730,
-    "30m": 730,
-    "1h": None,
-    "2h": None,
-    "4h": None,
-    "6h": None,
-    "12h": None,
-    "1d": None,
-    "1wk": None,
-    "1mo": None,
-}
-
-_NON_US_EQUITY_SUFFIXES = (".HK", ".SS", ".SZ", ".TW", ".TWO", ".KS", ".KQ", ".T")
+from app.sessions import detect_market_type, is_us_equity_symbol
 
 
 def _is_us_rth_filterable(symbol: str, interval: str) -> bool:
-    """仅纯美股盘中周期适用美股 RTH 常规盘过滤，排除指数与亚洲/港A台股。"""
-    if interval in ("1d", "1wk", "1mo"):
-        return False
-    sym = symbol.strip().upper()
-    if sym.startswith("^") or sym.endswith(_NON_US_EQUITY_SUFFIXES):
-        return False
-    return detect_market_type(sym) == "us_equity"
+    return interval not in ("1d", "1wk", "1mo") and is_us_equity_symbol(symbol)
 
 
 class BarStoreService:
-    """负责本地 SQLite K 线读写、单标的并发锁防重、历史分页、保留期清理与 RTH/ETH 过滤。"""
+    """负责本地 SQLite K 线读写、单标的并发锁防重、历史分页与热页缓存。"""
 
     def __init__(self, provider: MarketDataProvider, db_path: str | None = None) -> None:
         self.provider = provider
         self.db_path = db_path
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
         self._backfilled_keys: set[tuple[str, str]] = set()
+        self._page_cache: TTLCache[tuple[str, str, str, int, int | None], tuple[list[BarModel], int, bool]] = TTLCache(
+            maxsize=256, default_ttl=15.0
+        )
 
     def _get_lock(self, key: str) -> asyncio.Lock:
         lock = self._locks.get(key)
         if lock is None:
             lock = asyncio.Lock()
             self._locks[key] = lock
+            while len(self._locks) > 512:
+                k, lk = next(iter(self._locks.items()))
+                if lk.locked():
+                    break
+                self._locks.pop(k)
+        else:
+            self._locks.move_to_end(key)
         return lock
+
+    def _invalidate_symbol_pages(self, sym: str, interval: str) -> None:
+        for k in [k for k in list(self._page_cache._data.keys()) if k[0] == sym and k[1] == interval]:
+            self._page_cache.delete(k)
 
     def save_bars(self, symbol: str, interval: str, bars: list[BarModel]) -> int:
         if not bars:
             return 0
         sym = symbol.strip().upper()
         now_ts = int(time.time())
-        rows = [
-            (
-                sym,
-                interval,
-                bar.ts,
-                bar.open,
-                bar.high,
-                bar.low,
-                bar.close,
-                bar.volume,
-                bar.session,
-                bar.trade_date,
-                now_ts,
-            )
-            for bar in bars
-        ]
-        with get_db(self.db_path) as conn:
+        rows = [(sym, interval, b.ts, b.open, b.high, b.low, b.close, b.volume, b.session, b.trade_date, now_ts) for b in bars]
+        with get_db(self.db_path, write=True) as conn:
             conn.executemany(
-                """
-                INSERT OR REPLACE INTO bars
-                (symbol, interval, ts, open, high, low, close, volume, session, trade_date, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+                "INSERT OR REPLACE INTO bars (symbol, interval, ts, open, high, low, close, volume, session, trade_date, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
+            conn.execute(
+                "INSERT INTO bar_sync_meta (symbol, interval, last_updated, backfilled) VALUES (?, ?, ?, 0) "
+                "ON CONFLICT(symbol, interval) DO UPDATE SET last_updated = excluded.last_updated",
+                (sym, interval, now_ts),
+            )
+        self._invalidate_symbol_pages(sym, interval)
         return len(rows)
 
+    def _set_backfilled(self, symbol: str, interval: str) -> None:
+        key = (symbol, interval)
+        self._backfilled_keys.add(key)
+        if len(self._backfilled_keys) > 2048:
+            self._backfilled_keys.clear()
+        with get_db(self.db_path, write=True) as conn:
+            conn.execute(
+                "INSERT INTO bar_sync_meta (symbol, interval, last_updated, backfilled) VALUES (?, ?, 0, 1) "
+                "ON CONFLICT(symbol, interval) DO UPDATE SET backfilled = 1",
+                key,
+            )
+
+    def _is_backfilled(self, symbol: str, interval: str) -> bool:
+        key = (symbol, interval)
+        if key in self._backfilled_keys:
+            return True
+        with get_db(self.db_path) as conn:
+            row = conn.execute("SELECT backfilled FROM bar_sync_meta WHERE symbol = ? AND interval = ?", key).fetchone()
+        if row and row["backfilled"]:
+            self._backfilled_keys.add(key)
+            return True
+        return False
+
     def prune_old_bars(self, now_ts: int | None = None) -> int:
-        """按周期策略清理超期高频分钟数据，保留 1h 及以上全部历史。"""
         ref_ts = int(now_ts if now_ts is not None else time.time())
         total_deleted = 0
-        with get_db(self.db_path) as conn:
+        with get_db(self.db_path, write=True) as conn:
             for interval, days in RETENTION_DAYS_BY_INTERVAL.items():
-                if days is None:
-                    continue
-                cutoff_ts = ref_ts - days * 86400
-                cur = conn.execute(
-                    "DELETE FROM bars WHERE interval = ? AND ts < ?",
-                    (interval, cutoff_ts),
-                )
-                if cur.rowcount and cur.rowcount > 0:
-                    total_deleted += int(cur.rowcount)
+                if days is not None:
+                    cur = conn.execute("DELETE FROM bars WHERE interval = ? AND ts < ?", (interval, ref_ts - days * 86400))
+                    if cur.rowcount and cur.rowcount > 0:
+                        total_deleted += int(cur.rowcount)
+        if total_deleted > 0:
+            self._page_cache.clear()
         return total_deleted
 
     def read_cached_page(
@@ -132,55 +116,35 @@ class BarStoreService:
         limit: int = 800,
         before_ts: int | None = None,
     ) -> tuple[list[BarModel], int, bool]:
-        """按游标分页读取缓存 K 线并返回 (bars升序, last_updated, has_more_local)。"""
         sym = symbol.strip().upper()
-        filter_rth = session_mode == "rth" and _is_us_rth_filterable(sym, interval)
+        cache_key = (sym, interval, session_mode, limit, before_ts)
+        if (hit := self._page_cache.get(cache_key)) is not None:
+            return hit
 
         clauses = ["symbol = ?", "interval = ?"]
         params: list[object] = [sym, interval]
-        if filter_rth:
+        if session_mode == "rth" and _is_us_rth_filterable(sym, interval):
             clauses.append("session = 'regular'")
         if before_ts is not None:
             clauses.append("ts < ?")
             params.append(int(before_ts))
 
-        where_sql = " AND ".join(clauses)
-        query_params = tuple(params + [limit + 1])
-
         with get_db(self.db_path) as conn:
-            meta_row = conn.execute(
-                "SELECT MAX(updated_at) AS last_updated FROM bars WHERE symbol = ? AND interval = ?",
-                (sym, interval),
-            ).fetchone()
+            meta_row = conn.execute("SELECT last_updated FROM bar_sync_meta WHERE symbol = ? AND interval = ?", (sym, interval)).fetchone()
             last_updated = int(meta_row["last_updated"]) if meta_row and meta_row["last_updated"] else 0
-
             rows = conn.execute(
-                f"""
-                SELECT ts, open, high, low, close, volume, session, trade_date
-                FROM bars
-                WHERE {where_sql}
-                ORDER BY ts DESC
-                LIMIT ?
-                """,
-                query_params,
+                f"SELECT ts, open, high, low, close, volume, session, trade_date FROM bars WHERE {' AND '.join(clauses)} ORDER BY ts DESC LIMIT ?",
+                (*params, limit + 1),
             ).fetchall()
 
         has_more_local = len(rows) > limit
-        page_rows = rows[:limit]
         bars = [
-            BarModel(
-                ts=int(r["ts"]),
-                open=float(r["open"]),
-                high=float(r["high"]),
-                low=float(r["low"]),
-                close=float(r["close"]),
-                volume=float(r["volume"]),
-                session=str(r["session"]),
-                trade_date=str(r["trade_date"]),
-            )
-            for r in reversed(page_rows)
+            BarModel(ts=r[0], open=r[1], high=r[2], low=r[3], close=r[4], volume=r[5], session=r[6], trade_date=r[7])
+            for r in reversed(rows[:limit])
         ]
-        return bars, last_updated, has_more_local
+        res = (bars, last_updated, has_more_local)
+        self._page_cache.set(cache_key, res)
+        return res
 
     def read_cached_bars(
         self,
@@ -189,28 +153,8 @@ class BarStoreService:
         session_mode: Literal["eth", "rth"] = "eth",
         limit: int = 800,
     ) -> tuple[list[BarModel], int]:
-        bars, last_updated, _ = self.read_cached_page(
-            symbol=symbol,
-            interval=interval,
-            session_mode=session_mode,
-            limit=limit,
-            before_ts=None,
-        )
+        bars, last_updated, _ = self.read_cached_page(symbol=symbol, interval=interval, session_mode=session_mode, limit=limit)
         return bars, last_updated
-
-    def _select_incremental_period(self, interval: str, has_cache: bool) -> str | None:
-        if not has_cache:
-            return None
-        # 已有本地缓存时仅拉取最近窗口做增量合并，减轻 Yahoo 负载并保留更早历史
-        if interval in ("1m", "3m"):
-            return "5d"
-        if interval in ("2m", "5m", "10m", "15m", "30m"):
-            return "5d"
-        if interval in ("1h", "2h", "4h", "6h", "12h"):
-            return "1mo"
-        if interval == "1d":
-            return "3mo"
-        return "1y"
 
     async def get_bars(
         self,
@@ -223,94 +167,52 @@ class BarStoreService:
     ) -> BarsResponse:
         sym = symbol.strip().upper()
         market_type = detect_market_type(sym)
-        key = (sym, interval)
 
         if before_ts is not None:
-            cached_bars, _, has_more_local = self.read_cached_page(
-                sym, interval, session_mode=session_mode, limit=limit, before_ts=before_ts
-            )
+            cached_bars, _, has_more_local = await asyncio.to_thread(self.read_cached_page, sym, interval, session_mode, limit, before_ts)
             cache_hit = True
-            if len(cached_bars) < limit and key not in self._backfilled_keys:
-                lock = self._get_lock(f"{sym}:{interval}:deep")
-                async with lock:
-                    cached_bars, _, has_more_local = self.read_cached_page(
-                        sym, interval, session_mode=session_mode, limit=limit, before_ts=before_ts
-                    )
-                    if len(cached_bars) < limit and key not in self._backfilled_keys:
-                        self._backfilled_keys.add(key)
+            if len(cached_bars) < limit and not self._is_backfilled(sym, interval):
+                async with self._get_lock(f"{sym}:{interval}:deep"):
+                    cached_bars, _, has_more_local = await asyncio.to_thread(self.read_cached_page, sym, interval, session_mode, limit, before_ts)
+                    if len(cached_bars) < limit and not self._is_backfilled(sym, interval):
                         try:
-                            fetched = await self.provider.fetch_bars_deep_history(sym, interval)
-                            if fetched:
-                                self.save_bars(sym, interval, fetched)
-                                cached_bars, _, has_more_local = self.read_cached_page(
-                                    sym,
-                                    interval,
-                                    session_mode=session_mode,
-                                    limit=limit,
-                                    before_ts=before_ts,
-                                )
+                            if (fetched := await self.provider.fetch_bars_deep_history(sym, interval)):
+                                await asyncio.to_thread(self.save_bars, sym, interval, fetched)
+                                cached_bars, _, has_more_local = await asyncio.to_thread(self.read_cached_page, sym, interval, session_mode, limit, before_ts)
                                 cache_hit = False
+                            await asyncio.to_thread(self._set_backfilled, sym, interval)
                         except Exception:
-                            # 深度回补失败时保留已有本地历史，不中断前端查看
                             pass
-            return BarsResponse(
-                symbol=sym,
-                interval=interval,
-                session_mode=session_mode,
-                market_type=market_type,
-                cache_hit=cache_hit,
-                has_more=has_more_local,
-                bars=cached_bars,
-            )
+            return BarsResponse(symbol=sym, interval=interval, session_mode=session_mode, market_type=market_type, cache_hit=cache_hit, has_more=has_more_local, bars=cached_bars)
 
-        cached_bars, last_updated, has_more_local = self.read_cached_page(
-            sym, interval, session_mode=session_mode, limit=limit, before_ts=None
-        )
-        ttl = TTL_BY_INTERVAL.get(interval, 60)
-        is_stale = refresh or not cached_bars or (time.time() - last_updated > ttl)
-
+        cached_bars, last_updated, has_more_local = await asyncio.to_thread(self.read_cached_page, sym, interval, session_mode, limit, None)
+        is_stale = refresh or not cached_bars or (time.time() - last_updated > TTL_BY_INTERVAL.get(interval, 60))
         cache_hit = bool(cached_bars) and not is_stale
+
         if is_stale:
-            lock = self._get_lock(f"{sym}:{interval}")
-            async with lock:
-                cached_bars, last_updated, has_more_local = self.read_cached_page(
-                    sym, interval, session_mode=session_mode, limit=limit, before_ts=None
-                )
-                still_stale = refresh or not cached_bars or (time.time() - last_updated > ttl)
-                if still_stale:
-                    period = self._select_incremental_period(interval, has_cache=bool(cached_bars))
+            async with self._get_lock(f"{sym}:{interval}"):
+                cached_bars, last_updated, has_more_local = await asyncio.to_thread(self.read_cached_page, sym, interval, session_mode, limit, None)
+                if refresh or not cached_bars or (time.time() - last_updated > TTL_BY_INTERVAL.get(interval, 60)):
+                    period = INCREMENTAL_PERIOD_MAP.get(interval, "1mo") if cached_bars else None
                     try:
-                        fetched = await self.provider.fetch_bars(sym, interval, period=period)
-                        if fetched:
-                            self.save_bars(sym, interval, fetched)
-                            cached_bars, _, has_more_local = self.read_cached_page(
-                                sym, interval, session_mode=session_mode, limit=limit, before_ts=None
-                            )
+                        if (fetched := await self.provider.fetch_bars(sym, interval, period=period)):
+                            await asyncio.to_thread(self.save_bars, sym, interval, fetched)
+                            cached_bars, _, has_more_local = await asyncio.to_thread(self.read_cached_page, sym, interval, session_mode, limit, None)
                             cache_hit = False
                     except Exception:
                         if not cached_bars:
                             raise
 
-        has_more = has_more_local or (key not in self._backfilled_keys)
         return BarsResponse(
-            symbol=sym,
-            interval=interval,
-            session_mode=session_mode,
-            market_type=market_type,
-            cache_hit=cache_hit,
-            has_more=has_more,
-            bars=cached_bars,
+            symbol=sym, interval=interval, session_mode=session_mode, market_type=market_type,
+            cache_hit=cache_hit, has_more=has_more_local or not self._is_backfilled(sym, interval), bars=cached_bars,
         )
 
     def get_cache_stats(self) -> dict[str, int]:
         with get_db(self.db_path) as conn:
             row = conn.execute(
-                """
-                SELECT COUNT(*) AS total_bars,
-                       COUNT(DISTINCT symbol) AS symbols_cached,
-                       COALESCE(MAX(updated_at), 0) AS last_updated
-                FROM bars
-                """
+                "SELECT COUNT(*) AS total_bars, (SELECT COUNT(DISTINCT symbol) FROM bar_sync_meta) AS symbols_cached, "
+                "(SELECT COALESCE(MAX(last_updated), 0) FROM bar_sync_meta) AS last_updated FROM bars"
             ).fetchone()
         return {
             "total_bars": int(row["total_bars"]) if row else 0,

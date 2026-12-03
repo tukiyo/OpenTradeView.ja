@@ -30,23 +30,13 @@ export interface ReplayAccountState {
   equityCurve: Array<{ time: number; equity: number }>;
 }
 
-/**
- * 严格切片到指定下标（包含），确保回放模式下绝不泄露未来 K 线。
- */
 export function sliceReplayBars(allBars: Bar[], cutoffIndex: number): Bar[] {
   if (allBars.length === 0 || cutoffIndex < 0) return [];
-  const safeEnd = Math.min(allBars.length - 1, Math.floor(cutoffIndex));
-  return allBars.slice(0, safeEnd + 1);
+  return allBars.slice(0, Math.min(allBars.length - 1, Math.floor(cutoffIndex)) + 1);
 }
 
 export function createInitialReplayAccount(initialBalance = 100000): ReplayAccountState {
-  return {
-    initialBalance,
-    balance: initialBalance,
-    position: null,
-    trades: [],
-    equityCurve: [],
-  };
+  return { initialBalance, balance: initialBalance, position: null, trades: [], equityCurve: [] };
 }
 
 function calcUnrealizedPnl(pos: ReplayPosition | null, price: number): number {
@@ -62,31 +52,29 @@ export function closeReplayPosition(
 ): ReplayAccountState {
   const pos = account.position;
   if (!pos) return account;
-
   const exitPrice = overrideExitPrice ?? bar.close;
   const pnl = calcUnrealizedPnl(pos, exitPrice);
   const notional = pos.entryPrice * pos.qty;
-  const pnlPct = notional > 0 ? (pnl / notional) * 100 : 0;
   const nextBalance = account.balance + pnl;
-
-  const trade: ReplayTrade = {
-    id: `rt-${bar.ts}-${account.trades.length + 1}`,
-    side: pos.side,
-    qty: pos.qty,
-    entryPrice: pos.entryPrice,
-    entryTime: pos.entryTime,
-    exitPrice,
-    exitTime: bar.ts,
-    pnl,
-    pnlPct,
-    reason,
-  };
-
   return {
     ...account,
     balance: nextBalance,
     position: null,
-    trades: [...account.trades, trade],
+    trades: [
+      ...account.trades,
+      {
+        id: `rt-${bar.ts}-${account.trades.length + 1}`,
+        side: pos.side,
+        qty: pos.qty,
+        entryPrice: pos.entryPrice,
+        entryTime: pos.entryTime,
+        exitPrice,
+        exitTime: bar.ts,
+        pnl,
+        pnlPct: notional > 0 ? (pnl / notional) * 100 : 0,
+        reason,
+      },
+    ],
     equityCurve: [...account.equityCurve, { time: bar.ts, equity: nextBalance }],
   };
 }
@@ -100,17 +88,8 @@ export function openReplayPosition(
   tpPct?: number
 ): ReplayAccountState {
   if (qty <= 0) return account;
-  let working = account;
-  if (working.position) {
-    working = closeReplayPosition(working, bar, bar.close, "manual");
-  }
-
+  const working = account.position ? closeReplayPosition(account, bar, bar.close, "manual") : account;
   const entry = bar.close;
-  const stopLoss =
-    slPct && slPct > 0 ? (side === "long" ? entry * (1 - slPct / 100) : entry * (1 + slPct / 100)) : undefined;
-  const takeProfit =
-    tpPct && tpPct > 0 ? (side === "long" ? entry * (1 + tpPct / 100) : entry * (1 - tpPct / 100)) : undefined;
-
   return {
     ...working,
     position: {
@@ -118,48 +97,41 @@ export function openReplayPosition(
       qty,
       entryPrice: entry,
       entryTime: bar.ts,
-      stopLoss,
-      takeProfit,
+      stopLoss: slPct && slPct > 0 ? (side === "long" ? entry * (1 - slPct / 100) : entry * (1 + slPct / 100)) : undefined,
+      takeProfit: tpPct && tpPct > 0 ? (side === "long" ? entry * (1 + tpPct / 100) : entry * (1 - tpPct / 100)) : undefined,
     },
-    equityCurve:
-      working.equityCurve.length === 0
-        ? [{ time: bar.ts, equity: working.balance }]
-        : working.equityCurve,
+    equityCurve: working.equityCurve.length === 0 ? [{ time: bar.ts, equity: working.balance }] : working.equityCurve,
   };
 }
 
 /**
- * 在回放步进到新 K 线时检查是否触及止损或止盈（保守原则：同根 K 线同时触及则优先按止损成交）。
+ * 在回放步进到新 K 线时检查是否触及止损或止盈（保守原则：优先 SL，跳空穿仓按开盘价真实成交）。
  */
 export function evaluateBarStopTake(account: ReplayAccountState, bar: Bar): ReplayAccountState {
   const pos = account.position;
   if (!pos) {
-    return {
-      ...account,
-      equityCurve: [...account.equityCurve, { time: bar.ts, equity: account.balance }],
-    };
+    return { ...account, equityCurve: [...account.equityCurve, { time: bar.ts, equity: account.balance }] };
   }
 
   if (pos.side === "long") {
     if (pos.stopLoss !== undefined && bar.low <= pos.stopLoss) {
-      return closeReplayPosition(account, bar, pos.stopLoss, "sl");
+      return closeReplayPosition(account, bar, Math.min(bar.open, pos.stopLoss), "sl");
     }
     if (pos.takeProfit !== undefined && bar.high >= pos.takeProfit) {
-      return closeReplayPosition(account, bar, pos.takeProfit, "tp");
+      return closeReplayPosition(account, bar, Math.max(bar.open, pos.takeProfit), "tp");
     }
   } else {
     if (pos.stopLoss !== undefined && bar.high >= pos.stopLoss) {
-      return closeReplayPosition(account, bar, pos.stopLoss, "sl");
+      return closeReplayPosition(account, bar, Math.max(bar.open, pos.stopLoss), "sl");
     }
     if (pos.takeProfit !== undefined && bar.low <= pos.takeProfit) {
-      return closeReplayPosition(account, bar, pos.takeProfit, "tp");
+      return closeReplayPosition(account, bar, Math.min(bar.open, pos.takeProfit), "tp");
     }
   }
 
-  const eq = account.balance + calcUnrealizedPnl(pos, bar.close);
   return {
     ...account,
-    equityCurve: [...account.equityCurve, { time: bar.ts, equity: eq }],
+    equityCurve: [...account.equityCurve, { time: bar.ts, equity: account.balance + calcUnrealizedPnl(pos, bar.close) }],
   };
 }
 
@@ -178,36 +150,26 @@ export function computeReplayStats(account: ReplayAccountState, currentPrice: nu
   const unrealizedPnl = calcUnrealizedPnl(account.position, currentPrice);
   const realizedPnl = account.balance - account.initialBalance;
   const totalEquity = account.balance + unrealizedPnl;
-  const totalReturnPct =
-    account.initialBalance > 0 ? ((totalEquity - account.initialBalance) / account.initialBalance) * 100 : 0;
-
-  const totalTrades = account.trades.length;
+  const totalReturnPct = account.initialBalance > 0 ? ((totalEquity - account.initialBalance) / account.initialBalance) * 100 : 0;
   const wins = account.trades.filter((t) => t.pnl > 0);
   const losses = account.trades.filter((t) => t.pnl < 0);
-  const winRate = totalTrades > 0 ? (wins.length / totalTrades) * 100 : 0;
-
   const grossProfit = wins.reduce((s, t) => s + t.pnl, 0);
   const grossLoss = Math.abs(losses.reduce((s, t) => s + t.pnl, 0));
-  const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0;
 
   let peak = account.initialBalance;
   let maxDd = 0;
   for (const pt of account.equityCurve) {
     if (pt.equity > peak) peak = pt.equity;
-    if (peak > 0) {
-      const dd = ((peak - pt.equity) / peak) * 100;
-      if (dd > maxDd) maxDd = dd;
-    }
+    if (peak > 0) maxDd = Math.max(maxDd, ((peak - pt.equity) / peak) * 100);
   }
-
   return {
     unrealizedPnl,
     realizedPnl,
     totalEquity,
     totalReturnPct,
-    totalTrades,
-    winRate,
-    profitFactor,
+    totalTrades: account.trades.length,
+    winRate: account.trades.length > 0 ? (wins.length / account.trades.length) * 100 : 0,
+    profitFactor: grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0,
     maxDrawdownPct: maxDd,
   };
 }

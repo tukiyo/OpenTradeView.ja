@@ -1,33 +1,17 @@
-import type {
-  IChartApi,
-  IPrimitivePaneRenderer,
-  IPrimitivePaneView,
-  ISeriesApi,
-  ISeriesPrimitive,
-  PrimitivePaneViewZOrder,
-  SeriesAttachedParameter,
-  SeriesType,
-  Time,
-} from "lightweight-charts";
+import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, PrimitivePaneViewZOrder, SeriesAttachedParameter, SeriesType, Time } from "lightweight-charts";
 import type { Bar, DrawingObject, DrawingPoint, DrawingTool } from "../types/market";
 import { projectDrawing, renderDrawingItem, type RenderedDrawing } from "./drawingRenderers";
 
-class DrawingPaneRenderer implements IPrimitivePaneRenderer {
-  constructor(
-    private items: RenderedDrawing[],
-    private chart: IChartApi,
-    private series: ISeriesApi<SeriesType, Time>,
-    private bars: Bar[]
-  ) {}
+const BOUNDS_HIT_TOOLS = new Set<DrawingTool>(["rectangle", "ellipse", "triangle", "gann_box", "gann_square", "gann_square_fixed", "gann_fan", "fib_speed_fan", "fib_speed_arcs", "fib_time_zone", "fib_channel", "frvp", "fib_retracement", "price_range", "date_range", "date_price_range"]);
+const BADGE_HIT_TOOLS = new Set<DrawingTool>(["text_note", "anchored_vwap", "price_label"]);
+const SKIP_ANCHOR_TOOLS = new Set<DrawingTool>(["horizontal_line", "vertical_line", "brush", "highlighter"]);
 
+class DrawingPaneRenderer implements IPrimitivePaneRenderer {
+  constructor(private items: RenderedDrawing[], private chart: IChartApi, private series: ISeriesApi<SeriesType, Time>, private bars: Bar[]) {}
   draw(target: Parameters<IPrimitivePaneRenderer["draw"]>[0]): void {
-    if (this.items.length === 0) return;
-    target.useMediaCoordinateSpace((scope) => {
-      const ctx = scope.context;
-      const { width, height } = scope.mediaSize;
-      for (const item of this.items) {
-        renderDrawingItem(ctx, item, width, height, this.chart, this.series, this.bars);
-      }
+    if (!this.items.length) return;
+    target.useMediaCoordinateSpace(({ context, mediaSize }) => {
+      for (const item of this.items) renderDrawingItem(context, item, mediaSize.width, mediaSize.height, this.chart, this.series, this.bars);
     });
   }
 }
@@ -37,32 +21,13 @@ class DrawingPaneView implements IPrimitivePaneView {
   private chart: IChartApi | null = null;
   private series: ISeriesApi<SeriesType, Time> | null = null;
   private bars: Bar[] = [];
-
-  setContext(
-    items: RenderedDrawing[],
-    chart: IChartApi | null,
-    series: ISeriesApi<SeriesType, Time> | null,
-    bars: Bar[]
-  ) {
-    this.items = items;
-    this.chart = chart;
-    this.series = series;
-    this.bars = bars;
-  }
-
-  zOrder(): PrimitivePaneViewZOrder {
-    return "top";
-  }
-
-  renderer(): IPrimitivePaneRenderer | null {
-    if (this.items.length === 0 || !this.chart || !this.series) return null;
-    return new DrawingPaneRenderer(this.items, this.chart, this.series, this.bars);
-  }
+  setContext(items: RenderedDrawing[], chart: IChartApi | null, series: ISeriesApi<SeriesType, Time> | null, bars: Bar[]) { this.items = items; this.chart = chart; this.series = series; this.bars = bars; }
+  zOrder(): PrimitivePaneViewZOrder { return "top"; }
+  renderer(): IPrimitivePaneRenderer | null { return this.items.length && this.chart && this.series ? new DrawingPaneRenderer(this.items, this.chart, this.series, this.bars) : null; }
 }
 
-function pointToSegmentDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
+function pointToSegDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1, dy = y2 - y1;
   if (dx === 0 && dy === 0) return Math.hypot(px - x1, py - y1);
   const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)));
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
@@ -73,7 +38,6 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
   private series: ISeriesApi<SeriesType, Time> | null = null;
   private requestUpdate: (() => void) | null = null;
   private view = new DrawingPaneView();
-
   private drawings: DrawingObject[] = [];
   private bars: Bar[] = [];
   private selectedId: string | null = null;
@@ -83,224 +47,60 @@ export class DrawingPrimitive implements ISeriesPrimitive<Time> {
   private measurePoints: DrawingPoint[] = [];
   private renderedItems: RenderedDrawing[] = [];
 
-  attached(param: SeriesAttachedParameter<Time, SeriesType>): void {
-    this.chart = param.chart;
-    this.series = param.series;
-    this.requestUpdate = param.requestUpdate;
-    this.updateAllViews();
-  }
+  attached(param: SeriesAttachedParameter<Time, SeriesType>): void { this.chart = param.chart; this.series = param.series; this.requestUpdate = param.requestUpdate; this.updateAllViews(); }
+  detached(): void { this.chart = null; this.series = null; this.requestUpdate = null; }
+  paneViews(): readonly IPrimitivePaneView[] { return [this.view]; }
 
-  detached(): void {
-    this.chart = null;
-    this.series = null;
-    this.requestUpdate = null;
-  }
-
-  setState(params: {
-    drawings: DrawingObject[];
-    bars: Bar[];
-    selectedId: string | null;
-    allVisible: boolean;
-    draftTool?: DrawingTool;
-    draftPoints?: DrawingPoint[];
-    measurePoints?: DrawingPoint[];
-  }): void {
-    this.drawings = params.drawings;
-    this.bars = params.bars;
-    this.selectedId = params.selectedId;
-    this.allVisible = params.allVisible;
-    this.draftTool = params.draftTool ?? "crosshair";
-    this.draftPoints = params.draftPoints ?? [];
-    this.measurePoints = params.measurePoints ?? [];
-    this.updateAllViews();
-    this.requestUpdate?.();
+  setState(p: { drawings: DrawingObject[]; bars: Bar[]; selectedId: string | null; allVisible: boolean; draftTool?: DrawingTool; draftPoints?: DrawingPoint[]; measurePoints?: DrawingPoint[] }): void {
+    this.drawings = p.drawings; this.bars = p.bars; this.selectedId = p.selectedId; this.allVisible = p.allVisible;
+    this.draftTool = p.draftTool ?? "crosshair"; this.draftPoints = p.draftPoints ?? []; this.measurePoints = p.measurePoints ?? [];
+    this.updateAllViews(); this.requestUpdate?.();
   }
 
   updateAllViews(): void {
-    if (!this.chart || !this.series) {
-      this.renderedItems = [];
-      this.view.setContext([], null, null, []);
-      return;
-    }
-
+    if (!this.chart || !this.series) { this.renderedItems = []; this.view.setContext([], null, null, []); return; }
     const items: RenderedDrawing[] = [];
-    if (this.allVisible) {
-      for (const d of this.drawings) {
-        if (!d.visible) continue;
-        const proj = projectDrawing(d, this.chart, this.series, d.id === this.selectedId);
-        if (proj) items.push(proj);
-      }
-    }
-
+    if (this.allVisible) for (const d of this.drawings) if (d.visible) { const proj = projectDrawing(d, this.chart, this.series, d.id === this.selectedId); if (proj) items.push(proj); }
     if (this.draftPoints.length > 0 && this.draftTool !== "crosshair" && this.draftTool !== "measure") {
-      const proj = projectDrawing(
-        {
-          id: "__draft__",
-          tool_type: this.draftTool,
-          points: this.draftPoints,
-          style: { color: "#2962ff", lineWidth: 2 },
-          locked: false,
-          isDraft: true,
-        },
-        this.chart,
-        this.series,
-        true
-      );
+      const proj = projectDrawing({ id: "__draft__", tool_type: this.draftTool, points: this.draftPoints, style: { color: "#2962ff", lineWidth: 2 }, locked: false, isDraft: true }, this.chart, this.series, true);
       if (proj) items.push(proj);
     }
-
     if (this.measurePoints.length === 2) {
-      const proj = projectDrawing(
-        {
-          id: "__measure__",
-          tool_type: "measure" as unknown as DrawingObject["tool_type"],
-          points: this.measurePoints,
-          style: { color: "#2962ff", lineWidth: 1.5 },
-          locked: false,
-          isDraft: true,
-        },
-        this.chart,
-        this.series,
-        false
-      );
-      if (proj) items.push({ ...proj, tool_type: "measure" });
+      const proj = projectDrawing({ id: "__measure__", tool_type: "measure", points: this.measurePoints, style: { color: "#2962ff", lineWidth: 1.5 }, locked: false, isDraft: true }, this.chart, this.series, false);
+      if (proj) items.push(proj);
     }
-
-    this.renderedItems = items;
-    this.view.setContext(items, this.chart, this.series, this.bars);
+    this.renderedItems = items; this.view.setContext(items, this.chart, this.series, this.bars);
   }
 
-  paneViews(): readonly IPrimitivePaneView[] {
-    return [this.view];
-  }
-
-  /**
-   * 命中测试：优先检测锚点，再检测图形主体，返回对象 ID 与锚点索引（null 表示命中整体）。
-   */
   hitTestDrawing(x: number, y: number, tolerance = 8): { id: string; anchorIndex: number | null } | null {
     if (!this.allVisible) return null;
-    const anchorThreshold = tolerance;
-    const bodyThreshold = Math.max(7, tolerance - 1);
-    const boxPad = Math.max(6, bodyThreshold);
-
+    const body = Math.max(7, tolerance - 1), pad = Math.max(6, body);
     for (let i = this.renderedItems.length - 1; i >= 0; i--) {
       const item = this.renderedItems[i];
       if (item.isDraft) continue;
-      const pts = item.screenPoints;
-
-      // 1. 优先命中锚点（水平/垂直线与大量自由手绘轨迹除外）
-      const skipPerAnchor =
-        item.tool_type === "horizontal_line" ||
-        item.tool_type === "vertical_line" ||
-        item.tool_type === "brush" ||
-        item.tool_type === "highlighter";
-      if (!skipPerAnchor) {
-        for (let idx = 0; idx < pts.length; idx++) {
-          if (Math.hypot(x - pts[idx].x, y - pts[idx].y) <= anchorThreshold) {
-            return { id: item.id, anchorIndex: idx };
-          }
-        }
-      }
-
-      // 2. 命中主体
-      if (item.tool_type === "horizontal_line") {
-        if (Math.abs(y - pts[0].y) <= bodyThreshold) return { id: item.id, anchorIndex: 0 };
-      } else if (item.tool_type === "horizontal_ray") {
-        if (x >= pts[0].x - boxPad && Math.abs(y - pts[0].y) <= bodyThreshold) {
-          return { id: item.id, anchorIndex: 0 };
-        }
-      } else if (item.tool_type === "vertical_line") {
-        if (Math.abs(x - pts[0].x) <= bodyThreshold) return { id: item.id, anchorIndex: 0 };
-      } else if (
-        item.tool_type === "arrow_up" ||
-        item.tool_type === "arrow_down"
-      ) {
-        if (Math.hypot(x - pts[0].x, y - pts[0].y) <= Math.max(14, anchorThreshold)) {
-          return { id: item.id, anchorIndex: 0 };
-        }
-      } else if (
-        item.tool_type === "text_note" ||
-        item.tool_type === "anchored_vwap" ||
-        item.tool_type === "price_label"
-      ) {
-        if (x >= pts[0].x - 10 && x <= pts[0].x + 150 && Math.abs(y - pts[0].y) <= 16) {
-          return { id: item.id, anchorIndex: 0 };
-        }
-      } else if (item.tool_type === "fib_circles" || item.tool_type === "fib_spiral") {
-        if (pts.length >= 2) {
-          const r = Math.max(16, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-          if (Math.hypot(x - pts[0].x, y - pts[0].y) <= r + boxPad) {
-            return { id: item.id, anchorIndex: null };
-          }
-        }
-      } else if (
-        item.tool_type === "rectangle" ||
-        item.tool_type === "ellipse" ||
-        item.tool_type === "triangle" ||
-        item.tool_type === "gann_box" ||
-        item.tool_type === "gann_square" ||
-        item.tool_type === "gann_square_fixed" ||
-        item.tool_type === "gann_fan" ||
-        item.tool_type === "fib_speed_fan" ||
-        item.tool_type === "fib_speed_arcs" ||
-        item.tool_type === "fib_time_zone" ||
-        item.tool_type === "fib_channel" ||
-        item.tool_type === "frvp" ||
-        item.tool_type === "fib_retracement" ||
-        item.tool_type === "price_range" ||
-        item.tool_type === "date_range" ||
-        item.tool_type === "date_price_range"
-      ) {
-        if (item.bounds) {
-          const { x1, y1, x2, y2 } = item.bounds;
-          const rightBound = item.tool_type === "fib_retracement" ? Math.max(x2, x1 + 180) : x2;
-          if (x >= x1 - boxPad && x <= rightBound + boxPad && y >= y1 - boxPad && y <= y2 + boxPad) {
-            return { id: item.id, anchorIndex: null };
-          }
-        }
-      } else if (item.tool_type === "long_position" || item.tool_type === "short_position") {
-        if (pts.length >= 3) {
-          const boxLeft = Math.min(pts[0].x, pts[1].x);
-          const boxRight = boxLeft + Math.max(90, Math.abs(pts[1].x - pts[0].x));
-          const top = Math.min(pts[0].y, pts[1].y, pts[2].y);
-          const bot = Math.max(pts[0].y, pts[1].y, pts[2].y);
-          if (x >= boxLeft - boxPad && x <= boxRight + boxPad && y >= top - boxPad && y <= bot + boxPad) {
-            return { id: item.id, anchorIndex: null };
-          }
-        }
+      const pts = item.screenPoints, p0 = pts[0], t = item.tool_type;
+      if (!SKIP_ANCHOR_TOOLS.has(t)) for (let idx = 0; idx < pts.length; idx++) if (Math.hypot(x - pts[idx].x, y - pts[idx].y) <= tolerance) return { id: item.id, anchorIndex: idx };
+      if (t === "horizontal_line" && Math.abs(y - p0.y) <= body) return { id: item.id, anchorIndex: 0 };
+      if (t === "horizontal_ray" && x >= p0.x - pad && Math.abs(y - p0.y) <= body) return { id: item.id, anchorIndex: 0 };
+      if (t === "vertical_line" && Math.abs(x - p0.x) <= body) return { id: item.id, anchorIndex: 0 };
+      if ((t === "arrow_up" || t === "arrow_down") && Math.hypot(x - p0.x, y - p0.y) <= Math.max(14, tolerance)) return { id: item.id, anchorIndex: 0 };
+      if (BADGE_HIT_TOOLS.has(t) && x >= p0.x - 10 && x <= p0.x + 150 && Math.abs(y - p0.y) <= 16) return { id: item.id, anchorIndex: 0 };
+      if ((t === "fib_circles" || t === "fib_spiral") && pts.length >= 2) {
+        if (Math.hypot(x - p0.x, y - p0.y) <= Math.max(16, Math.hypot(pts[1].x - p0.x, pts[1].y - p0.y)) + pad) return { id: item.id, anchorIndex: null };
+      } else if (BOUNDS_HIT_TOOLS.has(t) && item.bounds) {
+        const { x1, y1, x2, y2 } = item.bounds, right = t === "fib_retracement" ? Math.max(x2, x1 + 180) : x2;
+        if (x >= x1 - pad && x <= right + pad && y >= y1 - pad && y <= y2 + pad) return { id: item.id, anchorIndex: null };
+      } else if ((t === "long_position" || t === "short_position") && pts.length >= 3) {
+        const left = Math.min(p0.x, pts[1].x), right = left + Math.max(90, Math.abs(pts[1].x - p0.x));
+        if (x >= left - pad && x <= right + pad && y >= Math.min(p0.y, pts[1].y, pts[2].y) - pad && y <= Math.max(p0.y, pts[1].y, pts[2].y) + pad) return { id: item.id, anchorIndex: null };
       } else if (pts.length >= 2) {
-        const hitDist = item.tool_type === "highlighter" ? Math.max(12, bodyThreshold) : bodyThreshold;
-        for (let k = 0; k < pts.length - 1; k++) {
-          if (pointToSegmentDist(x, y, pts[k].x, pts[k].y, pts[k + 1].x, pts[k + 1].y) <= hitDist) {
-            return { id: item.id, anchorIndex: null };
-          }
-        }
-        if (item.tool_type === "ray") {
-          const dist = pointToSegmentDist(
-            x,
-            y,
-            pts[0].x,
-            pts[0].y,
-            pts[0].x + (pts[1].x - pts[0].x) * 20,
-            pts[0].y + (pts[1].y - pts[0].y) * 20
-          );
-          if (dist <= bodyThreshold) return { id: item.id, anchorIndex: null };
-        } else if (item.tool_type === "extended_line") {
-          const dx = pts[1].x - pts[0].x;
-          const dy = pts[1].y - pts[0].y;
-          const dist = pointToSegmentDist(
-            x,
-            y,
-            pts[0].x - dx * 20,
-            pts[0].y - dy * 20,
-            pts[0].x + dx * 20,
-            pts[0].y + dy * 20
-          );
-          if (dist <= bodyThreshold) return { id: item.id, anchorIndex: null };
-        }
+        const distLim = t === "highlighter" ? Math.max(12, body) : body;
+        for (let k = 0; k < pts.length - 1; k++) if (pointToSegDist(x, y, pts[k].x, pts[k].y, pts[k + 1].x, pts[k + 1].y) <= distLim) return { id: item.id, anchorIndex: null };
+        const dx = pts[1].x - p0.x, dy = pts[1].y - p0.y;
+        if (t === "ray" && pointToSegDist(x, y, p0.x, p0.y, p0.x + dx * 20, p0.y + dy * 20) <= body) return { id: item.id, anchorIndex: null };
+        if (t === "extended_line" && pointToSegDist(x, y, p0.x - dx * 20, p0.y - dy * 20, p0.x + dx * 20, p0.y + dy * 20) <= body) return { id: item.id, anchorIndex: null };
       }
     }
-
     return null;
   }
 }

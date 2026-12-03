@@ -1,467 +1,226 @@
 import type {
-  AggregatedNewsResponse,
-  AlertChannels,
-  AlertCondition,
-  AlertLogItem,
-  AlertRule,
-  BacktestRunRecord,
-  BarsResponse,
-  CalendarResponse,
-  DrawingObject,
-  DrawingPoint,
-  DrawingStyle,
-  FundamentalsResponse,
-  HeatmapPreset,
-  HeatmapResponse,
-  IndicatorConfig,
-  IndicatorTemplateRecord,
-  LayoutConfig,
-  LayoutRecord,
-  MarketEvent,
-  PaperAccountSnapshot,
-  PersistableDrawingTool,
-  Quote,
-  ScreenerResponse,
-  ScriptEngine,
-  ScriptImportUrlResponse,
-  ScriptRecord,
-  SearchResult,
-  SymbolNote,
-  SymbolSummary,
-  WatchlistFlagColor,
-  WatchlistGroup,
-  WatchlistItem,
+  AggregatedNewsResponse, AlertChannels, AlertCondition, AlertLogItem, AlertRule,
+  BacktestRunRecord, BarsResponse, CalendarResponse, DrawingObject, DrawingPoint, DrawingStyle,
+  FundamentalsResponse, HeatmapPreset, HeatmapResponse, IndicatorConfig, IndicatorTemplateRecord,
+  LayoutConfig, LayoutRecord, MarketEvent, PaperAccountSnapshot, PersistableDrawingTool, Quote,
+  ScreenerResponse, ScriptEngine, ScriptImportUrlResponse, ScriptRecord, SearchResult,
+  SymbolNote, SymbolSummary, WatchlistFlagColor, WatchlistGroup, WatchlistItem,
 } from "../types/market";
 
 class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
+  constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     credentials: "include",
     ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });
   if (!res.ok) {
     let msg = res.statusText;
-    try {
-      const body = await res.json();
-      msg = body.detail || msg;
-    } catch {
-      // ignore json parse failure
-    }
+    try { msg = (await res.json()).detail || msg; } catch { /* ignore */ }
     throw new ApiError(res.status, msg);
   }
   return res.json() as Promise<T>;
 }
 
+const jsonReq = <T>(url: string, method: "POST" | "PUT" | "PATCH" | "DELETE", body?: unknown, signal?: AbortSignal) =>
+  request<T>(url, { method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}), ...(signal ? { signal } : {}) });
+
+const enc = encodeURIComponent;
+
 export const api = {
   authStatus: () => request<{ auth_required: boolean; authenticated: boolean }>("/api/auth/status"),
-  login: (password: string) =>
-    request<{ authenticated: boolean; token: string }>("/api/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ password }),
-    }),
-  searchSymbols: (q: string) => request<SearchResult[]>(`/api/search?q=${encodeURIComponent(q)}`),
+  login: (password: string) => jsonReq<{ authenticated: boolean; token: string }>("/api/auth/login", "POST", { password }),
+  searchSymbols: (q: string) => request<SearchResult[]>(`/api/search?q=${enc(q)}`),
   getBars: (
-    symbol: string,
-    interval: string,
-    sessionMode: "eth" | "rth",
-    refresh = false,
-    options?: { limit?: number; beforeTs?: number }
+    symbol: string, interval: string, sessionMode: "eth" | "rth", refresh = false,
+    options?: { limit?: number; beforeTs?: number; signal?: AbortSignal }
   ) => {
-    const limit = options?.limit ?? 1200;
-    const beforeQuery = options?.beforeTs ? `&before_ts=${encodeURIComponent(String(options.beforeTs))}` : "";
-    return request<BarsResponse>(
-      `/api/bars?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&session_mode=${sessionMode}&limit=${limit}${beforeQuery}&refresh=${refresh}`
-    );
+    const sp = new URLSearchParams({ symbol, interval, session_mode: sessionMode, limit: String(options?.limit ?? 1200), refresh: String(refresh) });
+    if (options?.beforeTs) sp.set("before_ts", String(options.beforeTs));
+    return request<BarsResponse>(`/api/bars?${sp.toString()}`, options?.signal ? { signal: options.signal } : undefined);
   },
-  getQuote: (symbol: string) => request<Quote>(`/api/quote?symbol=${encodeURIComponent(symbol)}`),
-  getSummary: (symbol: string) => request<SymbolSummary>(`/api/summary/${encodeURIComponent(symbol)}`),
-  getEvents: (symbol: string) => request<MarketEvent[]>(`/api/events/${encodeURIComponent(symbol)}`),
+  getQuote: (symbol: string) => request<Quote>(`/api/quote?symbol=${enc(symbol)}`),
+  getSummary: (symbol: string, signal?: AbortSignal) => request<SymbolSummary>(`/api/summary/${enc(symbol)}`, signal ? { signal } : undefined),
+  getEvents: (symbol: string) => request<MarketEvent[]>(`/api/events/${enc(symbol)}`),
   getFundamentals: (symbol: string, periodType: "annual" | "quarterly" = "annual") =>
-    request<FundamentalsResponse>(
-      `/api/fundamentals/${encodeURIComponent(symbol)}?period_type=${encodeURIComponent(periodType)}`
-    ),
-  getCacheStatus: () =>
-    request<{ total_bars: number; symbols_cached: number; last_updated: number; last_archive_run_at: number }>(
-      "/api/cache/status"
-    ),
+    request<FundamentalsResponse>(`/api/fundamentals/${enc(symbol)}?period_type=${enc(periodType)}`),
+  getCacheStatus: () => request<{ total_bars: number; symbols_cached: number; last_updated: number; last_archive_run_at: number }>("/api/cache/status"),
+
   getWatchlist: () => request<WatchlistItem[]>("/api/watchlist"),
   addWatchlist: (symbol: string, name = "", category = "自选", group_id = "default") =>
-    request<WatchlistItem>("/api/watchlist", {
-      method: "POST",
-      body: JSON.stringify({ symbol, name, category, group_id }),
-    }),
-  patchWatchlistItem: (
-    symbol: string,
-    payload: { group_id?: string; flag_color?: WatchlistFlagColor | null }
-  ) =>
-    request<WatchlistItem>(`/api/watchlist/${encodeURIComponent(symbol)}`, {
-      method: "PATCH",
-      body: JSON.stringify(payload),
-    }),
-  deleteWatchlist: (symbol: string) =>
-    request<{ deleted: string }>(`/api/watchlist/${encodeURIComponent(symbol)}`, { method: "DELETE" }),
-  reorderWatchlist: (symbols: string[]) =>
-    request<{ updated: number }>("/api/watchlist/reorder", {
-      method: "PUT",
-      body: JSON.stringify({ symbols }),
-    }),
+    jsonReq<WatchlistItem>("/api/watchlist", "POST", { symbol, name, category, group_id }),
+  patchWatchlistItem: (symbol: string, payload: { group_id?: string; flag_color?: WatchlistFlagColor | null }) =>
+    jsonReq<WatchlistItem>(`/api/watchlist/${enc(symbol)}`, "PATCH", payload),
+  deleteWatchlist: (symbol: string) => jsonReq<{ deleted: string }>(`/api/watchlist/${enc(symbol)}`, "DELETE"),
+  reorderWatchlist: (symbols: string[]) => jsonReq<{ updated: number }>("/api/watchlist/reorder", "PUT", { symbols }),
   listWatchlistGroups: () => request<WatchlistGroup[]>("/api/watchlist/groups"),
-  createWatchlistGroup: (name: string) =>
-    request<WatchlistGroup>("/api/watchlist/groups", {
-      method: "POST",
-      body: JSON.stringify({ name }),
-    }),
-  updateWatchlistGroup: (id: string, name: string) =>
-    request<WatchlistGroup>(`/api/watchlist/groups/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      body: JSON.stringify({ name }),
-    }),
-  deleteWatchlistGroup: (id: string) =>
-    request<{ deleted: string }>(`/api/watchlist/groups/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  createWatchlistGroup: (name: string) => jsonReq<WatchlistGroup>("/api/watchlist/groups", "POST", { name }),
+  updateWatchlistGroup: (id: string, name: string) => jsonReq<WatchlistGroup>(`/api/watchlist/groups/${enc(id)}`, "PUT", { name }),
+  deleteWatchlistGroup: (id: string) => jsonReq<{ deleted: string }>(`/api/watchlist/groups/${enc(id)}`, "DELETE"),
 
-  getDrawings: (symbol: string, layoutId = "default") =>
-    request<DrawingObject[]>(
-      `/api/drawings?symbol=${encodeURIComponent(symbol)}&layout_id=${encodeURIComponent(layoutId)}`
-    ),
+  getDrawings: (symbol: string, layoutId = "default", signal?: AbortSignal) =>
+    request<DrawingObject[]>(`/api/drawings?symbol=${enc(symbol)}&layout_id=${enc(layoutId)}`, signal ? { signal } : undefined),
   createDrawing: (payload: {
-    id?: string;
-    symbol: string;
-    layout_id?: string;
-    tool_type: PersistableDrawingTool;
-    points: DrawingPoint[];
-    style?: DrawingStyle;
-    locked?: boolean;
-    visible?: boolean;
-  }) =>
-    request<DrawingObject>("/api/drawings", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  updateDrawing: (
-    id: string,
-    payload: { points?: DrawingPoint[]; style?: DrawingStyle; locked?: boolean; visible?: boolean }
-  ) =>
-    request<DrawingObject>(`/api/drawings/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
-  deleteDrawing: (id: string) =>
-    request<{ deleted: string }>(`/api/drawings/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    id?: string; symbol: string; layout_id?: string; tool_type: PersistableDrawingTool;
+    points: DrawingPoint[]; style?: DrawingStyle; locked?: boolean; visible?: boolean;
+  }) => jsonReq<DrawingObject>("/api/drawings", "POST", payload),
+  updateDrawing: (id: string, payload: { points?: DrawingPoint[]; style?: DrawingStyle; locked?: boolean; visible?: boolean }) =>
+    jsonReq<DrawingObject>(`/api/drawings/${enc(id)}`, "PUT", payload),
+  deleteDrawing: (id: string) => jsonReq<{ deleted: string }>(`/api/drawings/${enc(id)}`, "DELETE"),
   clearDrawings: (symbol: string, layoutId = "default") =>
-    request<{ deleted_count: number }>(
-      `/api/drawings?symbol=${encodeURIComponent(symbol)}&layout_id=${encodeURIComponent(layoutId)}`,
-      { method: "DELETE" }
-    ),
+    jsonReq<{ deleted_count: number }>(`/api/drawings?symbol=${enc(symbol)}&layout_id=${enc(layoutId)}`, "DELETE"),
 
   listLayouts: () => request<LayoutRecord[]>("/api/layouts"),
-  getLayout: (id: string) => request<LayoutRecord>(`/api/layouts/${encodeURIComponent(id)}`),
-  saveLayout: (id: string, name: string, config: LayoutConfig) =>
-    request<LayoutRecord>(`/api/layouts/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      body: JSON.stringify({ name, config }),
-    }),
-  deleteLayout: (id: string) =>
-    request<{ deleted: string }>(`/api/layouts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  getLayout: (id: string) => request<LayoutRecord>(`/api/layouts/${enc(id)}`),
+  saveLayout: (id: string, name: string, config: LayoutConfig) => jsonReq<LayoutRecord>(`/api/layouts/${enc(id)}`, "PUT", { name, config }),
+  deleteLayout: (id: string) => jsonReq<{ deleted: string }>(`/api/layouts/${enc(id)}`, "DELETE"),
 
   listScripts: () => request<ScriptRecord[]>("/api/scripts"),
-  importScriptFromUrl: (url: string) =>
-    request<ScriptImportUrlResponse>("/api/scripts/import-url", {
-      method: "POST",
-      body: JSON.stringify({ url }),
-    }),
+  importScriptFromUrl: (url: string) => jsonReq<ScriptImportUrlResponse>("/api/scripts/import-url", "POST", { url }),
   createScript: (payload: {
-    name: string;
-    engine: ScriptEngine;
-    code: string;
-    params?: Record<string, unknown>;
-    source_url?: string;
-    inputs?: Record<string, unknown>;
-    mounted?: boolean;
-    mount_order?: number;
-  }) =>
-    request<ScriptRecord>("/api/scripts", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  updateScript: (
-    id: string,
-    payload: {
-      name?: string;
-      code?: string;
-      params?: Record<string, unknown>;
-      source_url?: string;
-      inputs?: Record<string, unknown>;
-      mounted?: boolean;
-      mount_order?: number;
-    }
-  ) =>
-    request<ScriptRecord>(`/api/scripts/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
-  deleteScript: (id: string) =>
-    request<{ deleted: string }>(`/api/scripts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    name: string; engine: ScriptEngine; code: string; params?: Record<string, unknown>;
+    source_url?: string; inputs?: Record<string, unknown>; mounted?: boolean; mount_order?: number;
+  }) => jsonReq<ScriptRecord>("/api/scripts", "POST", payload),
+  updateScript: (id: string, payload: {
+    name?: string; code?: string; params?: Record<string, unknown>;
+    source_url?: string; inputs?: Record<string, unknown>; mounted?: boolean; mount_order?: number;
+  }) => jsonReq<ScriptRecord>(`/api/scripts/${enc(id)}`, "PUT", payload),
+  deleteScript: (id: string) => jsonReq<{ deleted: string }>(`/api/scripts/${enc(id)}`, "DELETE"),
 
   runBacktest: (payload: {
-    symbol: string;
-    interval: string;
-    session_mode?: "eth" | "rth";
-    script_id?: string;
-    code?: string;
-    initial_cash?: number;
-    commission?: number;
-    slippage_bps?: number;
-    params?: Record<string, unknown>;
-  }) =>
-    request<BacktestRunRecord>("/api/backtest/run", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    symbol: string; interval: string; session_mode?: "eth" | "rth"; script_id?: string;
+    code?: string; initial_cash?: number; commission?: number; slippage_bps?: number; params?: Record<string, unknown>;
+  }) => jsonReq<BacktestRunRecord>("/api/backtest/run", "POST", payload),
   listBacktestRuns: (limit = 20) => request<BacktestRunRecord[]>(`/api/backtest/runs?limit=${limit}`),
-  deleteBacktestRun: (id: string) =>
-    request<{ deleted: string }>(`/api/backtest/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  deleteBacktestRun: (id: string) => jsonReq<{ deleted: string }>(`/api/backtest/runs/${enc(id)}`, "DELETE"),
 
   listAlerts: () => request<AlertRule[]>("/api/alerts"),
   listAlertLogs: (limit = 50) => request<AlertLogItem[]>(`/api/alerts/logs?limit=${limit}`),
-  createAlert: (payload: {
-    symbol: string;
-    interval: string;
-    condition: AlertCondition;
-    channels: AlertChannels;
-  }) =>
-    request<AlertRule>("/api/alerts", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  updateAlert: (
-    id: string,
-    payload: { status?: "active" | "paused" | "triggered"; condition?: AlertCondition; channels?: AlertChannels }
-  ) =>
-    request<AlertRule>(`/api/alerts/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
-  deleteAlert: (id: string) =>
-    request<{ deleted: string }>(`/api/alerts/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  evaluateAlertNow: (id: string) =>
-    request<{ triggered: boolean; detail: string; log: AlertLogItem | null }>(
-      `/api/alerts/${encodeURIComponent(id)}/evaluate`,
-      { method: "POST" }
-    ),
+  createAlert: (payload: { symbol: string; interval: string; condition: AlertCondition; channels: AlertChannels }) =>
+    jsonReq<AlertRule>("/api/alerts", "POST", payload),
+  updateAlert: (id: string, payload: { status?: "active" | "paused" | "triggered"; condition?: AlertCondition; channels?: AlertChannels }) =>
+    jsonReq<AlertRule>(`/api/alerts/${enc(id)}`, "PUT", payload),
+  deleteAlert: (id: string) => jsonReq<{ deleted: string }>(`/api/alerts/${enc(id)}`, "DELETE"),
+  evaluateAlertNow: (id: string) => jsonReq<{ triggered: boolean; detail: string; log: AlertLogItem | null }>(`/api/alerts/${enc(id)}/evaluate`, "POST"),
   testFeishu: (payload: { webhook_url?: string; secret?: string; message?: string }) =>
-    request<{ ok: boolean; detail: string }>("/api/alerts/test-feishu", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    jsonReq<{ ok: boolean; detail: string }>("/api/alerts/test-feishu", "POST", payload),
 
   listIndicatorTemplates: () => request<IndicatorTemplateRecord[]>("/api/indicator-templates"),
   createIndicatorTemplate: (name: string, indicators: IndicatorConfig[]) =>
-    request<IndicatorTemplateRecord>("/api/indicator-templates", {
-      method: "POST",
-      body: JSON.stringify({ name, indicators }),
-    }),
-  deleteIndicatorTemplate: (id: string) =>
-    request<{ deleted: string }>(`/api/indicator-templates/${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    }),
+    jsonReq<IndicatorTemplateRecord>("/api/indicator-templates", "POST", { name, indicators }),
+  deleteIndicatorTemplate: (id: string) => jsonReq<{ deleted: string }>(`/api/indicator-templates/${enc(id)}`, "DELETE"),
 
   getPaperAccount: () => request<PaperAccountSnapshot>("/api/paper/account"),
-  resetPaperAccount: (initial_cash = 100000) =>
-    request<PaperAccountSnapshot>("/api/paper/reset", {
-      method: "POST",
-      body: JSON.stringify({ initial_cash }),
-    }),
+  resetPaperAccount: (initial_cash = 100000) => jsonReq<PaperAccountSnapshot>("/api/paper/reset", "POST", { initial_cash }),
   createPaperOrder: (payload: {
-    symbol: string;
-    side: "buy" | "sell";
-    order_type: "market" | "limit";
-    qty: number;
-    limit_price?: number;
-    stop_loss?: number;
-    take_profit?: number;
-    reference_price?: number;
-  }) =>
-    request<PaperAccountSnapshot>("/api/paper/orders", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  cancelPaperOrder: (orderId: string) =>
-    request<PaperAccountSnapshot>(`/api/paper/orders/${encodeURIComponent(orderId)}`, {
-      method: "DELETE",
-    }),
+    symbol: string; side: "buy" | "sell"; order_type: "market" | "limit"; qty: number;
+    limit_price?: number; stop_loss?: number; take_profit?: number; reference_price?: number;
+  }) => jsonReq<PaperAccountSnapshot>("/api/paper/orders", "POST", payload),
+  cancelPaperOrder: (orderId: string) => jsonReq<PaperAccountSnapshot>(`/api/paper/orders/${enc(orderId)}`, "DELETE"),
   closePaperPosition: (symbol: string, reference_price?: number) =>
-    request<PaperAccountSnapshot>(`/api/paper/positions/${encodeURIComponent(symbol)}/close`, {
-      method: "POST",
-      body: JSON.stringify({ reference_price }),
-    }),
+    jsonReq<PaperAccountSnapshot>(`/api/paper/positions/${enc(symbol)}/close`, "POST", { reference_price }),
   updatePaperPosition: (
     symbol: string,
-    payload: {
-      stop_loss?: number | null;
-      take_profit?: number | null;
-      clear_stop_loss?: boolean;
-      clear_take_profit?: boolean;
-    }
+    payload: { stop_loss?: number | null; take_profit?: number | null; clear_stop_loss?: boolean; clear_take_profit?: boolean }
   ) =>
-    request<PaperAccountSnapshot>(`/api/paper/positions/${encodeURIComponent(symbol)}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        stop_loss: payload.stop_loss ?? undefined,
-        take_profit: payload.take_profit ?? undefined,
-        clear_stop_loss: payload.clear_stop_loss ?? false,
-        clear_take_profit: payload.clear_take_profit ?? false,
-      }),
+    jsonReq<PaperAccountSnapshot>(`/api/paper/positions/${enc(symbol)}`, "PATCH", {
+      stop_loss: payload.stop_loss ?? undefined, take_profit: payload.take_profit ?? undefined,
+      clear_stop_loss: payload.clear_stop_loss ?? false, clear_take_profit: payload.clear_take_profit ?? false,
     }),
-  evaluatePaperPrice: (symbol: string, price: number) =>
-    request<PaperAccountSnapshot>("/api/paper/evaluate", {
-      method: "POST",
-      body: JSON.stringify({ symbol, price }),
-    }),
+  evaluatePaperPrice: (symbol: string, price: number) => jsonReq<PaperAccountSnapshot>("/api/paper/evaluate", "POST", { symbol, price }),
 
   listNotes: (symbol?: string, q?: string) => {
-    const params = new URLSearchParams();
-    if (symbol) params.set("symbol", symbol);
-    if (q) params.set("q", q);
-    const qs = params.toString();
+    const sp = new URLSearchParams();
+    if (symbol) sp.set("symbol", symbol);
+    if (q) sp.set("q", q);
+    const qs = sp.toString();
     return request<SymbolNote[]>(`/api/notes${qs ? `?${qs}` : ""}`);
   },
-  createNote: (symbol: string, title: string, content: string) =>
-    request<SymbolNote>("/api/notes", {
-      method: "POST",
-      body: JSON.stringify({ symbol, title, content }),
-    }),
-  updateNote: (id: string, payload: { title?: string; content?: string }) =>
-    request<SymbolNote>(`/api/notes/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
-  deleteNote: (id: string) =>
-    request<{ deleted: string }>(`/api/notes/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  createNote: (symbol: string, title: string, content: string) => jsonReq<SymbolNote>("/api/notes", "POST", { symbol, title, content }),
+  updateNote: (id: string, payload: { title?: string; content?: string }) => jsonReq<SymbolNote>(`/api/notes/${enc(id)}`, "PUT", payload),
+  deleteNote: (id: string) => jsonReq<{ deleted: string }>(`/api/notes/${enc(id)}`, "DELETE"),
 
-  getMarketScreener: (params: {
-    pool?: "sp_core" | "watchlist" | "all";
-    sort?: string;
-    order?: "asc" | "desc";
-    q?: string;
-    sector?: string;
-    rsi_filter?: "all" | "overbought" | "oversold";
-  }) => {
+  getMarketScreener: (params: { pool?: "sp_core" | "watchlist" | "all"; sort?: string; order?: "asc" | "desc"; q?: string; sector?: string; rsi_filter?: "all" | "overbought" | "oversold" }) => {
     const sp = new URLSearchParams();
-    if (params.pool) sp.set("pool", params.pool);
-    if (params.sort) sp.set("sort", params.sort);
-    if (params.order) sp.set("order", params.order);
-    if (params.q) sp.set("q", params.q);
-    if (params.sector) sp.set("sector", params.sector);
-    if (params.rsi_filter) sp.set("rsi_filter", params.rsi_filter);
+    Object.entries(params).forEach(([k, v]) => { if (v) sp.set(k, v); });
     return request<ScreenerResponse>(`/api/market/screener?${sp.toString()}`);
   },
-  getMarketCalendar: (scope: "watchlist" | "core" = "watchlist") =>
-    request<CalendarResponse>(`/api/market/calendar?scope=${encodeURIComponent(scope)}`),
+  getMarketCalendar: (scope: "watchlist" | "core" = "watchlist") => request<CalendarResponse>(`/api/market/calendar?scope=${enc(scope)}`),
   getMarketNews: (scope: "watchlist" | "symbol" = "watchlist", symbol = "AAPL") =>
-    request<AggregatedNewsResponse>(
-      `/api/market/news?scope=${encodeURIComponent(scope)}&symbol=${encodeURIComponent(symbol)}`
-    ),
+    request<AggregatedNewsResponse>(`/api/market/news?scope=${enc(scope)}&symbol=${enc(symbol)}`),
   getMarketHeatmap: (preset = "sp_core", groupId = "all") =>
-    request<HeatmapResponse>(
-      `/api/market/heatmap?preset=${encodeURIComponent(preset)}&group_id=${encodeURIComponent(groupId)}`
-    ),
+    request<HeatmapResponse>(`/api/market/heatmap?preset=${enc(preset)}&group_id=${enc(groupId)}`),
   listHeatmapPresets: () => request<HeatmapPreset[]>("/api/heatmaps"),
-  createHeatmapPreset: (name: string, symbols: string[]) =>
-    request<HeatmapPreset>("/api/heatmaps", {
-      method: "POST",
-      body: JSON.stringify({ name, symbols }),
-    }),
-  updateHeatmapPreset: (id: string, payload: { name?: string; symbols?: string[] }) =>
-    request<HeatmapPreset>(`/api/heatmaps/${encodeURIComponent(id)}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
-  deleteHeatmapPreset: (id: string) =>
-    request<{ deleted: string }>(`/api/heatmaps/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  createHeatmapPreset: (name: string, symbols: string[]) => jsonReq<HeatmapPreset>("/api/heatmaps", "POST", { name, symbols }),
+  updateHeatmapPreset: (id: string, payload: { name?: string; symbols?: string[] }) => jsonReq<HeatmapPreset>(`/api/heatmaps/${enc(id)}`, "PUT", payload),
+  deleteHeatmapPreset: (id: string) => jsonReq<{ deleted: string }>(`/api/heatmaps/${enc(id)}`, "DELETE"),
 };
 
 export function createQuoteSocket(
-  onMessage: (msg: {
-    type: string;
-    data?: Quote;
-    symbol?: string;
-    interval?: string;
-    bar?: unknown;
-    mode?: "live" | "polling" | "reconnecting";
-    provider?: string;
-    connected?: boolean;
-  }) => void,
+  onMessage: (msg: { type: string; data?: Quote; symbol?: string; interval?: string; bar?: unknown; mode?: "live" | "polling" | "reconnecting"; provider?: string; connected?: boolean }) => void,
   onConnectionChange?: (connected: boolean) => void
 ) {
-  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = `${protocol}//${window.location.host}/ws/quotes`;
+  const wsUrl = `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws/quotes`;
   let ws: WebSocket | null = null;
   let closedByUser = false;
-  let lastSub: {
-    symbols: string[];
-    active_symbol: string;
-    interval: string;
-    active_panes?: Array<{ symbol: string; interval: string }>;
-  } | null = null;
-  let timer: number | undefined;
+  let attempt = 0;
+  let lastSub: { symbols: string[]; active_symbol: string; interval: string; active_panes?: Array<{ symbol: string; interval: string }> } | null = null;
+  let reconnectTimer: number | undefined;
+  let pingTimer: number | undefined;
+  let lastPongAt = Date.now();
+
+  const clearTimers = () => {
+    if (reconnectTimer) window.clearTimeout(reconnectTimer);
+    if (pingTimer) window.clearInterval(pingTimer);
+    reconnectTimer = undefined;
+    pingTimer = undefined;
+  };
 
   const connect = () => {
     if (closedByUser) return;
     ws = new WebSocket(wsUrl);
     ws.onopen = () => {
+      attempt = 0;
+      lastPongAt = Date.now();
       onConnectionChange?.(true);
-      if (lastSub) {
-        ws?.send(JSON.stringify({ action: "subscribe", ...lastSub }));
-      }
+      if (lastSub) ws?.send(JSON.stringify({ action: "subscribe", ...lastSub }));
+      pingTimer = window.setInterval(() => {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        if (Date.now() - lastPongAt > 45_000) {
+          ws.close();
+          return;
+        }
+        ws.send(JSON.stringify({ action: "ping" }));
+      }, 20_000);
     };
     ws.onmessage = (ev) => {
-      try {
-        onMessage(JSON.parse(ev.data));
-      } catch {
-        // ignore invalid message
-      }
+      lastPongAt = Date.now();
+      try { onMessage(JSON.parse(ev.data)); } catch { /* ignore */ }
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      clearTimers();
       onConnectionChange?.(false);
-      if (!closedByUser) {
-        timer = window.setTimeout(connect, 3000);
+      // 1008 鉴权拒绝不无限死循环重连
+      if (!closedByUser && ev.code !== 1008) {
+        const delay = Math.min(15_000, 1000 * Math.pow(2, Math.min(attempt++, 4)));
+        reconnectTimer = window.setTimeout(connect, delay);
       }
     };
   };
 
   connect();
-
   return {
-    subscribe(
-      symbols: string[],
-      activeSymbol: string,
-      interval: string,
-      activePanes?: Array<{ symbol: string; interval: string }>
-    ) {
-      lastSub = {
-        symbols,
-        active_symbol: activeSymbol,
-        interval,
-        ...(activePanes && activePanes.length > 0 ? { active_panes: activePanes } : {}),
-      };
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ action: "subscribe", ...lastSub }));
-      }
+    subscribe(symbols: string[], activeSymbol: string, interval: string, activePanes?: Array<{ symbol: string; interval: string }>) {
+      lastSub = { symbols, active_symbol: activeSymbol, interval, ...(activePanes?.length ? { active_panes: activePanes } : {}) };
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ action: "subscribe", ...lastSub }));
     },
     close() {
       closedByUser = true;
-      if (timer) window.clearTimeout(timer);
+      clearTimers();
       ws?.close();
     },
   };

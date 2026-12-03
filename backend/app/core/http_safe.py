@@ -1,0 +1,149 @@
+"""共享异步 HTTP 连接池与防 SSRF 安全出站工具（DNS 解析校验 + 逐跳重定向检查 + 流式限流）。"""
+
+from __future__ import annotations
+
+import ipaddress
+import socket
+from urllib.parse import urljoin, urlparse
+
+import httpx
+from fastapi import HTTPException
+
+_CLIENT: httpx.AsyncClient | None = None
+
+
+def get_http_client() -> httpx.AsyncClient:
+    global _CLIENT
+    if _CLIENT is None or _CLIENT.is_closed:
+        _CLIENT = httpx.AsyncClient(
+            timeout=15.0,
+            follow_redirects=False,
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+        )
+    return _CLIENT
+
+
+async def close_http_client() -> None:
+    global _CLIENT
+    if _CLIENT is not None and not _CLIENT.is_closed:
+        await _CLIENT.aclose()
+    _CLIENT = None
+
+
+_SSRF_NETS = (
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("224.0.0.0/4"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("ff00::/8"),
+)
+
+
+def _is_forbidden_ip(ip_str: str) -> bool:
+    ip = ipaddress.ip_address(ip_str.strip("[]"))
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return any(ip in net for net in _SSRF_NETS) or ip.is_unspecified
+
+
+def validate_safe_url(url: str, *, require_https: bool = False, resolve_dns: bool = True) -> str:
+    """校验 URL 协议合法且非本机/私网/DNS 解析到内网的地址（防 SSRF & DNS Rebinding）。"""
+    raw = (url or "").strip()
+    parsed = urlparse(raw)
+    allowed_schemes = {"https"} if require_https else {"http", "https"}
+    if parsed.scheme not in allowed_schemes:
+        scheme_tip = "https" if require_https else "http 或 https"
+        raise HTTPException(status_code=400, detail=f"仅支持 {scheme_tip} 协议的链接")
+
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host or host in {"localhost", "0.0.0.0"} or host.endswith((".local", ".internal", ".localhost", ".lan")):
+        raise HTTPException(status_code=400, detail="不允许访问内网或本地地址")
+
+    try:
+        if _is_forbidden_ip(host):
+            raise HTTPException(status_code=400, detail="不允许访问内网或本地地址")
+        return raw
+    except ValueError:
+        pass
+
+    if not resolve_dns:
+        return raw
+
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=f"域名解析失败: {host}") from exc
+
+    if not infos:
+        raise HTTPException(status_code=400, detail=f"域名无有效解析记录: {host}")
+
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        ip_str = str(sockaddr[0]).split("%")[0]
+        try:
+            if _is_forbidden_ip(ip_str):
+                raise HTTPException(status_code=400, detail="目标域名解析为受限内网地址，已拒绝访问")
+        except ValueError:
+            continue
+    return raw
+
+
+async def safe_fetch_text(
+    url: str,
+    *,
+    max_bytes: int = 200_000,
+    max_redirects: int = 3,
+    headers: dict[str, str] | None = None,
+) -> tuple[str, str]:
+    """安全拉取外链纯文本：每跳独立 DNS+IP 校验 + 流式读取防 OOM，返回 (final_url, text)。"""
+    client = get_http_client()
+    current_url = validate_safe_url(url, require_https=False)
+
+    for _ in range(max_redirects + 1):
+        try:
+            async with client.stream("GET", current_url, headers=headers, timeout=15.0) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location")
+                    if not location:
+                        raise HTTPException(status_code=400, detail="重定向缺少目标地址")
+                    current_url = validate_safe_url(urljoin(current_url, location), require_https=False)
+                    continue
+
+                if resp.status_code != 200:
+                    raise HTTPException(status_code=400, detail=f"目标地址返回状态码 {resp.status_code}")
+
+                cl = resp.headers.get("content-length")
+                if cl and cl.isdigit() and int(cl) > max_bytes:
+                    raise HTTPException(status_code=400, detail=f"脚本体积超过 {max_bytes // 1000}KB 上限")
+
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in resp.aiter_bytes():
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise HTTPException(status_code=400, detail=f"脚本体积超过 {max_bytes // 1000}KB 上限")
+                    chunks.append(chunk)
+
+                content_bytes = b"".join(chunks)
+                try:
+                    return current_url, content_bytes.decode("utf-8-sig")
+                except UnicodeDecodeError as exc:
+                    raise HTTPException(status_code=400, detail="目标文件不是有效的 UTF-8 文本") from exc
+        except HTTPException:
+            raise
+        except httpx.TimeoutException as exc:
+            raise HTTPException(status_code=504, detail="拉取脚本超时，请检查链接或稍后重试") from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"拉取外部脚本失败: {exc}") from exc
+
+    raise HTTPException(status_code=400, detail="重定向次数过多")
