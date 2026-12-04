@@ -140,6 +140,8 @@ def add_watchlist_item(request: Request, payload: WatchlistCreateRequest):
             """,
             (sym, name, category, sort_order, added_at, grp_id, payload.flag_color),
         )
+    if (streamer := getattr(request.app.state, "streamer", None)) is not None and streamer.record_watchlist:
+        streamer.reload_watchlist_symbols()
     return WatchlistItemModel(
         symbol=sym, name=name, category=category, sort_order=sort_order,
         added_at=added_at, group_id=grp_id, flag_color=payload.flag_color,
@@ -174,4 +176,6 @@ def delete_watchlist_item(request: Request, symbol: str):
     with get_db(request.app.state.db_path, write=True) as conn:
         if conn.execute("DELETE FROM watchlist WHERE symbol = ?", (sym,)).rowcount == 0:
             raise HTTPException(status_code=404, detail=f"自选标的 {sym} 不存在")
+    if (streamer := getattr(request.app.state, "streamer", None)) is not None and streamer.record_watchlist:
+        streamer.reload_watchlist_symbols()
     return {"deleted": sym}

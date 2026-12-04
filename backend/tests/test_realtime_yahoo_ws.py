@@ -360,3 +360,158 @@ def test_ws_quotes_endpoint_accepts_active_panes_and_emits_status(tmp_path: Path
                     break
             assert "pong" in seen_types
             assert "quote" in seen_types
+
+
+async def test_watchlist_overnight_and_commodity_live_recording_persists_multi_interval_and_survives_rest_refresh(tmp_path: Path):
+    """零前端连接时，自选表中的美股 ETF / 大宗商品 / 加密标的仍实时录制夜盘多周期 K 线并抵抗 Yahoo REST 刷新。"""
+    from app.db import get_db
+
+    db_file = str(tmp_path / "watchlist_rec.db")
+    init_db(db_file)
+
+    class OvernightGapProvider(MarketDataProvider):
+        async def fetch_bars(self, symbol: str, interval: str, period: str | None = None) -> list[BarModel]:
+            # 模拟 Yahoo REST 仅返回盘后至 12/03 19:59 ET（1796345940），无夜盘 21:49 数据
+            if symbol == "SOXL" and interval == "1m":
+                return [
+                    BarModel(ts=1796345940, open=48.0, high=48.2, low=47.9, close=48.15, volume=0.0, session="post", trade_date="2026-12-03")
+                ]
+            return []
+
+        async def fetch_quote(self, symbol: str) -> QuoteModel:
+            return QuoteModel(symbol=symbol, name=symbol, price=44.0)
+
+        async def search_symbols(self, query: str) -> list[SearchResultModel]:
+            return []
+
+        async def fetch_summary(self, symbol: str) -> dict[str, Any]:
+            return {"symbol": symbol}
+
+    with get_db(db_file, write=True) as conn:
+        conn.execute("DELETE FROM watchlist")
+        for idx, (sym, name, cat) in enumerate([("SOXL", "半导体3x", "美股/ETF"), ("CL=F", "WTI原油", "期货/贵金属/外汇"), ("BTC-USD", "比特币", "加密货币")]):
+            conn.execute(
+                "INSERT INTO watchlist (symbol, name, category, sort_order, added_at) VALUES (?, ?, ?, ?, 1700000000)",
+                (sym, name, cat, idx),
+            )
+
+    bar_store = BarStoreService(provider=OvernightGapProvider(), db_path=db_file)
+    # 预先写入历史 19:59 ET 盘后柱
+    await bar_store.get_bars("SOXL", interval="1m", session_mode="eth", refresh=True)
+
+    subscribed_batches: list[list[str]] = []
+    ws_queue: asyncio.Queue[str | Exception] = asyncio.Queue()
+
+    class MockWs:
+        def __init__(self, q: asyncio.Queue[str | Exception]) -> None:
+            self._q = q
+
+        async def send(self, payload: str) -> None:
+            data = json.loads(payload)
+            if "subscribe" in data:
+                subscribed_batches.append(data["subscribe"])
+
+        async def close(self) -> None:
+            self._q.put_nowait(StopAsyncIteration())  # type: ignore[arg-type]
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self) -> str:
+            item = await self._q.get()
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+    @asynccontextmanager
+    async def mock_connect(_url: str):
+        yield MockWs(ws_queue)
+
+    yahoo_client = YahooLiveClient(heartbeat_interval=10.0, ws_connect=mock_connect)
+    streamer = QuoteStreamer(
+        provider=bar_store.provider,
+        bar_store=bar_store,
+        enable_yahoo_ws=True,
+        yahoo_client=yahoo_client,
+        record_watchlist=True,
+        persist_interval_sec=0.2,
+        throttle_sec=0.0,
+    )
+    streamer.start()
+    try:
+        # 2026-12-03 21:49:10 ET (EST = UTC-5 -> 2026-12-04 02:49:10 UTC = 1796352550)
+        ts_2149_10_ms = 1796352550 * 1000
+        ts_2149_45_ms = (1796352550 + 35) * 1000
+        ts_2150_05_ms = (1796352550 + 55) * 1000
+        await ws_queue.put(_encode_pricing_envelope("SOXL", 44.10, ts_2149_10_ms, prev_close=47.62))
+        await ws_queue.put(_encode_pricing_envelope("SOXL", 44.35, ts_2149_45_ms, prev_close=47.62))
+        await ws_queue.put(_encode_pricing_envelope("SOXL", 43.98, ts_2150_05_ms, prev_close=47.62))
+        await ws_queue.put(_encode_pricing_envelope("CL=F", 68.50, ts_2149_10_ms, prev_close=69.0))
+        await ws_queue.put(_encode_pricing_envelope("BTC-USD", 95100.0, ts_2149_10_ms, prev_close=94000.0))
+
+        for _ in range(30):
+            if subscribed_batches and any("CL=F" in b and "SOXL" in b for b in subscribed_batches):
+                break
+            await asyncio.sleep(0.05)
+
+        await asyncio.sleep(0.35)
+    finally:
+        await streamer.stop()
+
+    assert any({"BTC-USD", "CL=F", "SOXL"}.issubset(set(b)) for b in subscribed_batches)
+
+    # 验证多周期均已落库，且 21:49 保留了开盘 44.10、最高 44.35、收盘 44.35
+    soxl_1m, _ = bar_store.read_cached_bars("SOXL", "1m", "eth", limit=10)
+    by_ts_1m = {b.ts: b for b in soxl_1m}
+    ts_2149_bucket = (1796352550 // 60) * 60
+    ts_2150_bucket = ts_2149_bucket + 60
+    assert ts_2149_bucket in by_ts_1m and ts_2150_bucket in by_ts_1m
+    assert by_ts_1m[ts_2149_bucket].session == "overnight"
+    assert abs(by_ts_1m[ts_2149_bucket].open - 44.10) < 1e-4
+    assert abs(by_ts_1m[ts_2149_bucket].high - 44.35) < 1e-4
+    assert abs(by_ts_1m[ts_2149_bucket].close - 44.35) < 1e-4
+
+    # 验证 5m、15m、1h 与大宗商品 CL=F 均已持久化
+    for iv in ("5m", "15m", "1h"):
+        bars_iv, _ = bar_store.read_cached_bars("SOXL", iv, "eth", limit=10)
+        assert len(bars_iv) >= 1 and bars_iv[-1].session == "overnight"
+    cl_1m, _ = bar_store.read_cached_bars("CL=F", "1m", "eth", limit=10)
+    assert len(cl_1m) >= 1 and abs(cl_1m[-1].close - 68.50) < 1e-4
+
+    # 验证即使同时间戳二次重启写入新 Tick，也不覆盖已有开盘价并保留极值
+    bar_store.save_live_bars_batch([
+        ("SOXL", "1m", BarModel(ts=ts_2149_bucket, open=44.22, high=44.50, low=43.95, close=44.30, volume=10.0, session="overnight", trade_date="2026-12-04"))
+    ])
+    soxl_after_conflict, _ = bar_store.read_cached_bars("SOXL", "1m", "eth", limit=10)
+    b2149 = {b.ts: b for b in soxl_after_conflict}[ts_2149_bucket]
+    assert abs(b2149.open - 44.10) < 1e-4
+    assert abs(b2149.high - 44.50) < 1e-4
+    assert abs(b2149.low - 43.95) < 1e-4
+
+    # 验证 Yahoo REST refresh=True 仅返回至 19:59 盘后时，已录制的夜盘柱不会丢失
+    refreshed = await bar_store.get_bars("SOXL", interval="1m", session_mode="eth", refresh=True)
+    assert any(b.ts == ts_2150_bucket for b in refreshed.bars)
+
+
+def test_market_bars_merges_unflushed_live_overnight_bar_and_respects_rth(tmp_path: Path):
+    """未刷盘的夜盘实时尾柱会在 /api/bars eth 响应中即时合并，且 rth 过滤不泄露美股夜盘柱。"""
+    db_file = str(tmp_path / "overlay_route.db")
+    app = create_app(db_path=db_file, provider=DummyRealtimeProvider(), enable_background_tasks=False)
+    with TestClient(app) as client:
+        app.state.bar_store.save_bars(
+            "SOXL",
+            "1m",
+            [BarModel(ts=1796345940, open=48.0, high=48.2, low=47.9, close=48.15, volume=0.0, session="post", trade_date="2026-12-03")],
+        )
+        overnight_bar = BarModel(
+            ts=1796352540, open=44.10, high=44.15, low=43.98, close=44.02, volume=10.0, session="overnight", trade_date="2026-12-04"
+        )
+        app.state.streamer._pending_persist[("SOXL", "1m", overnight_bar.ts)] = overnight_bar
+
+        eth_resp = client.get("/api/bars", params={"symbol": "SOXL", "interval": "1m", "session_mode": "eth"})
+        assert eth_resp.status_code == 200
+        assert any(b["ts"] == overnight_bar.ts for b in eth_resp.json()["bars"])
+
+        rth_resp = client.get("/api/bars", params={"symbol": "SOXL", "interval": "1m", "session_mode": "rth"})
+        assert rth_resp.status_code == 200
+        assert not any(b["ts"] == overnight_bar.ts for b in rth_resp.json()["bars"])

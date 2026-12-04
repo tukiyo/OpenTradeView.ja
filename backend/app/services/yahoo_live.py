@@ -82,17 +82,31 @@ class YahooLiveClient:
         self._desired_symbols: set[str] = set()
         self._active_symbols: set[str] = set()
         self._sub_event, self._stop_event, self._ws = asyncio.Event(), asyncio.Event(), None
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     def set_subscriptions(self, symbols: set[str]) -> None:
         if (normalized := {s.strip().upper() for s in symbols if s and s.strip()}) != self._desired_symbols:
             self._desired_symbols = normalized
-            self._sub_event.set()
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is not None and running is self._loop:
+                self._sub_event.set()
+            elif self._loop is not None and not self._loop.is_closed():
+                self._loop.call_soon_threadsafe(self._sub_event.set)
+            else:
+                self._sub_event.set()
+
+    async def _send_batched(self, ws: Any, action: str, symbols: list[str], chunk_size: int = 50) -> None:
+        for i in range(0, len(symbols), chunk_size):
+            await ws.send(json.dumps({action: symbols[i : i + chunk_size]}))
 
     async def _send_subscription_diff(self, ws: Any, desired: set[str]) -> None:
         if (to_remove := sorted(self._active_symbols - desired)):
-            await ws.send(json.dumps({"unsubscribe": to_remove}))
+            await self._send_batched(ws, "unsubscribe", to_remove)
         if (to_add := sorted(desired - self._active_symbols)):
-            await ws.send(json.dumps({"subscribe": to_add}))
+            await self._send_batched(ws, "subscribe", to_add)
         self._active_symbols = set(desired)
 
     async def _heartbeat_and_sync_loop(self, ws: Any) -> None:
@@ -106,7 +120,7 @@ class YahooLiveClient:
                 if (desired := set(self._desired_symbols)) != self._active_symbols:
                     await self._send_subscription_diff(ws, desired)
                 elif desired:
-                    await ws.send(json.dumps({"subscribe": sorted(desired)}))
+                    await self._send_batched(ws, "subscribe", sorted(desired))
 
     async def _close_ws(self) -> None:
         ws, self._ws = self._ws, None
@@ -122,6 +136,7 @@ class YahooLiveClient:
         await self._close_ws()
 
     async def run(self, on_raw_message: Callable[[dict[str, Any]], Awaitable[None]], on_status: Callable[[str], Awaitable[None]]) -> None:
+        self._loop = asyncio.get_running_loop()
         backoff_idx = 0
         while not self._stop_event.is_set():
             if not self._desired_symbols:
@@ -135,7 +150,7 @@ class YahooLiveClient:
                     self._ws, self._active_symbols = ws, set()
                     self._sub_event.clear(); backoff_idx = 0
                     if (initial := set(self._desired_symbols)):
-                        await ws.send(json.dumps({"subscribe": sorted(initial)}))
+                        await self._send_batched(ws, "subscribe", sorted(initial))
                         self._active_symbols = set(initial)
                     await on_status("live")
                     sync_task = asyncio.create_task(self._heartbeat_and_sync_loop(ws), name="openview-yahoo-ws-sync")

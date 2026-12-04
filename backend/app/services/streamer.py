@@ -13,6 +13,7 @@ from fastapi import WebSocket
 
 from app.core.cache import TTLCache
 from app.core.timeframes import INTRADAY_INTERVAL_SECONDS
+from app.db import get_db
 from app.models import BarModel, QuoteModel
 from app.providers.base import MarketDataProvider
 from app.services.bar_store import BarStoreService
@@ -20,6 +21,17 @@ from app.services.yahoo_live import YahooLiveClient, normalize_yahoo_tick
 from app.sessions import classify_bar_session
 
 logger = logging.getLogger("openview.streamer")
+LIVE_RECORD_INTERVALS: tuple[str, ...] = ("1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h")
+
+
+def _seed_intraday_bar(symbol: str, interval: str, price: float, tick_ts: int, volume_delta: float = 0.0) -> BarModel | None:
+    """无种子柱时按周期桶边界冷启动合成实时 K 线（支持 24/5 夜盘、盘前、大宗商品与加密货币）。"""
+    step = INTRADAY_INTERVAL_SECONDS.get(interval)
+    if step is None:
+        return None
+    bucket_ts = (tick_ts // step) * step
+    session, trade_date = classify_bar_session(symbol, bucket_ts, interval=interval)
+    return BarModel(ts=bucket_ts, open=price, high=price, low=price, close=price, volume=max(0.0, float(volume_delta)), session=session, trade_date=trade_date)
 
 
 def _same_macro_period(prev_date: str, new_date: str, interval: str) -> bool:
@@ -70,24 +82,29 @@ class QuoteStreamer:
         self, provider: MarketDataProvider, bar_store: BarStoreService, poll_interval_sec: int = 5,
         enable_yahoo_ws: bool = False, bar_sync_interval_sec: int = 45, yahoo_client: YahooLiveClient | None = None,
         throttle_sec: float = 0.15, flush_interval_sec: float = 0.2, reconnect_grace_sec: float = 3.0,
+        db_path: str | None = None, record_watchlist: bool = False, persist_interval_sec: float = 5.0,
     ) -> None:
         self.provider, self.bar_store = provider, bar_store
         self.poll_interval_sec, self.enable_yahoo_ws = max(1, poll_interval_sec), bool(enable_yahoo_ws or yahoo_client is not None)
         self.bar_sync_interval_sec, self.throttle_sec = max(10, bar_sync_interval_sec), max(0.0, throttle_sec)
         self.flush_interval_sec, self.reconnect_grace_sec = max(0.05, flush_interval_sec), max(0.0, reconnect_grace_sec)
+        self.db_path = db_path or bar_store.db_path
+        self.record_watchlist, self.persist_interval_sec = record_watchlist, max(0.2, persist_interval_sec)
         self._yahoo_client = yahoo_client if yahoo_client is not None else (YahooLiveClient() if self.enable_yahoo_ws else None)
         self._stream_mode: str = "live" if self.enable_yahoo_ws else "polling"
         self._reconnecting_since: float | None = None
         self._clients: dict[WebSocket, dict[str, Any]] = {}
         self._symbol_clients: dict[str, set[WebSocket]] = {}
         self._pair_clients: dict[tuple[str, str], set[WebSocket]] = {}
-        self._latest_quotes: TTLCache[str, QuoteModel] = TTLCache(maxsize=512, default_ttl=3600)
-        self._latest_bars: TTLCache[tuple[str, str], BarModel] = TTLCache(maxsize=512, default_ttl=3600)
-        self._missing_bar_pairs: TTLCache[tuple[str, str], bool] = TTLCache(maxsize=512, default_ttl=15)
+        self._watchlist_symbols: set[str] = set()
+        self._latest_quotes: TTLCache[str, QuoteModel] = TTLCache(maxsize=1024, default_ttl=14400)
+        self._latest_bars: TTLCache[tuple[str, str], BarModel] = TTLCache(maxsize=4096, default_ttl=14400)
+        self._missing_bar_pairs: TTLCache[tuple[str, str], bool] = TTLCache(maxsize=1024, default_ttl=15)
+        self._pending_persist: dict[tuple[str, str, int], BarModel] = {}
         self._last_day_volume: dict[str, tuple[str, float]] = {}
         self._last_sent_at: dict[str, float] = {}
         self._dirty_symbols: set[str] = set()
-        self._loop_task = self._yahoo_task = self._flush_task = None
+        self._loop_task = self._yahoo_task = self._flush_task = self._persist_task = None
         self._warmup_tasks: set[asyncio.Task[None]] = set()
         self._stop_event = asyncio.Event()
 
@@ -97,8 +114,25 @@ class QuoteStreamer:
     def _build_status_payload(self) -> dict[str, Any]:
         return {"type": "stream_status", "mode": self._stream_mode, "provider": self._provider_label(), "connected": True}
 
+    def reload_watchlist_symbols(self) -> set[str]:
+        """从自选表重载需后台实时录制的全部标的（股票/ETF/大宗商品/外汇/加密）。"""
+        if not self.record_watchlist:
+            return set()
+        try:
+            with get_db(self.db_path) as conn:
+                rows = conn.execute("SELECT symbol FROM watchlist").fetchall()
+            syms = {str(r["symbol"]).strip().upper() for r in rows if r["symbol"] and str(r["symbol"]).strip()}
+        except Exception as exc:
+            logger.debug("加载自选录制列表失败: %s", exc)
+            return self._watchlist_symbols
+        self._watchlist_symbols = syms
+        self._sync_yahoo_subscriptions()
+        return syms
+
     def start(self) -> None:
         self._stop_event.clear()
+        if self.record_watchlist:
+            self.reload_watchlist_symbols()
         if self._loop_task is None or self._loop_task.done():
             self._loop_task = asyncio.create_task(self._run_loop(), name="openview-streamer")
         if self.enable_yahoo_ws and self._yahoo_client is not None:
@@ -106,12 +140,14 @@ class QuoteStreamer:
                 self._yahoo_task = asyncio.create_task(self._yahoo_client.run(self._handle_yahoo_raw_message, self._handle_yahoo_status), name="openview-yahoo-live")
             if self._flush_task is None or self._flush_task.done():
                 self._flush_task = asyncio.create_task(self._flush_loop(), name="openview-streamer-flush")
+            if self._persist_task is None or self._persist_task.done():
+                self._persist_task = asyncio.create_task(self._persist_loop(), name="openview-streamer-persist")
 
     async def stop(self) -> None:
         self._stop_event.set()
         if self._yahoo_client is not None:
             await self._yahoo_client.stop()
-        for task in (self._loop_task, self._yahoo_task, self._flush_task, *list(self._warmup_tasks)):
+        for task in (self._loop_task, self._yahoo_task, self._flush_task, self._persist_task, *list(self._warmup_tasks)):
             if task and not task.done():
                 task.cancel()
                 try:
@@ -119,6 +155,7 @@ class QuoteStreamer:
                 except (asyncio.CancelledError, Exception):
                     pass
         self._warmup_tasks.clear()
+        await self.flush_persisted_bars()
 
     async def register(self, ws: WebSocket) -> None:
         await ws.accept()
@@ -140,7 +177,7 @@ class QuoteStreamer:
 
     def _sync_yahoo_subscriptions(self) -> None:
         if self.enable_yahoo_ws and self._yahoo_client is not None:
-            self._yahoo_client.set_subscriptions(set(self._symbol_clients.keys()))
+            self._yahoo_client.set_subscriptions(set(self._symbol_clients.keys()) | self._watchlist_symbols)
 
     def _track_task(self, coro: Any, name: str) -> None:
         t = asyncio.create_task(coro, name=name)
@@ -276,23 +313,35 @@ class QuoteStreamer:
 
         self._latest_quotes.set(sym, quote)
         updated_bars: dict[tuple[str, str], BarModel] = {}
-        for p_sym, p_iv in list(self._pair_clients.keys()):
-            if p_sym != sym or quote.price is None:
-                continue
-            seed_bar = self._latest_bars.get((p_sym, p_iv))
-            if seed_bar is None and not self._missing_bar_pairs.get((p_sym, p_iv)):
-                try:
-                    cached, _ = await asyncio.to_thread(self.bar_store.read_cached_bars, p_sym, p_iv, "eth", 1)
-                    if cached:
-                        seed_bar = cached[-1]
-                        self._latest_bars.set((p_sym, p_iv), seed_bar)
-                    else:
-                        self._missing_bar_pairs.set((p_sym, p_iv), True)
-                except Exception:
-                    self._missing_bar_pairs.set((p_sym, p_iv), True)
-            if seed_bar is not None and (next_bar := apply_tick_to_bar(seed_bar, p_sym, p_iv, quote.price, tick_ts, volume_delta)) is not None:
-                self._latest_bars.set((p_sym, p_iv), next_bar)
-                updated_bars[(p_sym, p_iv)] = next_bar
+        active_ivs = {p_iv for p_sym, p_iv in list(self._pair_clients.keys()) if p_sym == sym}
+        target_ivs = active_ivs | (set(LIVE_RECORD_INTERVALS) if (self.record_watchlist and sym in self._watchlist_symbols) else set())
+        if quote.price is not None and target_ivs:
+            for p_iv in sorted(target_ivs):
+                has_client = p_iv in active_ivs
+                seed_bar = self._latest_bars.get((sym, p_iv))
+                if seed_bar is None and has_client and not self._missing_bar_pairs.get((sym, p_iv)):
+                    try:
+                        cached, _ = await asyncio.to_thread(self.bar_store.read_cached_bars, sym, p_iv, "eth", 1)
+                        if cached:
+                            seed_bar = cached[-1]
+                            self._latest_bars.set((sym, p_iv), seed_bar)
+                        else:
+                            self._missing_bar_pairs.set((sym, p_iv), True)
+                    except Exception:
+                        self._missing_bar_pairs.set((sym, p_iv), True)
+                next_bar = (
+                    apply_tick_to_bar(seed_bar, sym, p_iv, quote.price, tick_ts, volume_delta)
+                    if seed_bar is not None
+                    else _seed_intraday_bar(sym, p_iv, quote.price, tick_ts, volume_delta)
+                )
+                if next_bar is None:
+                    continue
+                if seed_bar is not None and next_bar.ts > seed_bar.ts:
+                    self._pending_persist.setdefault((sym, p_iv, seed_bar.ts), seed_bar)
+                self._latest_bars.set((sym, p_iv), next_bar)
+                self._pending_persist[(sym, p_iv, next_bar.ts)] = next_bar
+                if has_client:
+                    updated_bars[(sym, p_iv)] = next_bar
 
         now = time.monotonic()
         if self.throttle_sec <= 0 or (now - self._last_sent_at.get(sym, 0.0)) >= self.throttle_sec:
@@ -301,6 +350,37 @@ class QuoteStreamer:
             await self._broadcast_symbol_update(sym, quote=quote, bars_to_send=updated_bars)
         else:
             self._dirty_symbols.add(sym)
+
+    async def flush_persisted_bars(self) -> int:
+        if not self._pending_persist:
+            return 0
+        snapshot = self._pending_persist
+        self._pending_persist = {}
+        entries = [(sym, iv, bar) for (sym, iv, _), bar in snapshot.items()]
+        try:
+            return await asyncio.to_thread(self.bar_store.save_live_bars_batch, entries)
+        except Exception as exc:
+            logger.debug("实时 K 线批量落库失败，稍后重试: %s", exc)
+            for k, v in snapshot.items():
+                self._pending_persist.setdefault(k, v)
+            return 0
+
+    def get_live_bars_overlay(self, symbol: str, interval: str) -> list[BarModel]:
+        sym = symbol.strip().upper()
+        merged: dict[int, BarModel] = {
+            ts: b for (s, iv, ts), b in list(self._pending_persist.items()) if s == sym and iv == interval
+        }
+        if (latest := self._latest_bars.get((sym, interval))) is not None:
+            merged[latest.ts] = latest
+        return [merged[ts] for ts in sorted(merged)]
+
+    async def _persist_loop(self) -> None:
+        while not self._stop_event.is_set():
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=self.persist_interval_sec)
+                break
+            except asyncio.TimeoutError:
+                await self.flush_persisted_bars()
 
     async def _flush_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -358,10 +438,13 @@ class QuoteStreamer:
             await self._fetch_and_broadcast(list(self._symbol_clients.keys())[:20], list(self._pair_clients.keys())[:6], refresh_bars=True)
 
     async def _run_loop(self) -> None:
-        last_bar_sync = 0.0
+        last_bar_sync = last_wl_reload = 0.0
         while not self._stop_event.is_set():
             try:
                 now = time.monotonic()
+                if self.record_watchlist and (now - last_wl_reload) >= 60.0:
+                    await asyncio.to_thread(self.reload_watchlist_symbols)
+                    last_wl_reload = now
                 if self.enable_yahoo_ws and self._yahoo_client is not None:
                     if self._reconnecting_since is not None and (now - self._reconnecting_since) >= self.reconnect_grace_sec:
                         await self._set_mode("polling")

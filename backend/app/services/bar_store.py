@@ -72,6 +72,32 @@ class BarStoreService:
         self._invalidate_symbol_pages(sym, interval)
         return len(rows)
 
+    def save_live_bars_batch(self, entries: list[tuple[str, str, BarModel]]) -> int:
+        """批量增量持久化实时合成 K 线，保留既有 open 与区间极值且不覆写 bar_sync_meta。"""
+        if not entries:
+            return 0
+        now_ts = int(time.time())
+        dedup: dict[tuple[str, str, int], tuple[str, str, BarModel]] = {}
+        for sym, iv, bar in entries:
+            clean_sym = sym.strip().upper()
+            dedup[(clean_sym, iv, bar.ts)] = (clean_sym, iv, bar)
+        rows = [
+            (s, iv, b.ts, b.open, b.high, b.low, b.close, b.volume, b.session, b.trade_date, now_ts)
+            for s, iv, b in dedup.values()
+        ]
+        with get_db(self.db_path, write=True) as conn:
+            conn.executemany(
+                "INSERT INTO bars (symbol, interval, ts, open, high, low, close, volume, session, trade_date, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(symbol, interval, ts) DO UPDATE SET "
+                "high = MAX(bars.high, excluded.high), low = MIN(bars.low, excluded.low), "
+                "close = excluded.close, volume = MAX(bars.volume, excluded.volume), updated_at = excluded.updated_at",
+                rows,
+            )
+        for sym, iv in {(s, iv) for s, iv, _ in dedup.values()}:
+            self._invalidate_symbol_pages(sym, iv)
+        return len(rows)
+
     def _set_backfilled(self, symbol: str, interval: str) -> None:
         key = (symbol, interval)
         self._backfilled_keys.add(key)

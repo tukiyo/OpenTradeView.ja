@@ -5,7 +5,8 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.core.timeframes import VALID_INTERVAL_PATTERN
-from app.models import BarsResponse, FundamentalsResponse, MarketEventModel, QuoteModel, SearchResultModel
+from app.models import BarModel, BarsResponse, FundamentalsResponse, MarketEventModel, QuoteModel, SearchResultModel
+from app.sessions import is_us_equity_symbol
 
 router = APIRouter(prefix="/api", tags=["market"])
 
@@ -26,12 +27,27 @@ async def get_bars(
     refresh: bool = Query(default=False),
 ):
     try:
-        return await request.app.state.bar_store.get_bars(
+        resp = await request.app.state.bar_store.get_bars(
             symbol=symbol, interval=interval, session_mode=session_mode,
             limit=limit, before_ts=before_ts, refresh=refresh,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"获取 {symbol} K线数据失败: {exc}") from exc
+
+    if before_ts is None and (streamer := getattr(request.app.state, "streamer", None)) is not None:
+        sym = resp.symbol
+        if (overlay := streamer.get_live_bars_overlay(sym, interval)):
+            filter_rth = session_mode == "rth" and interval not in ("1d", "1wk", "1mo") and is_us_equity_symbol(sym)
+            by_ts: dict[int, BarModel] = {b.ts: b for b in resp.bars}
+            for lb in overlay:
+                if filter_rth and lb.session != "regular":
+                    continue
+                if (cur := by_ts.get(lb.ts)) is not None:
+                    by_ts[lb.ts] = cur.model_copy(update={"high": max(cur.high, lb.high), "low": min(cur.low, lb.low), "close": lb.close, "volume": max(cur.volume, lb.volume)})
+                else:
+                    by_ts[lb.ts] = lb
+            resp = resp.model_copy(update={"bars": [by_ts[ts] for ts in sorted(by_ts)][-limit:]})
+    return resp
 
 
 @router.get("/quote", response_model=QuoteModel)

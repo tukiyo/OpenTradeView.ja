@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeBarCountdown, formatBarVolume, formatPrice, formatVolume, isVolumeUnavailable } from "../time";
+import { computeBarCountdown, formatAxisTickMark, formatBarVolume, formatPrice, formatVolume, isVolumeUnavailable } from "../time";
 
 describe("M8 时间与格式化工具", () => {
   it("可精确计算各周期 K 线收盘倒计时", () => {
@@ -30,5 +30,14 @@ describe("M8 时间与格式化工具", () => {
 
     expect(isVolumeUnavailable({ volume: 1500, session: "pre" })).toBe(false);
     expect(formatBarVolume({ volume: 1500, session: "pre" })).toBe("1.50K");
+  });
+
+  it("formatAxisTickMark 严格按选定时区格式化横轴刻度而非硬编码 UTC", () => {
+    // 2026-12-04 00:59:00 UTC = 2026-12-03 19:59:00 ET (EST UTC-5) = 2026-12-04 08:59:00 Asia/Shanghai
+    const tsUtcMidnightPlus59 = Math.floor(Date.UTC(2026, 11, 4, 0, 59, 0) / 1000);
+    expect(formatAxisTickMark(tsUtcMidnightPlus59, "America/New_York", 3)).toBe("19:59");
+    expect(formatAxisTickMark(tsUtcMidnightPlus59, "Asia/Shanghai", 3)).toBe("08:59");
+    expect(formatAxisTickMark(tsUtcMidnightPlus59, "America/New_York", 4)).toBe("19:59:00");
+    expect(formatAxisTickMark(tsUtcMidnightPlus59, "America/New_York", 2)).toBe("12/03");
   });
 });

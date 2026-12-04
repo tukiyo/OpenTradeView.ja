@@ -12,7 +12,7 @@ import type { Bar, DrawingPoint, DrawingTool, PersistableDrawingTool } from "../
 import { DRAWING_TOOL_LABELS, getRequiredPoints, snapToBar } from "../utils/drawingMath";
 import { IncrementalIndicatorSession, calcATR, calcBollinger, calcEMA, calcKDJ, calcMACD, calcRSI, calcSMA, calcVWAP, toHeikinAshi, type PointValue, type TailIndicatorSnapshot } from "../utils/indicators";
 import { sliceReplayBars } from "../utils/replayEngine";
-import { computeBarCountdown, formatBarVolume, formatPrice, formatUnixTime, isVolumeUnavailable } from "../utils/time";
+import { computeBarCountdown, formatAxisTickMark, formatBarVolume, formatPrice, formatUnixTime, isVolumeUnavailable } from "../utils/time";
 import { chartSyncBus } from "./chartSyncBus";
 import { DrawingPrimitive } from "./DrawingPrimitive";
 import { PineDrawingPrimitive } from "./PineDrawingPrimitive";
@@ -116,7 +116,7 @@ export function ChartContainer({ paneId }: { paneId: string }) {
       autoSize: true, layout: { background: { type: ColorType.Solid, color: isDark ? "#131722" : "#ffffff" }, textColor: isDark ? "#d1d4dc" : "#131722" },
       grid: { vertLines: { color: isDark ? "rgba(42,46,57,0.55)" : "rgba(224,227,235,0.8)" }, horzLines: { color: isDark ? "rgba(42,46,57,0.55)" : "rgba(224,227,235,0.8)" } },
       crosshair: { mode: CrosshairMode.Normal }, rightPriceScale: { borderColor: isDark ? "#2a2e39" : "#e0e3eb" },
-      timeScale: { borderColor: isDark ? "#2a2e39" : "#e0e3eb", timeVisible: true, secondsVisible: false },
+      timeScale: { borderColor: isDark ? "#2a2e39" : "#e0e3eb", timeVisible: true, secondsVisible: false, tickMarkFormatter: (t: Time, tickType: number) => (typeof t === "number" ? formatAxisTickMark(t, timezone, tickType) : String(t)) },
     });
     chartRef.current = chart; chartSyncBus.register(paneId, chart, null);
 
@@ -164,7 +164,7 @@ export function ChartContainer({ paneId }: { paneId: string }) {
       grid: { vertLines: { color: gridColor, visible: chartSettings.gridMode === "both" }, horzLines: { color: gridColor, visible: chartSettings.gridMode !== "none" } },
       crosshair: { mode: CrosshairMode.Normal, vertLine: { style: crossLineStyle }, horzLine: { style: crossLineStyle } },
       rightPriceScale: { borderColor: isDark ? "#2a2e39" : "#e0e3eb", mode: scaleMode, invertScale: chartSettings.invertScale },
-      timeScale: { borderColor: isDark ? "#2a2e39" : "#e0e3eb", timeVisible: !["1d", "1wk", "1mo"].includes(interval) },
+      timeScale: { borderColor: isDark ? "#2a2e39" : "#e0e3eb", timeVisible: !["1d", "1wk", "1mo"].includes(interval), tickMarkFormatter: (t: Time, tickType: number) => (typeof t === "number" ? formatAxisTickMark(t, timezone, tickType) : String(t)) },
       localization: { timeFormatter: (t: Time) => (typeof t === "number" ? formatUnixTime(t, timezone, true) : String(t)) },
     });
   }, [theme, timezone, interval, chartSettings]);

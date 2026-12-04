@@ -17,9 +17,24 @@ export function formatUnixTime(tsSec: number, timezone: TimezoneMode, withDate =
         hour: "2-digit",
         minute: "2-digit",
         second: "2-digit",
-        hour12: false,
+        hourCycle: "h23",
       };
   return new Intl.DateTimeFormat("zh-CN", opts).format(date);
+}
+
+export function formatAxisTickMark(tsSec: number, timezone: TimezoneMode, tickMarkType: number): string {
+  const date = new Date(tsSec * 1000);
+  const tz = timezone === "local" ? undefined : timezone;
+  if (tickMarkType === 0) return new Intl.DateTimeFormat("zh-CN", { timeZone: tz, year: "numeric" }).format(date);
+  if (tickMarkType === 1) return new Intl.DateTimeFormat("zh-CN", { timeZone: tz, year: "2-digit", month: "2-digit" }).format(date);
+  if (tickMarkType === 2) return new Intl.DateTimeFormat("zh-CN", { timeZone: tz, month: "2-digit", day: "2-digit" }).format(date);
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: tz,
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(tickMarkType === 4 ? { second: "2-digit" as const } : {}),
+    hourCycle: "h23",
+  }).format(date);
 }
 
 export function formatPrice(price: number | null | undefined): string {
