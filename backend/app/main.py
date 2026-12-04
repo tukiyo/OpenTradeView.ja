@@ -12,6 +12,8 @@ from app.config import settings
 from app.core.http_safe import close_http_client
 from app.db import close_db_connections, init_db
 from app.providers.base import MarketDataProvider
+from app.providers.composite import CompositeMarketDataProvider
+from app.providers.okx import OkxProvider
 from app.providers.yahoo import YahooProvider
 from app.routers import alerts, backtest, drawings, layouts, market, market_hub, notes, paper, scripts, templates, watchlist, ws
 from app.services.alert_engine import AlertEngine
@@ -35,7 +37,9 @@ def create_app(
     enable_background_tasks: bool | None = None,
 ) -> FastAPI:
     effective_db_path = db_path or settings.openview_db_path
-    effective_provider = provider or YahooProvider()
+    effective_provider = provider or CompositeMarketDataProvider(YahooProvider(), OkxProvider())
+    has_yahoo = isinstance(effective_provider, (YahooProvider, CompositeMarketDataProvider))
+    has_okx = isinstance(effective_provider, (OkxProvider, CompositeMarketDataProvider))
     bg_enabled = (
         settings.openview_enable_background_tasks
         if enable_background_tasks is None
@@ -47,13 +51,14 @@ def create_app(
         bar_store=bar_store,
         interval_sec=settings.openview_archive_interval_sec,
         db_path=effective_db_path,
-        enable_overnight_backfill=settings.openview_enable_overnight_backfill and isinstance(effective_provider, YahooProvider),
+        enable_overnight_backfill=settings.openview_enable_overnight_backfill and has_yahoo,
     )
     streamer = QuoteStreamer(
         provider=effective_provider,
         bar_store=bar_store,
         poll_interval_sec=settings.openview_stream_interval_sec,
-        enable_yahoo_ws=settings.openview_enable_yahoo_ws and isinstance(effective_provider, YahooProvider),
+        enable_yahoo_ws=settings.openview_enable_yahoo_ws and has_yahoo,
+        enable_okx_ws=settings.openview_enable_okx_ws and has_okx,
         bar_sync_interval_sec=settings.openview_bar_sync_interval_sec,
         db_path=effective_db_path,
         record_watchlist=bg_enabled,

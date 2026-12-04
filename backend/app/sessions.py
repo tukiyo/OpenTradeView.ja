@@ -9,7 +9,8 @@ ET_TZ = ZoneInfo("America/New_York")
 MarketType = Literal["us_equity", "futures", "forex", "crypto"]
 SessionType = Literal["overnight", "pre", "regular", "post", "maintenance", "closed", "24x7", "futures"]
 
-CRYPTO_SUFFIXES = ("-USD", "-USDT", "-USDC", "-BTC", "-ETH", "-EUR")
+CRYPTO_SWAP_SUFFIXES = ("-USDT-SWAP", "-USD-SWAP", "-USDC-SWAP")
+CRYPTO_SUFFIXES = ("-USD", "-USDT", "-USDC", "-BTC", "-ETH", "-EUR", *CRYPTO_SWAP_SUFFIXES)
 NON_US_EXCHANGE_SUFFIXES = (
     ".HK", ".SS", ".SZ", ".BJ", ".TW", ".TWO", ".KS", ".KQ", ".T",
     ".L", ".DE", ".F", ".PA", ".AS", ".BR", ".SW", ".MI", ".MC",
@@ -34,6 +35,24 @@ def is_us_equity_symbol(symbol: str) -> bool:
     if upper.startswith("^") or upper.endswith(NON_US_EXCHANGE_SUFFIXES):
         return False
     return detect_market_type(upper) == "us_equity"
+
+
+def is_crypto_symbol(symbol: str) -> bool:
+    return detect_market_type(symbol) == "crypto"
+
+
+def is_crypto_swap_symbol(symbol: str) -> bool:
+    return symbol.strip().upper().endswith(CRYPTO_SWAP_SUFFIXES)
+
+
+def to_okx_inst_id(symbol: str) -> str:
+    """将 OpenView 加密货币代码规整为欧易 instId（BTC-USD -> BTC-USDT；BTC-USDT-SWAP 原样保留）。"""
+    upper = symbol.strip().upper()
+    if upper.endswith(CRYPTO_SWAP_SUFFIXES) or upper.endswith(("-USDT", "-USDC", "-BTC", "-ETH", "-EUR")):
+        return upper
+    if upper.endswith("-USD"):
+        return f"{upper[:-4]}-USDT"
+    return upper
 
 
 def classify_us_equity_session(ts_utc: int) -> tuple[SessionType, str]:

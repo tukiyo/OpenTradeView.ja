@@ -51,6 +51,8 @@ export interface SymbolSummary {
   year_high: number | null; year_low: number | null; market_cap: number | null;
   pe_ratio: number | null; forward_pe: number | null; dividend_yield: number | null;
   beta: number | null; avg_volume: number | null; market_type: string; session: string; session_label: string;
+  inst_type?: string; okx_inst_id?: string; funding_rate?: number | null; next_funding_time?: number | null;
+  mark_price?: number | null; open_interest_usd?: number | null; volume_24h_usd?: number | null;
 }
 
 export interface IndicatorConfig { id: string; kind: IndicatorKind; name: string; pane: "main" | "sub"; visible: boolean; params: Record<string, number>; }

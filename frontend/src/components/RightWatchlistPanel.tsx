@@ -35,7 +35,15 @@ const FLAG_META: Record<WatchlistFlagColor, { label: string; color: string }> = 
 };
 
 const formatChangeAmt = (v: number) => `${v >= 0 ? "+" : "-"}${Math.abs(v) >= 1 ? Math.abs(v).toFixed(2) : Math.abs(v).toFixed(4)}`;
-const formatMarketCap = (v: number | null | undefined) => !v ? "--" : v >= 1e12 ? `${(v / 1e12).toFixed(2)}T` : v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : String(v);
+const formatMarketCap = (v: number | null | undefined) => !v ? "--" : v >= 1e12 ? `${(v / 1e12).toFixed(2)}T` : v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v.toFixed(0);
+const formatFundingRate = (r: number | null | undefined) => r == null || !Number.isFinite(r) ? "--" : `${r >= 0 ? "+" : ""}${(r * 100).toFixed(4)}%`;
+const formatFundingCountdown = (nextTs: number | null | undefined) => {
+  if (!nextTs) return "--";
+  const diff = Math.max(0, nextTs - Math.floor(Date.now() / 1000));
+  if (diff < 60) return "<1m";
+  const h = Math.floor(diff / 3600), m = Math.floor((diff % 3600) / 60);
+  return `${h}h ${String(m).padStart(2, "0")}m`;
+};
 
 export function RightWatchlistPanel({ embedded = false, onSelectSymbol }: { embedded?: boolean; onSelectSymbol?: () => void } = {}) {
   const pane = useActivePane();
@@ -483,15 +491,38 @@ export function RightWatchlistPanel({ embedded = false, onSelectSymbol }: { embe
             <div className="border-t border-[var(--tv-border)] p-3 bg-[var(--tv-bg)]/40 shrink-0">
               <div className="flex items-center justify-between mb-1.5">
                 <div className="flex items-center gap-1 text-xs font-semibold text-[var(--tv-text)]"><Info className="w-3.5 h-3.5 text-[var(--tv-accent)]" /><span>{summary?.symbol ?? symbol}</span></div>
-                <span className="text-[10px] text-[var(--tv-text-muted)]">{summary?.exchange || "--"}</span>
+                <span className="text-[10px] text-[var(--tv-text-muted)]">
+                  {summary?.market_type === "crypto" ? (summary.inst_type === "SWAP" || symbol.endsWith("-SWAP") ? "OKX 永续" : "OKX 现货") : (summary?.exchange || "--")}
+                </span>
               </div>
               <div className="text-[11px] text-[var(--tv-text-muted)] truncate mb-1.5">{summary?.name || "加载概况中..."}</div>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
-                {[["市值", formatMarketCap(summary?.market_cap)], ["PE", summary?.pe_ratio ? summary.pe_ratio.toFixed(2) : "--"], ["52W高", formatPrice(summary?.year_high)], ["52W低", formatPrice(summary?.year_low)]].map(([k, v]) => (
-                  <div key={k} className="flex justify-between"><span className="text-[var(--tv-text-muted)]">{k}</span><span className="font-mono text-[var(--tv-text)]">{v}</span></div>
-                ))}
-                <div className="flex justify-between col-span-2"><span className="text-[var(--tv-text-muted)]">日均成交量</span><span className="font-mono text-[var(--tv-text)]">{formatVolume(summary?.avg_volume)}</span></div>
-              </div>
+              {summary?.market_type === "crypto" ? (
+                summary.inst_type === "SWAP" || symbol.endsWith("-SWAP") ? (
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                    <div className="flex justify-between"><span className="text-[var(--tv-text-muted)]">资金费率</span><span className={`font-mono ${(summary.funding_rate ?? 0) >= 0 ? upColor : downColor}`}>{formatFundingRate(summary.funding_rate)}</span></div>
+                    <div className="flex justify-between"><span className="text-[var(--tv-text-muted)]">下次结算</span><span className="font-mono text-[var(--tv-text)]">{formatFundingCountdown(summary.next_funding_time)}</span></div>
+                    <div className="flex justify-between"><span className="text-[var(--tv-text-muted)]">标记价格</span><span className="font-mono text-[var(--tv-text)]">{formatPrice(summary.mark_price)}</span></div>
+                    <div className="flex justify-between"><span className="text-[var(--tv-text-muted)]">持仓量 OI</span><span className="font-mono text-[var(--tv-text)]">{formatMarketCap(summary.open_interest_usd)}</span></div>
+                    <div className="flex justify-between"><span className="text-[var(--tv-text-muted)]">24H高</span><span className="font-mono text-[var(--tv-text)]">{formatPrice(summary.day_high)}</span></div>
+                    <div className="flex justify-between"><span className="text-[var(--tv-text-muted)]">24H低</span><span className="font-mono text-[var(--tv-text)]">{formatPrice(summary.day_low)}</span></div>
+                    <div className="flex justify-between col-span-2"><span className="text-[var(--tv-text-muted)]">24H成交额</span><span className="font-mono text-[var(--tv-text)]">{formatMarketCap(summary.volume_24h_usd)}</span></div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                    <div className="flex justify-between"><span className="text-[var(--tv-text-muted)]">24H高</span><span className="font-mono text-[var(--tv-text)]">{formatPrice(summary.day_high)}</span></div>
+                    <div className="flex justify-between"><span className="text-[var(--tv-text-muted)]">24H低</span><span className="font-mono text-[var(--tv-text)]">{formatPrice(summary.day_low)}</span></div>
+                    <div className="flex justify-between"><span className="text-[var(--tv-text-muted)]">24H成交量</span><span className="font-mono text-[var(--tv-text)]">{formatVolume(summary.avg_volume)}</span></div>
+                    <div className="flex justify-between"><span className="text-[var(--tv-text-muted)]">24H成交额</span><span className="font-mono text-[var(--tv-text)]">{formatMarketCap(summary.volume_24h_usd)}</span></div>
+                  </div>
+                )
+              ) : (
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+                  {[["市值", formatMarketCap(summary?.market_cap)], ["PE", summary?.pe_ratio ? summary.pe_ratio.toFixed(2) : "--"], ["52W高", formatPrice(summary?.year_high)], ["52W低", formatPrice(summary?.year_low)]].map(([k, v]) => (
+                    <div key={k} className="flex justify-between"><span className="text-[var(--tv-text-muted)]">{k}</span><span className="font-mono text-[var(--tv-text)]">{v}</span></div>
+                  ))}
+                  <div className="flex justify-between col-span-2"><span className="text-[var(--tv-text-muted)]">日均成交量</span><span className="font-mono text-[var(--tv-text)]">{formatVolume(summary?.avg_volume)}</span></div>
+                </div>
+              )}
             </div>
           )}
         </aside>

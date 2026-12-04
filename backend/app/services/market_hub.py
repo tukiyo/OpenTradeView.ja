@@ -22,7 +22,9 @@ from app.models import (
     ScreenerResponse, ScreenerRowModel,
 )
 from app.providers.base import MarketDataProvider
+from app.providers.composite import CompositeMarketDataProvider
 from app.providers.yahoo import YahooProvider
+from app.sessions import is_crypto_symbol
 
 
 @dataclass(frozen=True)
@@ -113,8 +115,9 @@ class MarketHubService:
             else:
                 stale.append(sym)
 
-        is_yahoo = isinstance(self._provider, YahooProvider)
-        if stale and is_yahoo:
+        is_yahoo = isinstance(self._provider, (YahooProvider, CompositeMarketDataProvider))
+        yahoo_stale = [s for s in stale if not is_crypto_symbol(s)] if is_yahoo else []
+        if yahoo_stale:
             async def _download_chunk(batch: list[str]) -> None:
                 try:
                     async with self._dl_sem:
@@ -130,7 +133,7 @@ class MarketHubService:
                         self._snap_cache.set(batch[0], snap); result[batch[0]] = snap
                 except Exception:
                     pass
-            await asyncio.gather(*(_download_chunk(stale[i:i + 35]) for i in range(0, len(stale), 35)))
+            await asyncio.gather(*(_download_chunk(yahoo_stale[i:i + 35]) for i in range(0, len(yahoo_stale), 35)))
 
         missing = [s for s in stale if s not in result]
         if missing:

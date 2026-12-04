@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     openview_alert_interval_sec: int = 5
     openview_enable_background_tasks: bool = True
     openview_enable_overnight_backfill: bool = True
+    openview_enable_okx_ws: bool = True
+    openview_okx_base_url: str = "https://www.okx.com"
+    openview_okx_ws_url: str = "wss://ws.okx.com:8443/ws/v5/public"
     openview_cors_origins: str = "*"
     feishu_webhook_url: str = ""
     feishu_webhook_secret: str = ""

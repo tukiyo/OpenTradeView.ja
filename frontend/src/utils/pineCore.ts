@@ -151,7 +151,7 @@ function createPineProvider(baseBars: Bar[], baseSymbol: string, baseInterval: s
   return {
     configure() {},
     async getSymbolInfo(tickerId: string) {
-      const s = normSym(tickerId), isCrypto = s.includes("-USD");
+      const s = normSym(tickerId), isCrypto = s.includes("-USD") || s.endsWith("-SWAP") || s.endsWith("-BTC") || s.endsWith("-ETH");
       return { current_contract: "", description: s, isin: "", main_tickerid: s, prefix: isCrypto ? "CRYPTO" : "NASDAQ", root: s, ticker: s, tickerid: s, type: isCrypto ? "crypto" : "stock", basecurrency: "USD", country: "US", currency: "USD", timezone: isCrypto ? "UTC" : "America/New_York", industry: "", sector: "", session: isCrypto ? "24x7" : "0930-1600", volumetype: "base", mincontract: 1, minmove: 1, mintick: 0.01, pointvalue: 1, pricescale: 100, ...zeroFields };
     },
     async getMarketData(tickerId: string, timeframe: string) {
