@@ -19,7 +19,7 @@ DEFAULT_WATCHLIST: list[tuple[str, str, str]] = [tuple(x) for x in _DEFAULTS["de
 DEFAULT_INDICATOR_TEMPLATES: list[tuple[str, str, str]] = [
     tuple(x) for x in _DEFAULTS["default_indicator_templates"]
 ]
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _MISALIGNED_PREDICATE = (
     "((interval='1m' AND ts%60!=0) OR (interval='2m' AND ts%120!=0) "
@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS heatmap_presets (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'custom',
     symbols_json TEXT NOT NULL, updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 _POOL_LOCK = threading.Lock()
@@ -192,20 +193,22 @@ def get_db(db_path: str | None = None, *, write: bool = False) -> Iterator[sqlit
 def _migrate_schema(conn: sqlite3.Connection) -> None:
     conn.execute("DROP INDEX IF EXISTS idx_bars_symbol_interval_ts")
     conn.execute(f"DELETE FROM bars INDEXED BY idx_bars_misaligned WHERE {_MISALIGNED_PREDICATE}")
-    if int(conn.execute("PRAGMA user_version").fetchone()[0]) >= SCHEMA_VERSION:
+    ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
+    if ver >= SCHEMA_VERSION:
         return
-    for table, specs in (
-        ("scripts", [("source_url", "TEXT NOT NULL DEFAULT ''"), ("inputs_json", "TEXT NOT NULL DEFAULT '{}'"), ("mounted", "INTEGER NOT NULL DEFAULT 0"), ("mount_order", "INTEGER NOT NULL DEFAULT 0")]),
-        ("watchlist", [("group_id", "TEXT NOT NULL DEFAULT 'default'"), ("flag_color", "TEXT")]),
-    ):
-        cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
-        for col_name, col_def in specs:
-            if col_name not in cols:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
-    conn.execute(
-        "INSERT OR IGNORE INTO bar_sync_meta (symbol, interval, last_updated, backfilled) "
-        "SELECT symbol, interval, COALESCE(MAX(updated_at), 0), 0 FROM bars GROUP BY symbol, interval"
-    )
+    if ver < 2:
+        for table, specs in (
+            ("scripts", [("source_url", "TEXT NOT NULL DEFAULT ''"), ("inputs_json", "TEXT NOT NULL DEFAULT '{}'"), ("mounted", "INTEGER NOT NULL DEFAULT 0"), ("mount_order", "INTEGER NOT NULL DEFAULT 0")]),
+            ("watchlist", [("group_id", "TEXT NOT NULL DEFAULT 'default'"), ("flag_color", "TEXT")]),
+        ):
+            cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            for col_name, col_def in specs:
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+        conn.execute(
+            "INSERT OR IGNORE INTO bar_sync_meta (symbol, interval, last_updated, backfilled) "
+            "SELECT symbol, interval, COALESCE(MAX(updated_at), 0), 0 FROM bars GROUP BY symbol, interval"
+        )
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -229,9 +232,12 @@ def init_db(db_path: str | None = None) -> None:
             )
         conn.execute("INSERT OR IGNORE INTO watchlist_groups (id, name, sort_order, created_at) VALUES ('default', '默认自选', 0, ?)", (now_ts,))
         conn.execute("INSERT OR IGNORE INTO paper_accounts (id, name, initial_cash, cash, updated_at) VALUES ('default', '默认模拟账户', 100000.0, 100000.0, ?)", (now_ts,))
-        tpl_row = conn.execute("SELECT COUNT(*) AS cnt FROM indicator_templates").fetchone()
-        if tpl_row and tpl_row["cnt"] == 0:
-            conn.executemany(
-                "INSERT OR IGNORE INTO indicator_templates (id, name, indicators_json, updated_at) VALUES (?, ?, ?, ?)",
-                [(tid, name, cfg, now_ts) for tid, name, cfg in DEFAULT_INDICATOR_TEMPLATES],
-            )
+        seeded = conn.execute("SELECT 1 FROM app_meta WHERE key = 'seeded_indicator_templates'").fetchone()
+        if not seeded:
+            tpl_row = conn.execute("SELECT COUNT(*) AS cnt FROM indicator_templates").fetchone()
+            if tpl_row and tpl_row["cnt"] == 0:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO indicator_templates (id, name, indicators_json, updated_at) VALUES (?, ?, ?, ?)",
+                    [(tid, name, cfg, now_ts) for tid, name, cfg in DEFAULT_INDICATOR_TEMPLATES],
+                )
+            conn.execute("INSERT OR IGNORE INTO app_meta (key, value) VALUES ('seeded_indicator_templates', '1')")

@@ -6,6 +6,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 
 from app.config import settings
+from app.db import init_db
 from app.main import create_app
 from app.models import BarModel, QuoteModel, SearchResultModel
 from app.providers.base import MarketDataProvider
@@ -96,6 +97,13 @@ def test_custom_resample_bars_and_indicator_templates(tmp_path: Path, monkeypatc
         tid = created.json()["id"]
         assert len(client.get("/api/indicator-templates").json()) == 3
         assert client.delete(f"/api/indicator-templates/{tid}").status_code == 200
+
+        # 删除全部预置模板后再次 init_db 不应复活
+        for preset_id in ("tpl-ind-trend", "tpl-ind-momentum"):
+            assert client.delete(f"/api/indicator-templates/{preset_id}").status_code == 200
+        assert client.get("/api/indicator-templates").json() == []
+        init_db(str(tmp_path / "m8_tpl.db"))
+        assert client.get("/api/indicator-templates").json() == []
 
 
 def test_paper_trading_lifecycle_market_limit_sl_tp_close_reset(tmp_path: Path, monkeypatch):

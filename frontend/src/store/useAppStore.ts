@@ -505,7 +505,12 @@ export const useAppStore = create<AppState>((set, get) => {
       patchActivePane((p) => ({ ...p, indicators: tpl.indicators.map((ind, idx) => ({ ...ind, id: `${ind.kind.toLowerCase()}-tpl-${Date.now()}-${idx}`, params: { ...ind.params } })) }));
       get().showToast(`已应用指标模板「${tpl.name}」`);
     },
-    deleteIndicatorTemplate: async (id) => { await api.deleteIndicatorTemplate(id); set((s) => ({ indicatorTemplates: s.indicatorTemplates.filter((t) => t.id !== id) })); },
+    deleteIndicatorTemplate: async (id) => {
+      const tpl = get().indicatorTemplates.find((t) => t.id === id);
+      await api.deleteIndicatorTemplate(id);
+      set((s) => ({ indicatorTemplates: s.indicatorTemplates.filter((t) => t.id !== id) }));
+      get().showToast(tpl ? `已删除指标模板「${tpl.name}」` : "已删除指标模板");
+    },
 
     loadPaperAccount: async () => { try { set({ paperSnapshot: await api.getPaperAccount() }); } catch { /* ignore */ } },
     placePaperOrder: async (payload) => {

@@ -193,16 +193,32 @@ export function TopToolbar() {
               <div className="absolute left-0 top-9 w-64 rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-2xl p-2.5 z-50 space-y-2">
                 <div className="text-[11px] font-semibold text-[var(--tv-text-muted)]">保存当前指标组合为模板</div>
                 <div className="flex gap-1">
-                  <input value={newTemplateName} onChange={(e) => setNewTemplateName(e.target.value)} placeholder="输入模板名称..." className="flex-1 px-2 py-1 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] text-xs outline-none focus:border-[var(--tv-accent)]" />
+                  <input
+                    value={newTemplateName}
+                    onChange={(e) => setNewTemplateName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter") return;
+                      const c = newTemplateName.trim();
+                      if (!c) return;
+                      setNewTemplateName("");
+                      void saveIndicatorTemplate(c);
+                    }}
+                    placeholder="输入模板名称..."
+                    className="flex-1 px-2 py-1 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] text-xs outline-none focus:border-[var(--tv-accent)]"
+                  />
                   <button onClick={() => { const c = newTemplateName.trim(); if (!c) return; setNewTemplateName(""); void saveIndicatorTemplate(c); }} className="px-2 py-1 rounded bg-[var(--tv-accent)] text-white text-[11px] cursor-pointer">保存</button>
                 </div>
                 <div className="border-t border-[var(--tv-border)] pt-1.5 space-y-1 max-h-48 overflow-y-auto">
-                  {indicatorTemplates.map((t) => (
-                    <div key={t.id} className="flex items-center justify-between gap-1 px-2 py-1 rounded hover:bg-[var(--tv-panel-hover)]">
-                      <button onClick={() => { applyIndicatorTemplate(t.id); setOpenMenu(null); }} className="flex-1 text-left truncate cursor-pointer text-[var(--tv-text)]">{t.name}</button>
-                      {!t.id.startsWith("tpl-") && <button onClick={() => void deleteIndicatorTemplate(t.id)} className="p-0.5 text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer" title="删除模板"><Trash2 className="w-3 h-3" /></button>}
-                    </div>
-                  ))}
+                  {indicatorTemplates.length === 0 ? (
+                    <div className="px-2 py-2 text-center text-[11px] text-[var(--tv-text-muted)]">暂无已保存的指标模板</div>
+                  ) : (
+                    indicatorTemplates.map((t) => (
+                      <div key={t.id} className="flex items-center justify-between gap-1 px-2 py-1 rounded hover:bg-[var(--tv-panel-hover)]">
+                        <button onClick={() => { applyIndicatorTemplate(t.id); setOpenMenu(null); }} className="flex-1 text-left truncate cursor-pointer text-[var(--tv-text)]">{t.name}</button>
+                        <button onClick={(e) => { e.stopPropagation(); void deleteIndicatorTemplate(t.id); }} aria-label={`删除模板 ${t.name}`} className="p-0.5 shrink-0 text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer" title="删除模板"><Trash2 className="w-3 h-3" /></button>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             )}
