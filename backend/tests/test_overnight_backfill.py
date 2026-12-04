@@ -1,5 +1,6 @@
 """美股 24/5 夜盘历史回补与入库回归测试（全 Mock 零外网依赖）。"""
 
+import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -9,13 +10,19 @@ from app.db import get_db, init_db
 from app.models import BarModel
 from app.providers.base import MarketDataProvider
 from app.providers.overnight import (
+    _BOATS_CACHE,
     _RAW_CACHE,
     aggregate_overnight_bars,
+    fetch_boats_overnight_batch,
+    fetch_symbol_overnight_bars,
     fetch_watchlist_overnight_entries,
     merge_bars_with_overnight,
+    parse_boats_series_bars,
     parse_robinhood_overnight_bars,
+    parse_tv_frames,
     to_robinhood_symbol,
 )
+from app.services.archiver import BackgroundArchiver
 from app.services.bar_store import BarStoreService
 
 ET = ZoneInfo("America/New_York")
@@ -195,7 +202,11 @@ async def test_fetch_watchlist_overnight_entries_maps_brk_and_filters_non_us(mon
             ]
             return _FakeResp({"results": results})
 
+    async def _fake_empty_boats(*args, **kwargs):
+        return {}
+
     monkeypatch.setattr("app.providers.overnight.get_http_client", lambda: _FakeClient())
+    monkeypatch.setattr("app.providers.overnight.fetch_boats_overnight_batch", _fake_empty_boats)
 
     entries = await fetch_watchlist_overnight_entries(["SOXL", "BRK-B", "ES=F", "BTC-USD"], full_history=True)
     by_pair = {(sym, iv): bar for sym, iv, bar in entries}
@@ -205,3 +216,150 @@ async def test_fetch_watchlist_overnight_entries_maps_brk_and_filters_non_us(mon
             assert (sym, iv) in by_pair
             assert by_pair[(sym, iv)].session == "overnight"
     assert all(sym in ("SOXL", "BRK-B") for sym, _, _ in entries)
+
+
+def test_parse_tv_frames_and_boats_series_bars():
+    m1 = json.dumps({"m": "timescale_update", "p": ["cs_1", {}]})
+    m2 = json.dumps({"m": "du", "p": ["ok"]})
+    raw = f"~m~4~m~~h~1~m~{len(m1)}~m~{m1}~m~{len(m2)}~m~{m2}"
+    frames = parse_tv_frames(raw)
+    assert len(frames) == 2
+    assert frames[0]["m"] == "timescale_update"
+    assert frames[1]["m"] == "du"
+
+    ts_night = int(datetime(2026, 12, 3, 20, 15, 0, tzinfo=ET).timestamp())
+    ts_reg = int(datetime(2026, 12, 3, 11, 0, 0, tzinfo=ET).timestamp())
+    ts_unaligned = ts_night + 15
+    pts = [
+        {"v": [ts_reg, 45.0, 46.0, 44.0, 45.5, 1000]},        # 非夜盘时段应过滤
+        {"v": [ts_unaligned, 48.0, 48.5, 47.9, 48.2, 500]},   # 非整分钟应过滤
+        {"v": [ts_night, 48.5, 49.0, 48.1, 48.9, 2500]},      # 有效夜盘柱
+    ]
+    bars = parse_boats_series_bars(pts)
+    assert len(bars) == 1
+    assert bars[0].ts == ts_night
+    assert bars[0].session == "overnight"
+    assert bars[0].trade_date == "2026-12-04"
+    assert bars[0].volume == 2500.0
+
+
+@pytest.mark.asyncio
+async def test_fetch_boats_overnight_batch_heartbeat_and_retry(monkeypatch):
+    _BOATS_CACHE.clear()
+    ts_night = int(datetime(2026, 12, 3, 20, 30, 0, tzinfo=ET).timestamp())
+    state = {"attempts": 0, "heartbeats": 0}
+
+    class _FakeWS:
+        def __init__(self, fail_first: bool) -> None:
+            self.fail_first = fail_first
+            self.sent: list[str] = []
+            self.current_ser = "s_1"
+            self.current_sym = "SOXL"
+            self.queue: list[str] = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send(self, msg: str):
+            self.sent.append(msg)
+            if "~h~" in msg:
+                state["heartbeats"] += 1
+                return
+            for obj in parse_tv_frames(msg):
+                if obj.get("m") == "resolve_symbol":
+                    spec = json.loads(obj["p"][2].lstrip("="))
+                    self.current_sym = spec["symbol"].split(":")[-1]
+                elif obj.get("m") == "create_series":
+                    self.current_ser = obj["p"][1]
+                    if self.fail_first:
+                        raise ConnectionError("simulated drop")
+                    self.queue.append("~m~4~m~~h~1")
+                    payload = json.dumps({
+                        "m": "timescale_update",
+                        "p": ["cs_x", {self.current_ser: {"s": [{"v": [ts_night, 48.0, 48.4, 47.9, 48.2, 999]}]}}],
+                    })
+                    self.queue.append(f"~m~{len(payload)}~m~{payload}")
+
+        async def recv(self) -> str:
+            return self.queue.pop(0)
+
+    def _fake_connect(*args, **kwargs):
+        state["attempts"] += 1
+        return _FakeWS(fail_first=(state["attempts"] == 1))
+
+    monkeypatch.setattr("app.providers.overnight.async_ws_connect", _fake_connect)
+
+    res = await fetch_boats_overnight_batch(["SOXL", "ES=F"], count=300, chunk_size=4, concurrency=2)
+    assert state["attempts"] == 2  # 首次失败自动触发重连补拉
+    assert state["heartbeats"] >= 1
+    assert "SOXL" in res and len(res["SOXL"]) == 1
+    assert "ES=F" not in res
+
+
+@pytest.mark.asyncio
+async def test_fetch_symbol_overnight_bars_prefers_boats_and_fallbacks(monkeypatch):
+    _BOATS_CACHE.clear()
+    _RAW_CACHE.clear()
+    ts_night = int(datetime(2026, 12, 3, 20, 45, 0, tzinfo=ET).timestamp())
+    boats_bar = BarModel(ts=ts_night, open=44.0, high=44.5, low=43.8, close=44.2, volume=1000, session="overnight", trade_date="2026-12-04")
+
+    async def _boats_ok(syms, **kwargs):
+        return {syms[0]: [boats_bar]}
+
+    monkeypatch.setattr("app.providers.overnight.fetch_boats_overnight_batch", _boats_ok)
+    res1 = await fetch_symbol_overnight_bars("SOXL", "1m")
+    assert len(res1) == 1 and res1[0].close == 44.2
+
+    _BOATS_CACHE.clear()
+
+    async def _boats_empty(syms, **kwargs):
+        return {}
+
+    rh_bar = BarModel(ts=ts_night + 60, open=45.0, high=45.2, low=44.9, close=45.1, volume=500, session="overnight", trade_date="2026-12-04")
+
+    async def _rh_ok(syms, **kwargs):
+        return {syms[0]: [rh_bar]}
+
+    monkeypatch.setattr("app.providers.overnight.fetch_boats_overnight_batch", _boats_empty)
+    monkeypatch.setattr("app.providers.overnight.fetch_overnight_batch_raw", _rh_ok)
+    res2 = await fetch_symbol_overnight_bars("SOXL", "1m")
+    assert len(res2) == 1 and res2[0].close == 45.1
+
+
+@pytest.mark.asyncio
+async def test_archiver_sync_active_non_us_markets(tmp_path):
+    db_path = str(tmp_path / "arch_24h.db")
+    init_db(db_path)
+
+    ts0 = 1796346000  # aligned 5m & 1m
+
+    class _Fake24hProvider(_NoopProvider):
+        def __init__(self) -> None:
+            self.called: list[tuple[str, str]] = []
+
+        async def fetch_bars(self, symbol: str, interval: str, period: str | None = None):
+            self.called.append((symbol, interval))
+            if interval == "1m":
+                return [
+                    BarModel(ts=ts0 + 60 * i, open=80 + i, high=81 + i, low=79 + i, close=80.5 + i, volume=100, session="futures", trade_date="2026-12-04")
+                    for i in range(4)
+                ]
+            return [
+                BarModel(ts=ts0 + 300 * i, open=80, high=82, low=78, close=81, volume=300, session="futures", trade_date="2026-12-04")
+                for i in range(3)
+            ]
+
+    provider = _Fake24hProvider()
+    store = BarStoreService(provider=provider, db_path=db_path)
+    archiver = BackgroundArchiver(bar_store=store, interval_sec=300, db_path=db_path)
+    saved = await archiver.sync_active_non_us_markets()
+    assert saved > 0
+    assert any(sym == "CL=F" for sym, _ in provider.called)
+    assert all(sym not in ("SPY", "QQQ", "NVDA") for sym, _ in provider.called)
+    bars_2m, _ = store.read_cached_bars("CL=F", "2m", "eth", limit=10)
+    bars_15m, _ = store.read_cached_bars("CL=F", "15m", "eth", limit=10)
+    assert len(bars_2m) == 2
+    assert len(bars_15m) == 1

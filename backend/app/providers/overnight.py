@@ -1,15 +1,23 @@
 """美股 24/5（Blue Ocean ATS）夜盘历史 K 线回补适配器。
 
-Yahoo Finance 历史 REST 接口不返回美股 20:00–04:00 ET 夜盘 K 线。
-本模块通过公开免鉴权的 Robinhood `bounds=24_5` 历史接口获取真实成交的
-`session="overnight"` 且 `interpolated=False` 的夜盘柱，补充历史空窗。
+双源互补设计：
+1. 主高精度 1m 源：TradingView 公开 `BOATS:<SYMBOL>` WebSocket 历史序列，
+   提供过去数个夜盘（20:00–03:59 ET）严格的 1 分钟真实 OHLCV，无 1 小时长度限制；
+2. 中长周期与降级源：Robinhood `bounds=24_5` 公开 REST 接口，提供 7 天 `5m/10m`、
+   30 天 `30m`、90 天 `1h` 真实夜盘历史，并在 BOATS 不可用时提供 `15s -> 1m` 降级。
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+import random
+import string
 from datetime import datetime, time, timedelta, timezone
 from typing import Any
+
+from websockets.asyncio.client import connect as async_ws_connect
 
 from app.core.cache import TTLCache
 from app.core.http_safe import get_http_client
@@ -20,13 +28,14 @@ from app.sessions import ET_TZ, is_us_equity_symbol
 logger = logging.getLogger("openview.overnight")
 
 ROBINHOOD_HISTORICALS_URL = "https://api.robinhood.com/marketdata/historicals/"
-_RH_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    ),
-    "Accept": "application/json",
-}
+TV_WS_URL = "wss://data.tradingview.com/socket.io/websocket"
+_USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+_RH_HEADERS = {"User-Agent": _USER_AGENT, "Accept": "application/json"}
+_TV_HEADERS = {"Origin": "https://www.tradingview.com", "User-Agent": _USER_AGENT}
+_OVERNIGHT_ET_HOURS = frozenset({20, 21, 22, 23, 0, 1, 2, 3})
 
 # target_interval -> (rh_interval, default_span, deep_span, agg_bucket_sec)
 OVERNIGHT_FETCH_SPECS: dict[str, tuple[str, str, str, int | None]] = {
@@ -45,10 +54,11 @@ OVERNIGHT_FETCH_SPECS: dict[str, tuple[str, str, str, int | None]] = {
 }
 
 _RAW_CACHE: TTLCache[tuple[str, str, str], list[BarModel]] = TTLCache(maxsize=512, default_ttl=45.0)
+_BOATS_CACHE: TTLCache[tuple[str, int], list[BarModel]] = TTLCache(maxsize=512, default_ttl=45.0)
 
 
 def to_robinhood_symbol(symbol: str) -> str:
-    """将 Yahoo/OpenView 标的代码转为 Robinhood 格式（例如 BRK-B -> BRK.B）。"""
+    """将 Yahoo/OpenView 标的代码转为 Robinhood/BOATS 点号格式（例如 BRK-B -> BRK.B）。"""
     return symbol.strip().upper().replace("-", ".")
 
 
@@ -58,6 +68,76 @@ def overnight_trade_date(ts_utc: int) -> str:
     if dt_et.time() >= time(20, 0):
         return (dt_et.date() + timedelta(days=1)).isoformat()
     return dt_et.date().isoformat()
+
+
+def _pack_tv_msg(func: str, args: list[Any]) -> str:
+    msg = json.dumps({"m": func, "p": args}, separators=(",", ":"))
+    return f"~m~{len(msg)}~m~{msg}"
+
+
+def parse_tv_frames(raw: str) -> list[dict[str, Any]]:
+    """按 TradingView Socket 帧格式拆解多段 JSON 载荷，跳过心跳或非 JSON 帧。"""
+    out: list[dict[str, Any]] = []
+    idx = 0
+    total_len = len(raw)
+    while idx < total_len:
+        if raw[idx : idx + 3] != "~m~":
+            break
+        sep = raw.find("~m~", idx + 3)
+        if sep < 0:
+            break
+        try:
+            frame_len = int(raw[idx + 3 : sep])
+        except ValueError:
+            break
+        start = sep + 3
+        payload = raw[start : start + frame_len]
+        idx = start + frame_len
+        if payload.startswith("{"):
+            try:
+                obj = json.loads(payload)
+                if isinstance(obj, dict):
+                    out.append(obj)
+            except Exception:
+                pass
+    return out
+
+
+def parse_boats_series_bars(raw_points: list[Any]) -> list[BarModel]:
+    """解析 BOATS:SYM 1m K 线点列表，仅保留整分钟对齐且属于美股 20:00–03:59 ET 夜盘柱。"""
+    if not raw_points:
+        return []
+    by_ts: dict[int, BarModel] = {}
+    for pt in raw_points:
+        vals = pt.get("v") if isinstance(pt, dict) else pt
+        if not isinstance(vals, (list, tuple)) or len(vals) < 5:
+            continue
+        ts_raw = clean_float(vals[0])
+        if ts_raw is None:
+            continue
+        ts_sec = int(ts_raw)
+        if ts_sec % 60 != 0:
+            continue
+        dt_et = datetime.fromtimestamp(ts_sec, tz=timezone.utc).astimezone(ET_TZ)
+        if dt_et.weekday() in (4, 5) and not (dt_et.weekday() == 4 and dt_et.hour < 4):
+            continue
+        if dt_et.hour not in _OVERNIGHT_ET_HOURS:
+            continue
+        o, h, l, c = (clean_float(vals[i]) for i in (1, 2, 3, 4))
+        if o is None or h is None or l is None or c is None or o <= 0 or h <= 0 or l <= 0 or c <= 0:
+            continue
+        vol = max(0.0, (clean_float(vals[5], 0.0) if len(vals) > 5 else 0.0) or 0.0)
+        by_ts[ts_sec] = BarModel(
+            ts=ts_sec,
+            open=o,
+            high=max(o, h, l, c),
+            low=min(o, h, l, c),
+            close=c,
+            volume=vol,
+            session="overnight",
+            trade_date=overnight_trade_date(ts_sec),
+        )
+    return [by_ts[ts] for ts in sorted(by_ts)]
 
 
 def parse_robinhood_overnight_bars(
@@ -145,6 +225,95 @@ def merge_bars_with_overnight(primary_bars: list[BarModel], overnight_bars: list
     return [by_ts[ts] for ts in sorted(by_ts)]
 
 
+async def _fetch_boats_chunk(chunk: list[str], count: int, sem: asyncio.Semaphore) -> dict[str, list[BarModel]]:
+    results: dict[str, list[BarModel]] = {}
+    async with sem:
+        try:
+            async with async_ws_connect(
+                TV_WS_URL,
+                additional_headers=_TV_HEADERS,
+                open_timeout=10,
+                max_size=8 * 1024 * 1024,
+            ) as ws:
+                await ws.send(_pack_tv_msg("set_auth_token", ["unauthorized_user_token"]))
+                sid = "cs_" + "".join(random.choices(string.ascii_lowercase, k=10))
+                await ws.send(_pack_tv_msg("chart_create_session", [sid, ""]))
+                for idx, orig_sym in enumerate(chunk, 1):
+                    tv_sym = to_robinhood_symbol(orig_sym)
+                    sym_key, ser_key = f"sym_{idx}", f"s_{idx}"
+                    spec_json = "=" + json.dumps(
+                        {"symbol": f"BOATS:{tv_sym}", "adjustment": "splits", "session": "extended"},
+                        separators=(",", ":"),
+                    )
+                    await ws.send(_pack_tv_msg("resolve_symbol", [sid, sym_key, spec_json]))
+                    await ws.send(_pack_tv_msg("create_series", [sid, ser_key, ser_key, sym_key, "1", count, ""]))
+                    bars: list[BarModel] | None = None
+                    errored = False
+                    for _ in range(30):
+                        try:
+                            raw = await asyncio.wait_for(ws.recv(), timeout=3.0)
+                        except asyncio.TimeoutError:
+                            break
+                        if not isinstance(raw, str):
+                            continue
+                        if "~h~" in raw:
+                            await ws.send(raw)
+                            continue
+                        for obj in parse_tv_frames(raw):
+                            msg_type = obj.get("m")
+                            if msg_type == "timescale_update":
+                                p = obj.get("p")
+                                if isinstance(p, list) and len(p) >= 2 and isinstance(p[1], dict) and ser_key in p[1]:
+                                    series_data = p[1][ser_key]
+                                    pts = series_data.get("s", []) if isinstance(series_data, dict) else []
+                                    bars = parse_boats_series_bars(pts)
+                                    break
+                            elif msg_type in ("symbol_error", "series_error"):
+                                errored = True
+                                break
+                        if bars is not None or errored:
+                            break
+                    try:
+                        await ws.send(_pack_tv_msg("remove_series", [sid, ser_key]))
+                    except Exception:
+                        pass
+                    if bars is not None:
+                        results[orig_sym] = bars
+        except Exception as exc:
+            logger.debug("BOATS WS 批次拉取异常 (%s): %s", chunk[:3], exc)
+    return results
+
+
+async def fetch_boats_overnight_batch(
+    symbols: list[str],
+    count: int = 600,
+    chunk_size: int = 8,
+    concurrency: int = 4,
+) -> dict[str, list[BarModel]]:
+    """通过 TradingView BOATS:SYM 并发分片获取美股原生 1m 夜盘历史（含断线重试 1 次）。"""
+    clean_syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s and is_us_equity_symbol(s)))
+    if not clean_syms:
+        return {}
+
+    sem = asyncio.Semaphore(max(1, concurrency))
+    chunks = [clean_syms[i : i + max(1, chunk_size)] for i in range(0, len(clean_syms), max(1, chunk_size))]
+    batch_res = await asyncio.gather(*(_fetch_boats_chunk(c, count, sem) for c in chunks))
+    merged: dict[str, list[BarModel]] = {}
+    for part in batch_res:
+        merged.update(part)
+
+    missing = [s for s in clean_syms if s not in merged]
+    if missing:
+        retry_chunks = [missing[i : i + max(1, chunk_size)] for i in range(0, len(missing), max(1, chunk_size))]
+        retry_res = await asyncio.gather(*(_fetch_boats_chunk(c, count, sem) for c in retry_chunks))
+        for part in retry_res:
+            merged.update(part)
+
+    for sym, bars in merged.items():
+        _BOATS_CACHE.set((sym, count), bars)
+    return merged
+
+
 async def fetch_overnight_batch_raw(
     symbols: list[str],
     rh_interval: str,
@@ -156,7 +325,13 @@ async def fetch_overnight_batch_raw(
     if not clean_syms:
         return {}
 
-    align_step = 300 if rh_interval == "5minute" else 600 if rh_interval == "10minute" else 1800 if rh_interval == "30minute" else 3600 if rh_interval == "hour" else None
+    align_step = (
+        300 if rh_interval == "5minute"
+        else 600 if rh_interval == "10minute"
+        else 1800 if rh_interval == "30minute"
+        else 3600 if rh_interval == "hour"
+        else None
+    )
     client = get_http_client()
     out: dict[str, list[BarModel]] = {}
 
@@ -204,13 +379,24 @@ async def fetch_symbol_overnight_bars(
     deep: bool = False,
     align_offset: int = 0,
 ) -> list[BarModel]:
-    """拉取单个美股标的在指定周期下的历史夜盘 K 线。"""
+    """拉取单个美股标的在指定周期下的历史夜盘 K 线（1m/2m/3m 优先 BOATS 原生 1m 源）。"""
     sym = symbol.strip().upper()
     if not is_us_equity_symbol(sym):
         return []
     spec = OVERNIGHT_FETCH_SPECS.get(interval)
     if spec is None:
         return []
+
+    if interval in ("1m", "2m", "3m"):
+        count = 1500 if deep else 600
+        boats_bars = _BOATS_CACHE.get((sym, count))
+        if boats_bars is None:
+            fetched_boats = await fetch_boats_overnight_batch([sym], count=count, chunk_size=1, concurrency=1)
+            boats_bars = fetched_boats.get(sym, [])
+        if boats_bars:
+            if interval == "1m":
+                return boats_bars
+            return aggregate_overnight_bars(boats_bars, 120 if interval == "2m" else 180)
 
     rh_interval, default_span, deep_span, agg_bucket_sec = spec
     span = deep_span if deep else default_span
@@ -232,27 +418,51 @@ async def fetch_watchlist_overnight_entries(
     symbols: list[str],
     full_history: bool = False,
 ) -> list[tuple[str, str, BarModel]]:
-    """批量拉取美股自选全量夜盘历史，并派生全周期待落库条目。"""
-    us_syms = [s.strip().upper() for s in symbols if s and is_us_equity_symbol(s)]
+    """批量拉取美股自选全量夜盘历史：BOATS 补齐近期多日原生 1m，Robinhood 互补 7–30 天周期。"""
+    us_syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s and is_us_equity_symbol(s)))
     if not us_syms:
         return []
 
-    batch_jobs: list[tuple[str, str, list[tuple[str, int | None]]]] = [
-        ("15second", "hour", [("1m", 60), ("2m", 120), ("3m", 180)]),
-        ("5minute", "week" if full_history else "day", [("5m", None), ("15m", 900)]),
-        ("10minute", "week" if full_history else "day", [("10m", None)]),
-        ("30minute", "month" if full_history else "week", [("30m", None)]),
-        ("hour", "month" if full_history else "week", [("1h", None)]),
-    ]
-
     entries: list[tuple[str, str, BarModel]] = []
-    for rh_interval, span, targets in batch_jobs:
-        raw_map = await fetch_overnight_batch_raw(us_syms, rh_interval=rh_interval, span=span)
+    boats_count = 1500 if full_history else 240
+    boats_map = await fetch_boats_overnight_batch(us_syms, count=boats_count)
+    boats_targets: list[tuple[str, int | None]] = [
+        ("1m", None), ("2m", 120), ("3m", 180),
+        ("5m", 300), ("10m", 600), ("15m", 900), ("30m", 1800), ("1h", 3600),
+    ]
+    for sym, bars_1m in boats_map.items():
+        if not bars_1m:
+            continue
+        for target_iv, bucket_sec in boats_targets:
+            out_bars = aggregate_overnight_bars(bars_1m, bucket_sec) if bucket_sec else bars_1m
+            for bar in out_bars:
+                entries.append((sym, target_iv, bar))
+
+    batch_jobs: list[tuple[list[str], str, str, list[tuple[str, int | None]]]] = []
+    missing_1m_syms = [s for s in us_syms if not boats_map.get(s)]
+    if missing_1m_syms:
+        batch_jobs.append((missing_1m_syms, "15second", "hour", [("1m", 60), ("2m", 120), ("3m", 180)]))
+
+    if full_history:
+        batch_jobs.extend([
+            (us_syms, "5minute", "week", [("5m", None), ("15m", 900)]),
+            (us_syms, "10minute", "week", [("10m", None)]),
+            (us_syms, "30minute", "month", [("30m", None)]),
+            (us_syms, "hour", "month", [("1h", None)]),
+        ])
+    else:
+        batch_jobs.extend([
+            (us_syms, "5minute", "day", [("5m", None), ("15m", 900)]),
+            (us_syms, "10minute", "day", [("10m", None)]),
+        ])
+
+    for job_syms, rh_interval, span, targets in batch_jobs:
+        raw_map = await fetch_overnight_batch_raw(job_syms, rh_interval=rh_interval, span=span)
         for sym, raw_bars in raw_map.items():
             if not raw_bars:
                 continue
             for target_iv, bucket_sec in targets:
-                bars = aggregate_overnight_bars(raw_bars, bucket_sec) if bucket_sec else raw_bars
-                for bar in bars:
+                out_bars = aggregate_overnight_bars(raw_bars, bucket_sec) if bucket_sec else raw_bars
+                for bar in out_bars:
                     entries.append((sym, target_iv, bar))
     return entries
