@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../../services/api";
+import * as pineRunner from "../../utils/pineRunner";
 import { useAppStore } from "../useAppStore";
-import type { Bar, Quote } from "../../types/market";
+import type { Bar, MountedScriptOverlay, Quote } from "../../types/market";
 
 describe("实时行情状态与增量 K 线 Store", () => {
   it("upsertQuote 记录涨跌跳动方向并更新 lastTickAt", () => {
@@ -132,5 +133,134 @@ describe("实时行情状态与增量 K 线 Store", () => {
     useAppStore.setState((s) => ({
       panes: s.panes.map((p, idx) => (idx === 0 ? { ...p, symbol: pane.symbol, interval: pane.interval, bars: pane.bars } : p)),
     }));
+  });
+
+  it("upsertLiveBar 实时触发可见 Pine 脚本静默重算且保持零闪屏、防高频漏算并遵循过滤条件", async () => {
+    vi.useFakeTimers();
+    const origState = useAppStore.getState();
+    const pane = origState.panes[0];
+    const seedBars: Bar[] = [
+      { ts: 1764700200, open: 40, high: 41, low: 39.5, close: 40.5, volume: 1000, session: "overnight", trade_date: "2026-12-04" },
+      { ts: 1764700500, open: 40.5, high: 41.2, low: 40.2, close: 40.8, volume: 1200, session: "overnight", trade_date: "2026-12-04" },
+    ];
+    const initialTable = [{ id: 1, position: "top_right", columns: 2, rows: 1, bgcolor: "#000", frame_color: "#333", frame_width: 1, border_color: "#222", border_width: 1, cells: [[{ text: "BIAS" }, { text: "40.80" }]] }];
+    const mountedAsm: MountedScriptOverlay = {
+      id: "asm-pro",
+      scriptId: "asm-pro",
+      name: "ASM Pro",
+      shortTitle: "ASM Pro",
+      visible: true,
+      overlay: true,
+      running: false,
+      error: null,
+      revision: 0,
+      inputs: {},
+      inputMetas: [],
+      plots: [{ title: "EMA", color: "#38bdf8", pane: "main", data: [{ time: 1764700500, value: 40.7 }] }],
+      fills: [],
+      bgcolors: [],
+      barcolors: [],
+      shapes: [],
+      lines: [],
+      labels: [],
+      boxes: [],
+      tables: initialTable,
+      markers: [],
+    };
+
+    const runSpy = vi.spyOn(pineRunner, "runPineScript").mockImplementation(async (_code, bars) => {
+      const lastClose = bars[bars.length - 1]?.close ?? 0;
+      return {
+        title: "ASM Pro",
+        shortTitle: "ASM Pro",
+        overlay: true,
+        inputMetas: [],
+        plots: [{ title: "EMA", color: "#38bdf8", pane: "main", data: bars.map((b) => ({ time: b.ts, value: b.close })) }],
+        fills: [],
+        bgcolors: [],
+        barcolors: [],
+        shapes: [],
+        lines: [],
+        labels: [],
+        boxes: [],
+        tables: [{ ...initialTable[0], cells: [[{ text: "BIAS" }, { text: lastClose.toFixed(2) }]] }],
+        markers: [],
+        trades: [],
+        equityCurve: [],
+        metrics: null,
+        warnings: [],
+      };
+    });
+
+    try {
+      useAppStore.setState((s) => ({
+        activePaneId: pane.id,
+        scripts: [
+          {
+            id: "asm-pro",
+            name: "ASM Pro",
+            engine: "pine",
+            code: "//@version=5\nindicator('ASM Pro')\nplot(close)",
+            params: {},
+            source_url: "",
+            inputs: {},
+            mounted: true,
+            mount_order: 0,
+            updated_at: 1764700500,
+          },
+        ],
+        mountedScripts: [mountedAsm],
+        panes: s.panes.map((p, idx) => (idx === 0 ? { ...p, symbol: "SOXL", interval: "5m", sessionMode: "eth", marketType: "us_equity", bars: seedBars } : p)),
+        replay: { ...s.replay, active: false, paneId: null },
+      }));
+
+      // 1. 高频连续推送同 K 线实时更新（节流合并且尾缘以最新值为准）
+      useAppStore.getState().upsertLiveBar("SOXL", "5m", { ...seedBars[1], close: 41.1, high: 41.3 });
+      useAppStore.getState().upsertLiveBar("SOXL", "5m", { ...seedBars[1], close: 41.55, high: 41.6 });
+      // 静默重算等待期内不能清空原有 tables（零闪屏）
+      expect(useAppStore.getState().mountedScripts[0].tables[0].cells[0][1].text).toBe("40.80");
+      expect(runSpy).toHaveBeenCalledTimes(0);
+
+      await vi.advanceTimersByTimeAsync(2100);
+      expect(runSpy).toHaveBeenCalledTimes(1);
+      const afterFirst = useAppStore.getState().mountedScripts[0];
+      expect(afterFirst.tables[0].cells[0][1].text).toBe("41.55");
+      expect((afterFirst.revision ?? 0)).toBeGreaterThan(0);
+
+      // 2. 收线新柱快速重算（300ms）
+      useAppStore.getState().upsertLiveBar("SOXL", "5m", { ts: 1764700800, open: 41.55, high: 42.0, low: 41.5, close: 41.9, volume: 300, session: "overnight", trade_date: "2026-12-04" });
+      await vi.advanceTimersByTimeAsync(350);
+      expect(runSpy).toHaveBeenCalledTimes(2);
+      const afterSecond = useAppStore.getState().mountedScripts[0];
+      expect(afterSecond.tables[0].cells[0][1].text).toBe("41.90");
+      expect((afterSecond.revision ?? 0)).toBeGreaterThan(afterFirst.revision ?? 0);
+
+      // 3. 非活动标的、隐藏脚本或回放模式下不触发重算
+      useAppStore.getState().upsertLiveBar("NVDA", "5m", { ts: 1764700800, open: 100, high: 101, low: 99, close: 100.5, volume: 10, session: "overnight", trade_date: "2026-12-04" });
+      await vi.advanceTimersByTimeAsync(2200);
+      expect(runSpy).toHaveBeenCalledTimes(2);
+
+      useAppStore.setState((s) => ({ mountedScripts: s.mountedScripts.map((m) => ({ ...m, visible: false })) }));
+      useAppStore.getState().upsertLiveBar("SOXL", "5m", { ts: 1764700800, open: 41.55, high: 42.5, low: 41.5, close: 42.4, volume: 500, session: "overnight", trade_date: "2026-12-04" });
+      await vi.advanceTimersByTimeAsync(2200);
+      expect(runSpy).toHaveBeenCalledTimes(2);
+
+      useAppStore.setState((s) => ({
+        mountedScripts: s.mountedScripts.map((m) => ({ ...m, visible: true })),
+        replay: { ...s.replay, active: true, paneId: pane.id, cutoffIndex: 1 },
+      }));
+      useAppStore.getState().upsertLiveBar("SOXL", "5m", { ts: 1764701100, open: 42.4, high: 43, low: 42, close: 42.9, volume: 100, session: "overnight", trade_date: "2026-12-04" });
+      await vi.advanceTimersByTimeAsync(2200);
+      expect(runSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      runSpy.mockRestore();
+      vi.useRealTimers();
+      useAppStore.setState({
+        scripts: origState.scripts,
+        mountedScripts: origState.mountedScripts,
+        replay: origState.replay,
+        panes: origState.panes,
+      });
+    }
   });
 });

@@ -26,14 +26,24 @@ const toLinePts = (pts: PointValue[]) => pts.map((p) => ({ time: p.time as Time,
 function buildStructKey(
   p: { symbol: string; interval: string; chartStyle: string; upColor: string; downColor: string; splitMode: string; isPaneActive: boolean; replayCutoff: number | null; firstTs: number | null },
   indicators: Array<{ id: string; kind: string; pane: string; visible: boolean; params: Record<string, number> }>,
-  scripts: Array<{ id: string; visible: boolean; plots: unknown[]; barcolors: unknown[] }>,
+  scripts: Array<{ id: string; visible: boolean; plots: Array<{ pane?: string; style?: string; color?: string; lineWidth?: number; lineStyle?: string; display?: string; data: unknown[] }>; barcolors: unknown[] }>,
   vis: { indicators: boolean; drawings: boolean; scriptsAndPositions: boolean },
   cmp: Array<{ symbol: string; color: string; bars: unknown[] }>
 ): string {
   const indStr = indicators.map((i) => `${i.id}:${i.kind}:${i.pane}:${i.visible ? 1 : 0}:${Object.values(i.params).join(",")}`).join(";");
-  const scStr = scripts.map((s) => `${s.id}:${s.visible ? 1 : 0}:${s.plots.length}:${s.barcolors.length}`).join(";");
+  const scStr = scripts.map((s) => `${s.id}:${s.visible ? 1 : 0}:${s.barcolors.length > 0 ? 1 : 0}:${s.plots.map((pt) => `${pt.pane ?? "main"}-${pt.style ?? "line"}-${pt.color ?? ""}-${pt.lineWidth ?? 2}-${pt.lineStyle ?? "solid"}-${pt.display ?? ""}-${pt.data.length > 0 ? 1 : 0}`).join(",")}`).join(";");
   const cmpStr = cmp.map((c) => `${c.symbol}:${c.color}:${c.bars.length}`).join(";");
   return `${p.symbol}|${p.interval}|${p.chartStyle}|${p.upColor}|${p.downColor}|${p.splitMode}|${p.isPaneActive ? 1 : 0}|${p.replayCutoff ?? ""}|${p.firstTs ?? ""}|${vis.indicators ? 1 : 0}${vis.drawings ? 1 : 0}${vis.scriptsAndPositions ? 1 : 0}|${indStr}|${scStr}|${cmpStr}`;
+}
+
+const buildPineRevKey = (scripts: Array<{ id: string; visible: boolean; revision?: number }>) =>
+  scripts.map((s) => `${s.id}:${s.visible ? 1 : 0}:${s.revision ?? 0}`).join(";");
+
+function toPineSeriesPoints(style: string | undefined, pts: Array<{ time: number; value: number | null }>) {
+  if (style === "histogram" || style === "columns" || style === "area") {
+    return pts.filter((pt): pt is { time: number; value: number } => pt.value !== null).map((pt) => ({ time: pt.time as Time, value: pt.value }));
+  }
+  return pts.map((pt) => (pt.value === null ? { time: pt.time as Time } : { time: pt.time as Time, value: pt.value }));
 }
 
 function downloadPng(canvas: HTMLCanvasElement, name: string) {
@@ -52,6 +62,7 @@ export function ChartContainer({ paneId }: { paneId: string }) {
   const paperPriceLinesRef = useRef<IPriceLine[]>([]), lastScreenshotIdRef = useRef(0), seriesStructKeyRef = useRef("");
   const lastBarCountRef = useRef(0), lastBarTsRef = useRef<number | null>(null), prevHistoryKeyRef = useRef(""), prevFirstTsRef = useRef<number | null>(null), prevTotalCountRef = useRef(0), olderLoadAtRef = useRef(0);
   const indSessionRef = useRef<IncrementalIndicatorSession | null>(null), tailUpdatersRef = useRef<Array<(snap: TailIndicatorSnapshot, lastBar: Bar) => void>>([]);
+  const pinePlotEntriesRef = useRef<Array<{ scriptId: string; plotIdx: number; style: string; series: ISeriesApi<SeriesType, Time> }>>([]), pineRevKeyRef = useRef("");
 
   const pane = useAppStore((s) => s.panes.find((p) => p.id === paneId) ?? s.panes[0]);
   const liveQuote = useAppStore((s) => s.quotes[pane.symbol]);
@@ -207,15 +218,33 @@ export function ChartContainer({ paneId }: { paneId: string }) {
     const isPrepended = prevHistoryKeyRef.current === historyKey && prevFirstTsRef.current !== null && bars.length > prevTotalCountRef.current && bars.length > 0 && bars[0].ts < prevFirstTsRef.current;
     const prependedCount = isPrepended ? bars.length - prevTotalCountRef.current : 0;
     const structKey = buildStructKey({ symbol, interval, chartStyle, upColor, downColor, splitMode, isPaneActive, replayCutoff: isReplayPane ? replay.cutoffIndex : null, firstTs: bars[0]?.ts ?? null }, indicators, mountedScripts, visibilityLayers, compareSymbols);
+    const pineRevKey = buildPineRevKey(mountedScripts);
     const prevCount = lastBarCountRef.current, prevLastTs = lastBarTsRef.current, lastBar = bars[bars.length - 1] ?? null, lastDisplay = displayBars[displayBars.length - 1] ?? null;
 
-    if (mainSeriesRef.current && indSessionRef.current && seriesStructKeyRef.current === structKey && chartStyle !== "heikin_ashi" && lastBar && lastDisplay && prevCount > 0 && prevLastTs !== null && (bars.length === prevCount || bars.length === prevCount + 1) && lastBar.ts >= prevLastTs && !barColorMap.has(lastBar.ts)) {
+    if (mainSeriesRef.current && indSessionRef.current && seriesStructKeyRef.current === structKey && chartStyle !== "heikin_ashi" && lastBar && lastDisplay && prevCount > 0 && prevLastTs !== null && (bars.length === prevCount || bars.length === prevCount + 1) && lastBar.ts >= prevLastTs) {
       try {
         const ms = mainSeriesRef.current;
         if (chartStyle === "line" || chartStyle === "area") (ms as ISeriesApi<"Line" | "Area", Time>).update({ time: lastDisplay.ts as Time, value: lastDisplay.close });
-        else (ms as ISeriesApi<"Candlestick", Time>).update({ time: lastDisplay.ts as Time, open: lastDisplay.open, high: lastDisplay.high, low: lastDisplay.low, close: lastDisplay.close });
+        else {
+          const ov = barColorMap.get(lastDisplay.ts), isHollow = chartStyle === "hollow";
+          (ms as ISeriesApi<"Candlestick", Time>).update({ time: lastDisplay.ts as Time, open: lastDisplay.open, high: lastDisplay.high, low: lastDisplay.low, close: lastDisplay.close, ...(ov ? { color: isHollow ? "transparent" : ov, borderColor: ov, wickColor: ov } : {}) });
+        }
         const snap = indSessionRef.current.updateTail(lastBar);
         for (const fn of tailUpdatersRef.current) fn(snap, lastBar);
+        if (pineRevKey !== pineRevKeyRef.current && isPaneActive && visibilityLayers.scriptsAndPositions && bars.length > 0) {
+          const firstTs = bars[0].ts, lastTs = lastBar.ts;
+          const scriptMap = new Map(mountedScripts.map((s) => [s.id, s]));
+          for (const entry of pinePlotEntriesRef.current) {
+            const plt = scriptMap.get(entry.scriptId)?.plots[entry.plotIdx];
+            if (!plt) continue;
+            const filtered = plt.data.filter((pt) => pt.time >= firstTs && pt.time <= lastTs);
+            if (!filtered.length) continue;
+            const lastPt = filtered[filtered.length - 1], showLast = Boolean(lastPt && lastPt.time === lastTs && lastPt.value !== null);
+            entry.series.applyOptions({ lastValueVisible: showLast });
+            entry.series.setData(toPineSeriesPoints(entry.style, filtered));
+          }
+          pineRevKeyRef.current = pineRevKey;
+        }
         lastBarCountRef.current = bars.length; lastBarTsRef.current = lastBar.ts; prevHistoryKeyRef.current = historyKey; prevFirstTsRef.current = bars[0]?.ts ?? null; prevTotalCountRef.current = bars.length;
         setHoverBar((prev) => (!prev || prev.ts === prevLastTs || prev.ts === lastBar.ts ? lastBar : prev));
         return;
@@ -247,6 +276,7 @@ export function ChartContainer({ paneId }: { paneId: string }) {
     sessionPrimRef.current.setData(bars, showSessionHighlight); syncDrawingPrim();
 
     const added: Array<ISeriesApi<SeriesType, Time>> = [], updaters: Array<(snap: TailIndicatorSnapshot, lastBar: Bar) => void> = [];
+    const pineEntries: Array<{ scriptId: string; plotIdx: number; style: string; series: ISeriesApi<SeriesType, Time> }> = [];
     const visibleIndicators = visibilityLayers.indicators ? indicators.filter((i) => i.visible) : [];
     indSessionRef.current = new IncrementalIndicatorSession(bars, visibleIndicators);
     const addLine = (pi: number, color: string, data: PointValue[], lw = 1) => { const s = chart.addSeries(LineSeries, { color, lineWidth: lw as 1 | 2, priceLineVisible: false }, pi); s.setData(toLinePts(data)); added.push(s); return s; };
@@ -293,21 +323,20 @@ export function ChartContainer({ paneId }: { paneId: string }) {
       for (const sc of mountedScripts) {
         if (!sc.visible) continue;
         let scriptSubPaneIdx: number | null = null;
-        for (const plt of sc.plots) {
+        for (const [plotIdx, plt] of sc.plots.entries()) {
           if (plt.display === "data_window" || plt.display === "none") continue;
           const filtered = plt.data.filter((pt) => pt.time >= firstTs && pt.time <= lastTs); if (!filtered.length) continue;
           const targetPane = plt.pane === "sub" ? (scriptSubPaneIdx ??= nextPane++) : 0, lastPt = filtered[filtered.length - 1], showLast = Boolean(lastPt && lastPt.time === lastTs && lastPt.value !== null), col = plt.color || "#38bdf8";
+          let s: ISeriesApi<SeriesType, Time>;
           if (plt.style === "histogram" || plt.style === "columns") {
-            const s = chart.addSeries(HistogramSeries, { color: col, priceLineVisible: false, lastValueVisible: showLast }, targetPane);
-            s.setData(filtered.filter((pt): pt is { time: number; value: number } => pt.value !== null).map((pt) => ({ time: pt.time as Time, value: pt.value }))); added.push(s);
+            s = chart.addSeries(HistogramSeries, { color: col, priceLineVisible: false, lastValueVisible: showLast }, targetPane);
           } else if (plt.style === "area") {
-            const s = chart.addSeries(AreaSeries, { lineColor: col, topColor: `${col}44`, bottomColor: `${col}05`, lineWidth: (plt.lineWidth ?? 2) as 1 | 2 | 3 | 4, priceLineVisible: false, lastValueVisible: showLast }, targetPane);
-            s.setData(filtered.filter((pt): pt is { time: number; value: number } => pt.value !== null).map((pt) => ({ time: pt.time as Time, value: pt.value }))); added.push(s);
+            s = chart.addSeries(AreaSeries, { lineColor: col, topColor: `${col}44`, bottomColor: `${col}05`, lineWidth: (plt.lineWidth ?? 2) as 1 | 2 | 3 | 4, priceLineVisible: false, lastValueVisible: showLast }, targetPane);
           } else {
             const ls = plt.lineStyle === "dashed" ? LineStyle.Dashed : plt.lineStyle === "dotted" ? LineStyle.Dotted : LineStyle.Solid, lw = Math.min(4, Math.max(1, plt.lineWidth ?? 2)) as 1 | 2 | 3 | 4;
-            const s = chart.addSeries(LineSeries, { color: col, lineWidth: lw, lineStyle: ls, lineType: plt.style === "stepline" ? LineType.WithSteps : LineType.Simple, priceLineVisible: false, lastValueVisible: showLast }, targetPane);
-            s.setData(filtered.map((pt) => (pt.value === null ? { time: pt.time as Time } : { time: pt.time as Time, value: pt.value }))); added.push(s);
+            s = chart.addSeries(LineSeries, { color: col, lineWidth: lw, lineStyle: ls, lineType: plt.style === "stepline" ? LineType.WithSteps : LineType.Simple, priceLineVisible: false, lastValueVisible: showLast }, targetPane);
           }
+          s.setData(toPineSeriesPoints(plt.style, filtered)); added.push(s); pineEntries.push({ scriptId: sc.id, plotIdx, style: plt.style ?? "line", series: s });
           if (targetPane > 0) chart.panes()[targetPane]?.setHeight(subHeight);
         }
       }
@@ -322,9 +351,12 @@ export function ChartContainer({ paneId }: { paneId: string }) {
     }
 
     extraSeriesRef.current = added; tailUpdatersRef.current = updaters; seriesStructKeyRef.current = structKey;
+    pinePlotEntriesRef.current = pineEntries; pineRevKeyRef.current = pineRevKey;
+    const isSameSeriesRebuild = prevHistoryKeyRef.current === historyKey && prevTotalCountRef.current > 0;
     lastBarCountRef.current = bars.length; lastBarTsRef.current = bars[bars.length - 1]?.ts ?? null;
     prevHistoryKeyRef.current = historyKey; prevFirstTsRef.current = bars[0]?.ts ?? null; prevTotalCountRef.current = bars.length;
     if (isPrepended && prependedCount > 0 && prevLogicalRange) chart.timeScale().setVisibleLogicalRange({ from: prevLogicalRange.from + prependedCount, to: prevLogicalRange.to + prependedCount });
+    else if (isSameSeriesRebuild && prevLogicalRange) chart.timeScale().setVisibleLogicalRange(prevLogicalRange);
     else setHoverBar(bars[bars.length - 1] ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [displayBars, bars, chartStyle, indicators, upColor, downColor, splitMode, isPaneActive, mountedScripts, visibilityLayers, compareSymbols, barColorMap]);

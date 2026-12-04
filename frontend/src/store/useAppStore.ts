@@ -38,11 +38,18 @@ export type DrawingCommand =
   | { kind: "clear"; symbol: string; layoutId: string; drawings: DrawingObject[] };
 
 const paperEvalLastRun = new Map<string, number>(), securityBarsCache = new Map<string, { ts: number; promise: Promise<Bar[]> }>(), groupQuoteLastPrefetch = new Map<string, number>();
-const paneAbortMap = new Map<string, AbortController>(), paneReqSeq = new Map<string, number>();
+const paneAbortMap = new Map<string, AbortController>(), paneReqSeq = new Map<string, number>(), scriptRunSeq = new Map<string, number>();
+const LIVE_PINE_THROTTLE_MS = 2000, LIVE_PINE_NEW_BAR_DELAY_MS = 300;
+let pineRevisionSeq = 0, livePineTimer: ReturnType<typeof setTimeout> | null = null, livePineLastRunAt = 0, livePineRunning = false, livePinePending = false;
+
+function clearLivePineSchedule() {
+  if (livePineTimer) { clearTimeout(livePineTimer); livePineTimer = null; }
+  livePinePending = false;
+}
 
 async function fetchBarsCached(symbol: string, interval: string, sessionMode: SessionMode): Promise<Bar[]> {
   const key = `${symbol}::${interval}::${sessionMode}`, now = Date.now(), cached = securityBarsCache.get(key);
-  if (cached && now - cached.ts < 15_000) return cached.promise;
+  if (cached && now - cached.ts < 10_000) return cached.promise;
   if (securityBarsCache.size > 64) securityBarsCache.clear();
   const promise = api.getBars(symbol, interval, sessionMode, false).then((res) => res.bars);
   securityBarsCache.set(key, { ts: now, promise });
@@ -94,9 +101,9 @@ interface AppState {
   saveScript: (id: string, payload: { name?: string; code?: string; source_url?: string; inputs?: Record<string, unknown>; mounted?: boolean; mount_order?: number }) => Promise<ScriptRecord>;
   deleteScript: (id: string) => Promise<void>; setActiveScriptId: (id: string | null) => void; setEditingInputsScriptId: (id: string | null) => void;
   setPineImportModalOpen: (open: boolean) => void;
-  mountScript: (scriptId: string, options?: { code?: string; name?: string; inputs?: Record<string, unknown>; persist?: boolean }) => Promise<MountedScriptOverlay | null>;
+  mountScript: (scriptId: string, options?: { code?: string; name?: string; inputs?: Record<string, unknown>; persist?: boolean; silent?: boolean }) => Promise<MountedScriptOverlay | null>;
   unmountScript: (id: string) => Promise<void>; toggleMountedScriptVisible: (id: string) => void; moveMountedScript: (id: string, dir: "up" | "down") => void;
-  updateScriptInputs: (id: string, inputs: Record<string, unknown>) => Promise<void>; rerunMountedScripts: () => Promise<void>;
+  updateScriptInputs: (id: string, inputs: Record<string, unknown>) => Promise<void>; rerunMountedScripts: (options?: { silent?: boolean }) => Promise<void>;
   importPineFromUrl: (url: string) => Promise<ScriptRecord>; importPineFromFile: (file: File) => Promise<ScriptRecord>;
   setScriptOverlay: (overlay: ScriptOverlayState | null) => void; toggleScriptOverlayVisible: () => void;
   loadBacktestRuns: () => Promise<void>; setLastBacktestRun: (run: BacktestRunRecord | null) => void; deleteBacktestRun: (id: string) => Promise<void>;
@@ -190,6 +197,27 @@ export const useAppStore = create<AppState>((set, get) => {
   };
   const pushDrawCmd = (cmd: DrawingCommand, patch: Partial<AppState> = {}) =>
     set((s) => ({ ...patch, drawingUndoStack: [...s.drawingUndoStack, cmd].slice(-50), drawingRedoStack: [] }));
+
+  const scheduleLivePineRerun = (isNewBar: boolean) => {
+    const st = get(), pane = getActivePane(st);
+    if (!pane || pane.bars.length === 0 || (st.replay.active && st.replay.paneId === pane.id)) return;
+    if (!st.mountedScripts.some((m) => m.visible && m.id !== "backtest-overlay")) return;
+    if (livePineRunning) { livePinePending = true; return; }
+    const elapsed = Date.now() - livePineLastRunAt;
+    const delay = isNewBar ? LIVE_PINE_NEW_BAR_DELAY_MS : Math.max(250, LIVE_PINE_THROTTLE_MS - elapsed);
+    if (livePineTimer) {
+      if (!isNewBar) return;
+      clearTimeout(livePineTimer);
+    }
+    livePineTimer = setTimeout(async () => {
+      livePineTimer = null; livePineRunning = true; livePinePending = false; livePineLastRunAt = Date.now();
+      try { await get().rerunMountedScripts({ silent: true }); }
+      finally {
+        livePineRunning = false;
+        if (livePinePending) { livePinePending = false; scheduleLivePineRerun(false); }
+      }
+    }, delay);
+  };
 
   return {
     layoutId: "default", layoutName: "默认工作区", savedLayouts: [], splitMode: "1",
@@ -304,24 +332,49 @@ export const useAppStore = create<AppState>((set, get) => {
       const pane = getActivePane(get()), saved = get().scripts.find((s) => s.id === scriptId);
       const code = options?.code ?? saved?.code ?? "", name = options?.name ?? saved?.name ?? "Pine 脚本", inputs = options?.inputs ?? saved?.inputs ?? {};
       if (!code.trim()) return null;
-      const existingIdx = get().mountedScripts.findIndex((m) => m.id === scriptId);
+      const existing = get().mountedScripts.find((m) => m.id === scriptId);
+      const silent = Boolean(options?.silent && existing);
       const placeholder = emptyMountedOverlay(scriptId, saved?.id ?? null, name, code, inputs, Boolean(pane?.bars.length));
-      set((s) => { const next = [...s.mountedScripts]; if (existingIdx >= 0) next[existingIdx] = { ...next[existingIdx], ...placeholder, visible: next[existingIdx].visible }; else next.push(placeholder); return { mountedScripts: next }; });
-      if (options?.persist !== false && saved) void get().saveScript(saved.id, { mounted: true, mount_order: Math.max(0, existingIdx >= 0 ? existingIdx : get().mountedScripts.length - 1), ...(options?.inputs ? { inputs: options.inputs } : {}) });
-      if (!pane || pane.bars.length === 0) return placeholder;
+      if (!silent) {
+        set((s) => {
+          const next = [...s.mountedScripts], idx = next.findIndex((m) => m.id === scriptId);
+          if (idx >= 0) next[idx] = { ...next[idx], ...placeholder, visible: next[idx].visible }; else next.push(placeholder);
+          return { mountedScripts: next };
+        });
+      }
+      if (options?.persist !== false && saved) void get().saveScript(saved.id, { mounted: true, mount_order: Math.max(0, existing ? get().mountedScripts.indexOf(existing) : get().mountedScripts.length - 1), ...(options?.inputs ? { inputs: options.inputs } : {}) });
+      if (!pane || pane.bars.length === 0) return existing ?? placeholder;
+      const runSeq = (scriptRunSeq.get(scriptId) ?? 0) + 1;
+      scriptRunSeq.set(scriptId, runSeq);
+      const reqSymbol = pane.symbol, reqInterval = pane.interval, reqSession = pane.sessionMode;
       try {
-        const res = await runPineScript(code, pane.bars, pane.symbol, pane.interval, { inputs, fetchBars: (sym, iv) => fetchBarsCached(sym, iv, pane.sessionMode) });
+        const res = await runPineScript(code, pane.bars, pane.symbol, pane.interval, {
+          inputs,
+          fetchBars: (sym, iv) => {
+            const cur = getActivePane(get());
+            if (cur && cur.symbol === sym.trim().toUpperCase() && cur.interval === iv && cur.bars.length > 0) return Promise.resolve(cur.bars);
+            return fetchBarsCached(sym, iv, reqSession);
+          },
+        });
+        const curSt = get(), curPane = getActivePane(curSt), curMounted = curSt.mountedScripts.find((m) => m.id === scriptId);
+        if (scriptRunSeq.get(scriptId) !== runSeq || !curMounted || !curPane || curPane.symbol !== reqSymbol || curPane.interval !== reqInterval || curPane.sessionMode !== reqSession || (curSt.replay.active && curSt.replay.paneId === curPane.id)) {
+          return curMounted ?? null;
+        }
+        const prevMetas = curMounted.inputMetas.length > 0 ? curMounted.inputMetas : placeholder.inputMetas;
         const done: MountedScriptOverlay = {
           id: scriptId, scriptId: saved?.id ?? null, name: res.title || name, shortTitle: res.shortTitle || res.title || name,
-          visible: get().mountedScripts.find((m) => m.id === scriptId)?.visible ?? true, overlay: res.overlay, running: false, error: null, inputs,
-          inputMetas: res.inputMetas.length > 0 ? res.inputMetas : placeholder.inputMetas,
+          visible: curMounted.visible, overlay: res.overlay, running: false, error: null, revision: ++pineRevisionSeq, inputs,
+          inputMetas: res.inputMetas.length > 0 ? res.inputMetas : prevMetas,
           plots: res.plots, fills: res.fills, bgcolors: res.bgcolors, barcolors: res.barcolors, shapes: res.shapes, lines: res.lines, labels: res.labels, boxes: res.boxes, tables: res.tables, markers: res.markers, warnings: res.warnings,
         };
         set((s) => ({ mountedScripts: s.mountedScripts.map((m) => (m.id === scriptId ? done : m)) }));
         return done;
       } catch (err) {
-        set((s) => ({ mountedScripts: s.mountedScripts.map((m) => (m.id === scriptId ? { ...m, running: false, error: err instanceof Error ? err.message : "Pine 脚本编译或运行失败" } : m)) }));
-        throw err;
+        if (!silent) {
+          set((s) => ({ mountedScripts: s.mountedScripts.map((m) => (m.id === scriptId ? { ...m, running: false, error: err instanceof Error ? err.message : "Pine 脚本编译或运行失败" } : m)) }));
+          throw err;
+        }
+        return get().mountedScripts.find((m) => m.id === scriptId) ?? null;
       }
     },
     unmountScript: async (id) => {
@@ -343,11 +396,14 @@ export const useAppStore = create<AppState>((set, get) => {
       if (get().scripts.some((s) => s.id === id)) await get().saveScript(id, { inputs });
       if (get().mountedScripts.some((m) => m.id === id)) await get().mountScript(id, { inputs, persist: false });
     },
-    rerunMountedScripts: async () => {
+    rerunMountedScripts: async (options) => {
       const pane = getActivePane(get()); if (!pane || pane.bars.length === 0) return;
-      for (const t of get().mountedScripts.filter((m) => m.id !== "backtest-overlay")) {
+      const silent = Boolean(options?.silent);
+      const targets = get().mountedScripts.filter((m) => m.id !== "backtest-overlay" && (!silent || m.visible));
+      for (const t of targets) {
         const saved = t.scriptId ? get().scripts.find((s) => s.id === t.scriptId) : null;
-        if (saved) await get().mountScript(saved.id, { code: saved.code, name: saved.name, inputs: t.inputs, persist: false }).catch(() => undefined);
+        const code = saved?.code ?? "", name = saved?.name ?? t.name;
+        if (code.trim()) await get().mountScript(t.id, { code, name, inputs: t.inputs, persist: false, silent }).catch(() => undefined);
       }
     },
     importPineFromUrl: async (url) => {
@@ -516,6 +572,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     loadPaneData: async (paneId, refresh = false) => {
       const pane = get().panes.find((p) => p.id === paneId); if (!pane) return;
+      if (get().activePaneId === paneId) clearLivePineSchedule();
       const { symbol, interval, sessionMode } = pane, layoutId = get().layoutId;
       paneAbortMap.get(paneId)?.abort();
       const ac = new AbortController(); paneAbortMap.set(paneId, ac);
@@ -555,16 +612,26 @@ export const useAppStore = create<AppState>((set, get) => {
     },
     loadAllPanesData: async (refresh = false) => { await Promise.all(get().panes.map((p) => get().loadPaneData(p.id, refresh))); },
 
-    upsertLiveBar: (symbol, interval, bar) => set((s) => ({
-      panes: s.panes.map((p) => {
-        if (p.symbol !== symbol || p.interval !== interval || (s.replay.active && s.replay.paneId === p.id)) return p;
-        if (p.sessionMode === "rth" && p.marketType === "us_equity" && bar.session !== "regular") return p;
-        const prev = p.bars; if (prev.length === 0) return { ...p, bars: [bar] };
-        const last = prev[prev.length - 1];
-        if (last.ts === bar.ts) { const next = prev.slice(); next[next.length - 1] = bar; return { ...p, bars: next }; }
-        return bar.ts > last.ts ? { ...p, bars: [...prev, bar] } : p;
-      }),
-    })),
+    upsertLiveBar: (symbol, interval, bar) => {
+      const sym = symbol.trim().toUpperCase(), before = get(), active = getActivePane(before);
+      let shouldRerun = false, isNewBar = false;
+      if (active && active.symbol === sym && active.interval === interval && !(before.replay.active && before.replay.paneId === active.id) && !(active.sessionMode === "rth" && active.marketType === "us_equity" && bar.session !== "regular")) {
+        const last = active.bars[active.bars.length - 1];
+        if (!last || bar.ts > last.ts) { shouldRerun = true; isNewBar = true; }
+        else if (bar.ts === last.ts && (bar.open !== last.open || bar.high !== last.high || bar.low !== last.low || bar.close !== last.close || bar.volume !== last.volume || bar.session !== last.session)) shouldRerun = true;
+      }
+      set((s) => ({
+        panes: s.panes.map((p) => {
+          if (p.symbol !== sym || p.interval !== interval || (s.replay.active && s.replay.paneId === p.id)) return p;
+          if (p.sessionMode === "rth" && p.marketType === "us_equity" && bar.session !== "regular") return p;
+          const prev = p.bars; if (prev.length === 0) return { ...p, bars: [bar] };
+          const last = prev[prev.length - 1];
+          if (last.ts === bar.ts) { const next = prev.slice(); next[next.length - 1] = bar; return { ...p, bars: next }; }
+          return bar.ts > last.ts ? { ...p, bars: [...prev, bar] } : p;
+        }),
+      }));
+      if (shouldRerun) scheduleLivePineRerun(isNewBar);
+    },
     setStreamStatus: (patch) => set((s) => ({ streamStatus: { ...s.streamStatus, ...patch } })),
     upsertQuote: (quote) => {
       const now = Date.now();
