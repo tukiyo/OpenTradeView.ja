@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 from urllib.parse import urljoin, urlparse
@@ -10,24 +11,40 @@ import httpx
 from fastapi import HTTPException
 
 _CLIENT: httpx.AsyncClient | None = None
+_CLIENT_LOOP: asyncio.AbstractEventLoop | None = None
 
 
 def get_http_client() -> httpx.AsyncClient:
-    global _CLIENT
-    if _CLIENT is None or _CLIENT.is_closed:
+    global _CLIENT, _CLIENT_LOOP
+    try:
+        cur_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        cur_loop = None
+    if _CLIENT is None or _CLIENT.is_closed or _CLIENT_LOOP is not cur_loop or (_CLIENT_LOOP is not None and _CLIENT_LOOP.is_closed()):
         _CLIENT = httpx.AsyncClient(
             timeout=15.0,
             follow_redirects=False,
             limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
         )
+        _CLIENT_LOOP = cur_loop
     return _CLIENT
 
 
 async def close_http_client() -> None:
-    global _CLIENT
-    if _CLIENT is not None and not _CLIENT.is_closed:
-        await _CLIENT.aclose()
+    global _CLIENT, _CLIENT_LOOP
+    client, loop = _CLIENT, _CLIENT_LOOP
     _CLIENT = None
+    _CLIENT_LOOP = None
+    if client is not None and not client.is_closed:
+        try:
+            cur_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            cur_loop = None
+        if loop is None or (loop is cur_loop and not loop.is_closed()):
+            try:
+                await client.aclose()
+            except RuntimeError:
+                pass
 
 
 _SSRF_NETS = (

@@ -10,6 +10,7 @@ from typing import Any, Literal
 import pandas as pd
 import yfinance as yf
 
+from app.config import settings
 from app.core.cache import TTLCache
 from app.core.defaults import load_defaults
 from app.core.http_safe import get_http_client
@@ -20,7 +21,12 @@ from app.models import (
     MarketEventModel, NewsItemModel, QuoteModel, SearchResultModel,
 )
 from app.providers.base import MarketDataProvider
-from app.sessions import classify_bar_session, detect_market_type, get_current_market_status
+from app.providers.overnight import (
+    OVERNIGHT_FETCH_SPECS,
+    fetch_symbol_overnight_bars,
+    merge_bars_with_overnight,
+)
+from app.sessions import classify_bar_session, detect_market_type, get_current_market_status, is_us_equity_symbol
 
 
 def aggregate_bars_4h(symbol: str, hourly_bars: list[BarModel]) -> list[BarModel]:
@@ -62,8 +68,13 @@ def _parse_news_items(raw_news: list[dict[str, Any]]) -> list[NewsItemModel]:
 class YahooProvider(MarketDataProvider):
     """基于 yfinance 与 Yahoo Search REST API 的免费数据适配器。"""
 
-    def __init__(self, max_concurrency: int = 4) -> None:
+    def __init__(self, max_concurrency: int = 4, enable_overnight_backfill: bool | None = None) -> None:
         self._sem = asyncio.Semaphore(max_concurrency)
+        self.enable_overnight_backfill = (
+            settings.openview_enable_overnight_backfill
+            if enable_overnight_backfill is None
+            else enable_overnight_backfill
+        )
         self._summary_cache: TTLCache[str, dict[str, Any]] = TTLCache(maxsize=256, default_ttl=600)
         self._search_cache: TTLCache[str, list[SearchResultModel]] = TTLCache(maxsize=256, default_ttl=300)
         self._events_cache: TTLCache[str, list[MarketEventModel]] = TTLCache(maxsize=256, default_ttl=1800)
@@ -90,7 +101,31 @@ class YahooProvider(MarketDataProvider):
             by_ts[ts_sec] = BarModel(ts=ts_sec, open=o, high=h, low=l, close=c, volume=v, session=session, trade_date=trade_date)
         return [by_ts[ts] for ts in sorted(by_ts)]
 
-    async def fetch_bars(self, symbol: str, interval: str, period: str | None = None) -> list[BarModel]:
+    async def _merge_overnight(
+        self,
+        sym: str,
+        interval: str,
+        bars: list[BarModel],
+        *,
+        deep: bool = False,
+        align_offset: int = 0,
+    ) -> list[BarModel]:
+        if not self.enable_overnight_backfill or interval not in OVERNIGHT_FETCH_SPECS or not is_us_equity_symbol(sym):
+            return bars
+        try:
+            overnight_bars = await fetch_symbol_overnight_bars(sym, interval, deep=deep, align_offset=align_offset)
+            return merge_bars_with_overnight(bars, overnight_bars)
+        except Exception:
+            return bars
+
+    async def fetch_bars(
+        self,
+        symbol: str,
+        interval: str,
+        period: str | None = None,
+        *,
+        _deep_overnight: bool = False,
+    ) -> list[BarModel]:
         sym = symbol.strip().upper()
         spec = RESAMPLE_SPEC.get(interval)
         fetch_iv = spec[0] if spec else interval
@@ -99,7 +134,9 @@ class YahooProvider(MarketDataProvider):
             raw_bars = await asyncio.to_thread(
                 lambda: self._df_to_bars(sym, yf.Ticker(sym).history(period=fetch_period, interval=fetch_iv, prepost=True, auto_adjust=fetch_iv in ("1d", "1wk", "1mo"), actions=False), fetch_iv)
             )
-        return aggregate_bars(sym, raw_bars, spec[1], interval) if spec else raw_bars
+        result = aggregate_bars(sym, raw_bars, spec[1], interval) if spec else raw_bars
+        offset = 1800 if spec and spec[1] >= 7200 and any(b.ts % 3600 == 1800 for b in raw_bars[:6]) else 0
+        return await self._merge_overnight(sym, interval, result, deep=_deep_overnight, align_offset=offset)
 
     async def fetch_bars_deep_history(self, symbol: str, interval: str) -> list[BarModel]:
         sym = symbol.strip().upper()
@@ -117,9 +154,10 @@ class YahooProvider(MarketDataProvider):
                         break
                 await asyncio.sleep(0.15)
             merged = [by_ts[ts] for ts in sorted(by_ts)]
-            return aggregate_bars(sym, merged, 180, "3m") if interval == "3m" else merged
+            res = aggregate_bars(sym, merged, 180, "3m") if interval == "3m" else merged
+            return await self._merge_overnight(sym, interval, res, deep=True)
         deep_period = "60d" if interval in ("2m", "5m", "10m", "15m", "30m") else "730d" if interval in ("1h", "2h", "4h", "6h", "12h") else "10y" if interval == "1d" else "max"
-        return await self.fetch_bars(sym, interval, period=deep_period)
+        return await self.fetch_bars(sym, interval, period=deep_period, _deep_overnight=True)
 
     async def fetch_quote(self, symbol: str) -> QuoteModel:
         sym = symbol.strip().upper()

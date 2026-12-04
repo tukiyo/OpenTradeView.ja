@@ -47,6 +47,7 @@ def create_app(
         bar_store=bar_store,
         interval_sec=settings.openview_archive_interval_sec,
         db_path=effective_db_path,
+        enable_overnight_backfill=settings.openview_enable_overnight_backfill and isinstance(effective_provider, YahooProvider),
     )
     streamer = QuoteStreamer(
         provider=effective_provider,

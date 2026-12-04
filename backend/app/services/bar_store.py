@@ -72,8 +72,7 @@ class BarStoreService:
         self._invalidate_symbol_pages(sym, interval)
         return len(rows)
 
-    def save_live_bars_batch(self, entries: list[tuple[str, str, BarModel]]) -> int:
-        """批量增量持久化实时合成 K 线，保留既有 open 与区间极值且不覆写 bar_sync_meta。"""
+    def _upsert_bars_batch(self, entries: list[tuple[str, str, BarModel]], on_conflict_sql: str) -> int:
         if not entries:
             return 0
         now_ts = int(time.time())
@@ -88,15 +87,34 @@ class BarStoreService:
         with get_db(self.db_path, write=True) as conn:
             conn.executemany(
                 "INSERT INTO bars (symbol, interval, ts, open, high, low, close, volume, session, trade_date, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(symbol, interval, ts) DO UPDATE SET "
-                "high = MAX(bars.high, excluded.high), low = MIN(bars.low, excluded.low), "
-                "close = excluded.close, volume = MAX(bars.volume, excluded.volume), updated_at = excluded.updated_at",
+                f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) {on_conflict_sql}",
                 rows,
             )
         for sym, iv in {(s, iv) for s, iv, _ in dedup.values()}:
             self._invalidate_symbol_pages(sym, iv)
         return len(rows)
+
+    def save_live_bars_batch(self, entries: list[tuple[str, str, BarModel]]) -> int:
+        """批量增量持久化实时合成 K 线，保留既有 open 与区间极值且不覆写 bar_sync_meta。"""
+        return self._upsert_bars_batch(
+            entries,
+            on_conflict_sql=(
+                "ON CONFLICT(symbol, interval, ts) DO UPDATE SET "
+                "high = MAX(bars.high, excluded.high), low = MIN(bars.low, excluded.low), "
+                "close = excluded.close, volume = MAX(bars.volume, excluded.volume), updated_at = excluded.updated_at"
+            ),
+        )
+
+    def save_overnight_bars_batch(self, entries: list[tuple[str, str, BarModel]]) -> int:
+        """批量写入夜盘回补 K 线；已存在实时柱保留原 open/close 并补齐高低极值与成交量。"""
+        return self._upsert_bars_batch(
+            entries,
+            on_conflict_sql=(
+                "ON CONFLICT(symbol, interval, ts) DO UPDATE SET "
+                "high = MAX(bars.high, excluded.high), low = MIN(bars.low, excluded.low), "
+                "volume = MAX(bars.volume, excluded.volume), session = excluded.session, updated_at = excluded.updated_at"
+            ),
+        )
 
     def _set_backfilled(self, symbol: str, interval: str) -> None:
         key = (symbol, interval)

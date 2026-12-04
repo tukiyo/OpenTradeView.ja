@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     openview_bar_sync_interval_sec: int = 45
     openview_alert_interval_sec: int = 5
     openview_enable_background_tasks: bool = True
+    openview_enable_overnight_backfill: bool = True
     openview_cors_origins: str = "*"
     feishu_webhook_url: str = ""
     feishu_webhook_secret: str = ""
