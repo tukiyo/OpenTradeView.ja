@@ -1,9 +1,9 @@
-# OpenView 实证性能与代码重构基准报告
+# OpenTradeView 实证性能与代码重构基准报告
 
 本报告记录了 `refactor/top-engineer-overhaul` 分支上改造前（Before）与改造后（After）在同机环境下的实测对比数据，所有 After 数据均采自终态代码提交前最后一次完整校验与同机基准脚本输出。
 
-- 后端基准脚本：[scripts/bench_openview.py](file:///Users/sparker/code/local/openview/scripts/bench_openview.py)
-- 前端基准脚本：[frontend/scripts/bench_frontend.mjs](file:///Users/sparker/code/local/openview/frontend/scripts/bench_frontend.mjs)
+- 后端基准脚本：[scripts/bench_openview.py](../scripts/bench_openview.py)
+- 前端基准脚本：[frontend/scripts/bench_frontend.mjs](../frontend/scripts/bench_frontend.mjs)
 
 ---
 
@@ -57,6 +57,6 @@
 
 | 验证命令 | 覆盖范围 | 最终结果 |
 |---|---|---|
-| `cd backend && .venv/bin/pytest -v` | 后端全部单元/集成/安全/并发测试（含新增 [test_security_and_edge_cases.py](file:///Users/sparker/code/local/openview/backend/tests/test_security_and_edge_cases.py)） | **43 passed (0 failed)** |
-| `cd frontend && npx tsc -b && npm run test -- --run` | 前端严格 TypeScript 编译 + 12 个测试文件（含新增 [overhaulRegression.test.ts](file:///Users/sparker/code/local/openview/frontend/src/utils/__tests__/overhaulRegression.test.ts)） | **12 test files / 41 passed (0 failed)** |
+| `cd backend && .venv/bin/pytest -v` | 后端全部单元/集成/安全/并发测试（含新增 [test_security_and_edge_cases.py](../backend/tests/test_security_and_edge_cases.py)） | **43 passed (0 failed)** |
+| `cd frontend && npx tsc -b && npm run test -- --run` | 前端严格 TypeScript 编译 + 12 个测试文件（含新增 [overhaulRegression.test.ts](../frontend/src/utils/__tests__/overhaulRegression.test.ts)） | **12 test files / 41 passed (0 failed)** |
 | `cd frontend && npm run build` | Vite 生产级 Code-Splitting + Worker ES 模块打包校验 | **构建通过（0 error）** |

@@ -75,7 +75,7 @@ export function AlertCenterPanel() {
   const handleTestFeishu = async () => {
     setFeedback(null);
     try {
-      const r = await api.testFeishu({ webhook_url: feishuUrl.trim(), secret: feishuSecret.trim(), message: `来自 OpenView (${symbol}) 的飞书 Webhook 签名卡片测试通知` });
+      const r = await api.testFeishu({ webhook_url: feishuUrl.trim(), secret: feishuSecret.trim(), message: `来自 OpenTradeView (${symbol}) 的飞书 Webhook 签名卡片测试通知` });
       setFeedback(r.ok ? "飞书测试卡片发送成功" : `飞书发送失败：${r.detail}`);
     } catch (e) { setFeedback(e instanceof Error ? e.message : "飞书测试请求失败"); }
   };

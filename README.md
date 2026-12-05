@@ -1,20 +1,82 @@
-# OpenView — 本地全功能 TradingView 复刻终端
+# OpenTradeView
 
-OpenView 是一款部署在本地 / 局域网服务器上的 TradingView 复刻终端，接入 **Yahoo Finance 免费行情与基本面数据**，已完成 M1–M5 全阶段核心功能：
+<p align="center">
+  <strong>Self-hosted, full-featured TradingView alternative for US equities (23×5 overnight), futures, FX &amp; OKX crypto spot/perpetual swaps.</strong>
+</p>
 
-- **M1 核心引擎与看盘**：美股 23/5 全天候交易时段（夜盘/盘前/盘中/盘后 + 维护窗口过滤）与时段着色、期货/贵金属/外汇/加密货币、`lightweight-charts` v5 多 Pane（MA/EMA/BOLL/VWAP/VOL/MACD/RSI/KDJ/ATR + 5 种 K 线形态）、SQLite WAL 本地缓存与后台归档、WebSocket 实时报价推送、可选访问密码门禁。
-- **M2 专业画线与多图联动**：17 种画线工具（趋势线/射线/平行通道/斐波那契/江恩箱/FRVP 筹码分布/锚定 VWAP/艾略特波浪/XABCD 谐波/多空头寸测算/文字标注/标尺）、强弱磁吸与对象树、1–8 图分屏及十字光标/标的/周期/可视范围同步与布局持久化。
-- **M3 K 线回放与财报事件**：Bar Replay 逐根/倍速历史回放与模拟盘下单（含 SL/TP 与胜率/盈亏比/最大回撤统计，严格零未来泄露）、主图底部 E/D/S 事件徽章、右侧财务三表 SVG 图表（年报/季报切换）、分析师评级与关联新闻流。
-- **M4 双引擎脚本与回测实验室**：前端集成 `LuxAlgo/PineTS` 浏览器端运行 Pine Script v5/v6 指标与策略；后端集成 `Backtesting.py` 受控沙箱执行 Python 策略（佣金/滑点建模），双引擎均可将指标线与买卖点直接叠加至主图并展示净值曲线。
-- **M5 24/7 告警引擎与飞书推送**：支持价格/涨跌幅、水平线与趋势线线性插值突破、RSI/MA/MACD 指标条件监控；触发后实时推送浏览器 Toast 弹窗 + Web Audio 双音提醒 + 触发日志中心 + 飞书 Webhook HMAC-SHA256 签名卡片。
+<p align="center">
+  English | <a href="./README_ZH.md">简体中文</a>
+</p>
 
-详细需求设计、数据库 Schema 与 API 契约见 [docs/SPEC.md](./docs/SPEC.md)。
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <img src="https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white" alt="Python 3.12+" />
+  <img src="https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/lightweight--charts-v5-2962FF" alt="lightweight-charts v5" />
+  <img src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" alt="Docker Compose" />
+</p>
 
 ---
 
-## 本地开发启动
+**OpenTradeView** is a self-hosted market charting, scripting, backtesting, and alerting terminal engineered for personal quant workflows and multi-asset monitoring — with **zero paid market-data API keys** required.
 
-### 1. 启动后端（Python 3.12 + FastAPI）
+> **Compatibility Note**: The GitHub repository and UI branding use **OpenTradeView**, while backend environment variable prefixes (`OPENVIEW_*`), container names (`openview-backend`, `openview-web`), and SQLite database defaults (`openview.db`) are intentionally preserved for seamless upgrades of existing deployments.
+
+---
+
+## Key Features
+
+### 1. Multi-Market Real-Time Data & 23×5 Overnight Coverage
+- **US Equities & ETFs (23×5 Session Model)**: Powered by Yahoo Finance REST/WebSocket with full `America/New_York` DST-aware session classification and optional chart background shading — Overnight (`21:00–04:00 ET`), Pre-Market (`04:00–09:30 ET`), Regular (`09:30–16:00 ET`), Post-Market (`16:00–20:00 ET`), and daily maintenance gap filtering (`20:00–21:00 ET`).
+- **Overnight Historical Gap Backfill**: Automatically complements and heals overnight US equity bars via TradingView Blue Ocean ATS (`BOATS:<SYMBOL>`) 1m WebSocket feeds and Robinhood `24_5` overnight REST history.
+- **Futures, Commodities & FX**: Continuous tracking for indices, metals, energy, and currencies (e.g., `ES=F`, `NQ=F`, `GC=F`, `SI=F`, `CL=F`, `EURUSD=X`).
+- **OKX Crypto Spot & Perpetual Swaps**: Native **OKX v5 Public REST & WebSocket** integration supporting spot pairs (`BTC-USDT`, `ETH-USDT`, legacy `BTC-USD` alias mapping) and perpetual swaps (`BTC-USDT-SWAP`, `ETH-USDT-SWAP`, `SOL-USDT-SWAP`, etc.) with a dedicated right-panel summary card displaying **funding rate, next settlement countdown, mark price, open interest (USD), and 24h turnover**.
+
+### 2. Supercharts Engine & Built-in Technicals
+- **lightweight-charts v5 Multi-Pane Workspace**: Main price pane plus stacked oscillator/volume sub-panes with O(1) incremental tick updates.
+- **Chart Styles & Scales**: Candles, Hollow Candles, Heikin Ashi, Line, and Area; Logarithmic, Percentage, and Inverted scales; live bar countdown timer.
+- **15 Timeframes + Custom Resampling**: `1m`, `2m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `2h`, `4h`, `6h`, `12h`, `1d`, `1wk`, `1mo` with customizable favorite bar pinning.
+- **9 Built-in Indicators & Reusable Templates**: `MA`, `EMA`, `BOLL`, `VWAP`, `VOL`, `MACD`, `RSI`, `KDJ`, and `ATR` — save, apply, and delete indicator templates (`indicator_templates` persisted in SQLite).
+- **Overlay & Export**: Multi-symbol price comparison (`+`), fullscreen viewing, and high-DPI PNG chart snapshot download/clipboard copy.
+
+### 3. Professional Drawing Suite & Multi-Chart Sync
+- **Full Left Drawing Toolbar**: Trend lines, rays, extended lines, parallel channels, rectangles/circles/triangles, brush/highlighter/callouts, Pitchfork, Head & Shoulders, 15 Fibonacci & Gann tools, Fixed Range Volume Profile (FRVP), Anchored VWAP, Elliott Wave, XABCD harmonic patterns, Long/Short position R:R tools, price/date measurement rulers, and magnet snap.
+- **Workspace Productivity**: Drawing object tree, visibility/lock toggles, continuous drawing mode, Undo/Redo stack, `1 / 2H / 2V / 3 / 4 / 6 / 8` split-screen grid layouts, cross-pane symbol/interval/crosshair/time-range synchronization, and persistent workspace layouts.
+
+### 4. Dual-Engine Scripting & Strategy Backtesting
+- **Client-Side Pine Script v5/v6 (`LuxAlgo/PineTS`)**: Runs inside a dedicated ES Web Worker so the UI stays responsive. Supports local `.pine` upload/drag-drop, GitHub URL import, multi-script mounting, automatic `input.*` parameter forms, `request.security` multi-timeframe injection, silent live auto-recalculation on incoming ticks without viewport flicker, and rendering of `plot`, `plotshape`, `bgcolor`, `fill`, `hline`, `line`, `label`, `box`, and HUD `table` overlays.
+- **Server-Side Python Sandbox (`Backtesting.py`)**: Executes custom Python strategies inside a `spawn`-isolated worker with AST restrictions and read-only `pandas`/`numpy` proxies, commission/slippage modeling, equity curve rendering, and trade markers overlaid on the chart.
+
+### 5. Bar Replay, Paper Trading & Market Intelligence
+- **Zero-Lookahead Bar Replay**: Cut to any historical bar, step bar-by-bar or replay at configurable speeds, and place simulated replay orders with full PnL/win-rate/max-drawdown analytics.
+- **Real-Time Paper Trading**: Live simulated account supporting market & limit orders, Stop-Loss / Take-Profit management, and chart-linked position/order lines.
+- **Right Sidebar Panels & Treemap**: Collapsible icon rail with Watchlist (drag-to-reorder, custom groups, color flags, sort by %/change), Data Window, Alerts Drawer, News Stream, Earnings/Dividends/Splits (`E/D/S`) badges & calendar, Financial Statements & Analyst Ratings, Market Screener, Symbol Notes, and a **Market Heatmap (Treemap)** across S&P/Nasdaq core pools, your watchlist, and custom presets.
+
+### 6. 24/7 Alerts, Mobile Web & Local Persistence
+- **24/7 Background Alert Engine**: Evaluates price thresholds, trendline cross interpolation, and `RSI`/`MA`/`MACD` indicator conditions; delivers browser toast popups, Web Audio sound chimes, persistent alert logs, and **Feishu (Lark) custom bot Webhook cards** signed with HMAC-SHA256.
+- **Responsive Mobile Web (`<1024px`)**: Dual-row top header, bottom 5-tab navigation sheets, and Pointer Events touch drawing support.
+- **Persistence & Security**: SQLite WAL connection pool with background archive & history pagination; SSRF protection on remote URL imports; optional `OPENVIEW_ACCESS_PASSWORD` login gate.
+
+---
+
+## Quick Start
+
+### Option 1: Docker Compose (Recommended)
+
+```bash
+git clone https://github.com/wangw0922/OpenTradeView.git
+cd OpenTradeView
+cp .env.example .env
+# Optional: edit .env to set OPENVIEW_ACCESS_PASSWORD or FEISHU_WEBHOOK_URL
+docker compose up -d --build
+```
+
+Once running, open **`http://localhost:8088`** in your browser. Market bars, watchlists, drawings, layouts, Pine scripts, paper orders, and alerts are persisted in `./data/openview.db`.
+
+### Option 2: Local Development
+
+**1. Backend (Python 3.12+ & FastAPI)**
 
 ```bash
 cd backend
@@ -23,7 +85,7 @@ uv pip install -e ".[dev]"
 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8088 --reload
 ```
 
-### 2. 启动前端（React + Vite + lightweight-charts v5）
+**2. Frontend (React 19 + Vite + TypeScript)**
 
 ```bash
 cd frontend
@@ -31,30 +93,55 @@ npm install
 npm run dev
 ```
 
-打开浏览器访问 `http://localhost:5173`（Vite 已自动代理 `/api` 与 `/ws` 到 `:8088`）。
+Open **`http://localhost:5173`** (Vite proxies `/api` and `/ws` requests to `:8088`).
 
 ---
 
-## Docker Compose 一键部署（适用 PVE VM 102）
+## Environment Variables
 
-默认对外暴露 **`8088`** 端口（避开 VM 102 已占用的 `3000` 和 `8001` 端口），SQLite 数据挂载于 `./data`。
+Configure these in `.env` (see [`.env.example`](./.env.example)):
 
-```bash
-cp .env.example .env
-# 若需在公网/反代场景启用密码保护，在 .env 中设置 OPENVIEW_ACCESS_PASSWORD=你的密码
-docker compose up -d --build
-```
-
-部署完成后访问：`http://192.168.100.130:8088`
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `OPENVIEW_PORT` | `8088` | External HTTP port exposed by the web container |
+| `OPENVIEW_ACCESS_PASSWORD` | `""` | Optional password gate; leave empty for open LAN/local access |
+| `OPENVIEW_DB_PATH` | `/app/data/openview.db` | SQLite database file path inside the backend container |
+| `OPENVIEW_ARCHIVE_INTERVAL_SEC` | `300` | Background watchlist bar archiving & pruning interval (seconds) |
+| `OPENVIEW_STREAM_INTERVAL_SEC` | `5` | Quote broadcast polling fallback interval (seconds) |
+| `OPENVIEW_BAR_SYNC_INTERVAL_SEC` | `45` | Active chart bar sync cadence (seconds) |
+| `OPENVIEW_ALERT_INTERVAL_SEC` | `5` | 24/7 alert evaluation cadence (seconds) |
+| `OPENVIEW_ENABLE_YAHOO_WS` | `true` | Enable Yahoo Finance live WebSocket quote stream |
+| `OPENVIEW_ENABLE_OKX_WS` | `true` | Enable OKX v5 public WebSocket ticker stream for crypto spot/swaps |
+| `OPENVIEW_ENABLE_OVERNIGHT_BACKFILL` | `true` | Enable US overnight history backfill (`BOATS` WS + Robinhood `24_5`) |
+| `OPENVIEW_ENABLE_BACKGROUND_TASKS` | `true` | Master switch for background archiver, streamer, and alert loops |
+| `OPENVIEW_CORS_ORIGINS` | `*` | Allowed CORS origins (`*` defaults to localhost/LAN origins) |
+| `FEISHU_WEBHOOK_URL` | `""` | Optional Feishu (Lark) custom bot Webhook URL for alerts |
+| `FEISHU_WEBHOOK_SECRET` | `""` | Optional HMAC-SHA256 signing secret for Feishu alerts |
 
 ---
 
-## 运行测试
+## Architecture & Documentation
+
+- [Architecture v2 Overview](./docs/ARCHITECTURE_V2.md)
+- [Benchmark & Overhaul Report](./docs/BENCHMARK_REPORT.md)
+- [Full Product & API Specification](./docs/SPEC.md)
+
+---
+
+## Running Tests
 
 ```bash
-# 后端单元测试
+# Backend unit & integration tests (pytest)
 cd backend && .venv/bin/pytest -v
 
-# 前端单元测试与生产构建
-cd frontend && npm run test -- --run && npm run build
+# Frontend type check, unit tests (vitest), and production build
+cd frontend && npx tsc -b && npm run test -- --run && npm run build
 ```
+
+---
+
+## Disclaimer & License
+
+Market quotes, overnight feeds, fundamentals, and backtest/paper-trading outputs are provided strictly for research, education, and personal market analysis. They do **not** constitute financial or investment advice.
+
+Released under the [MIT License](./LICENSE).
