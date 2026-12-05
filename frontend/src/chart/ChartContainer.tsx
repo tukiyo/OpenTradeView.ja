@@ -1,22 +1,28 @@
 import {
-  AreaSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, LineType, PriceScaleMode,
-  createChart, createSeriesMarkers, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi,
-  type MouseEventParams, type SeriesMarker, type SeriesType, type Time,
+  AreaSeries, BarSeries, BaselineSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries,
+  LineStyle, LineType, PriceScaleMode, createChart, createSeriesMarkers, type IChartApi, type IPriceLine,
+  type ISeriesApi, type ISeriesMarkersPluginApi, type MouseEventParams, type SeriesMarker, type SeriesType, type Time,
 } from "lightweight-charts";
-import { Eye, EyeOff, RotateCcw, Settings, Upload, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Eye, EyeOff, RotateCcw, Settings, Upload, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { PineTableOverlay } from "../components/PineTableOverlay";
 import { useAppStore } from "../store/useAppStore";
-import type { Bar, DrawingPoint, DrawingTool, PersistableDrawingTool } from "../types/market";
+import type { Bar, ChartStyle, DrawingPoint, DrawingTool, PersistableDrawingTool } from "../types/market";
+import { toKagiPoints, toLineBreakBars, toPointFigureColumns, toRangeBars, toRenkoBars } from "../utils/chartTransforms";
 import { DRAWING_TOOL_LABELS, getRequiredPoints, snapToBar } from "../utils/drawingMath";
+import { computeIndicatorOutputs } from "../utils/extendedIndicators";
 import { IncrementalIndicatorSession, calcATR, calcBollinger, calcEMA, calcKDJ, calcMACD, calcRSI, calcSMA, calcVWAP, toHeikinAshi, type PointValue, type TailIndicatorSnapshot } from "../utils/indicators";
 import { sliceReplayBars } from "../utils/replayEngine";
 import { computeBarCountdown, formatAxisTickMark, formatBarVolume, formatPrice, formatUnixTime, isVolumeUnavailable } from "../utils/time";
+import { ChartStylePrimitive } from "./ChartStylePrimitive";
 import { chartSyncBus } from "./chartSyncBus";
 import { DrawingPrimitive } from "./DrawingPrimitive";
 import { PineDrawingPrimitive } from "./PineDrawingPrimitive";
 import { SessionHighlightPrimitive } from "./SessionHighlightPrimitive";
+
+const INCREMENTAL_STYLES = new Set<ChartStyle>(["candles", "hollow", "bars", "line", "line_markers", "step_line", "area", "baseline", "columns", "high_low"]);
+const CORE_INDICATOR_KINDS = new Set(["MA", "EMA", "BOLL", "VWAP", "VOL", "MACD", "RSI", "KDJ", "ATR"]);
 
 const SESSION_BADGE_MAP: Record<string, string> = { overnight: "夜盘", pre: "盘前", regular: "盘中", post: "盘后", maintenance: "维护", closed: "休市", "24x7": "7×24", futures: "期货连续" };
 const MA_COLORS = ["#f59e0b", "#38bdf8", "#a855f7", "#ec4899"];
@@ -54,7 +60,8 @@ export function ChartContainer({ paneId }: { paneId: string }) {
   const containerRef = useRef<HTMLDivElement | null>(null), chartRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null), markersPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const extraSeriesRef = useRef<Array<ISeriesApi<SeriesType, Time>>>([]);
-  const sessionPrimRef = useRef(new SessionHighlightPrimitive()), drawingPrimRef = useRef(new DrawingPrimitive()), pinePrimRef = useRef(new PineDrawingPrimitive());
+  const sessionPrimRef = useRef(new SessionHighlightPrimitive()), stylePrimRef = useRef(new ChartStylePrimitive());
+  const drawingPrimRef = useRef(new DrawingPrimitive()), pinePrimRef = useRef(new PineDrawingPrimitive());
   const draftPointsRef = useRef<DrawingPoint[]>([]), measurePointsRef = useRef<DrawingPoint[]>([]), activePointersRef = useRef<Set<number>>(new Set());
   const draggingRef = useRef<{ id: string; pointerId: number; anchorIndex: number | null; startPoint: DrawingPoint; origPoints: DrawingPoint[] } | null>(null);
   const freehandRef = useRef<{ pointerId: number; tool: "brush" | "highlighter"; points: DrawingPoint[]; lastX: number; lastY: number } | null>(null);
@@ -71,7 +78,7 @@ export function ChartContainer({ paneId }: { paneId: string }) {
     allDrawingsLocked, allDrawingsVisible, visibilityLayers, selectedDrawingId, showEventMarkers, eventsBySymbol, replay, mountedScripts,
     chartSettings, compareSymbols, paperSnapshot, screenshotRequest, removeCompareSymbol, placePaperOrder, closePaperPosition, showToast,
     toggleMountedScriptVisible, unmountScript, setEditingInputsScriptId, importPineFromFile, setActivePane, setActiveTool, setSelectedDrawingId,
-    addDrawing, updateDrawing, enterReplayAtIndex, exitReplay, loadOlderPaneBars,
+    addDrawing, updateDrawing, enterReplayAtIndex, exitReplay, loadOlderPaneBars, toggleIndicator, removeIndicator, setIndicatorModalOpen,
   } = useAppStore(useShallow((s) => ({
     activePaneId: s.activePaneId, splitMode: s.splitMode, syncOptions: s.syncOptions, timezone: s.timezone, theme: s.theme, colorScheme: s.colorScheme,
     showSessionHighlight: s.showSessionHighlight, activeTool: s.activeTool, magnetMode: s.magnetMode, stayInDrawingMode: s.stayInDrawingMode,
@@ -82,10 +89,12 @@ export function ChartContainer({ paneId }: { paneId: string }) {
     unmountScript: s.unmountScript, setEditingInputsScriptId: s.setEditingInputsScriptId, importPineFromFile: s.importPineFromFile, setActivePane: s.setActivePane,
     setActiveTool: s.setActiveTool, setSelectedDrawingId: s.setSelectedDrawingId, addDrawing: s.addDrawing, updateDrawing: s.updateDrawing,
     enterReplayAtIndex: s.enterReplayAtIndex, exitReplay: s.exitReplay, loadOlderPaneBars: s.loadOlderPaneBars,
+    toggleIndicator: s.toggleIndicator, removeIndicator: s.removeIndicator, setIndicatorModalOpen: s.setIndicatorModalOpen,
   })));
 
   const [hoverBar, setHoverBar] = useState<Bar | null>(null), [draftCount, setDraftCount] = useState(0), [fileDropActive, setFileDropActive] = useState(false);
   const [isBoxZoomed, setIsBoxZoomed] = useState(false), [quickQty, setQuickQty] = useState("10"), [countdownText, setCountdownText] = useState<string | null>(null);
+  const [legendCollapsed, setLegendCollapsed] = useState(false);
 
   const isPaneActive = activePaneId === paneId;
   const { symbol, interval, bars: rawBars, barsLoading, loadingOlderBars, hasMoreHistory, barsError, chartStyle, indicators, drawings } = pane;
@@ -94,7 +103,16 @@ export function ChartContainer({ paneId }: { paneId: string }) {
   const upColor = chartSettings.customUpColor || (colorScheme === "intl" ? "#26a69a" : "#ef5350");
   const downColor = chartSettings.customDownColor || (colorScheme === "intl" ? "#ef5350" : "#26a69a");
   const barMap = useMemo(() => new Map(bars.map((b) => [b.ts, b])), [bars]);
-  const displayBars = useMemo(() => (chartStyle === "heikin_ashi" ? toHeikinAshi(bars) : bars), [bars, chartStyle]);
+  const pfColumns = useMemo(() => (chartStyle === "point_figure" ? toPointFigureColumns(bars) : []), [bars, chartStyle]);
+  const kagiPoints = useMemo(() => (chartStyle === "kagi" ? toKagiPoints(bars) : []), [bars, chartStyle]);
+  const displayBars = useMemo(() => {
+    if (chartStyle === "heikin_ashi") return toHeikinAshi(bars);
+    if (chartStyle === "renko") return toRenkoBars(bars);
+    if (chartStyle === "line_break") return toLineBreakBars(bars);
+    if (chartStyle === "range_bars") return toRangeBars(bars);
+    if (chartStyle === "point_figure") return pfColumns;
+    return bars;
+  }, [bars, chartStyle, pfColumns]);
   const barColorMap = useMemo(() => {
     const m = new Map<number, string>();
     if (isPaneActive && visibilityLayers.scriptsAndPositions) for (const sc of mountedScripts) if (sc.visible) for (const bc of sc.barcolors) m.set(bc.time, bc.color);
@@ -221,11 +239,18 @@ export function ChartContainer({ paneId }: { paneId: string }) {
     const pineRevKey = buildPineRevKey(mountedScripts);
     const prevCount = lastBarCountRef.current, prevLastTs = lastBarTsRef.current, lastBar = bars[bars.length - 1] ?? null, lastDisplay = displayBars[displayBars.length - 1] ?? null;
 
-    if (mainSeriesRef.current && indSessionRef.current && seriesStructKeyRef.current === structKey && chartStyle !== "heikin_ashi" && lastBar && lastDisplay && prevCount > 0 && prevLastTs !== null && (bars.length === prevCount || bars.length === prevCount + 1) && lastBar.ts >= prevLastTs) {
+    if (mainSeriesRef.current && indSessionRef.current && seriesStructKeyRef.current === structKey && INCREMENTAL_STYLES.has(chartStyle) && lastBar && lastDisplay && prevCount > 0 && prevLastTs !== null && (bars.length === prevCount || bars.length === prevCount + 1) && lastBar.ts >= prevLastTs) {
       try {
         const ms = mainSeriesRef.current;
-        if (chartStyle === "line" || chartStyle === "area") (ms as ISeriesApi<"Line" | "Area", Time>).update({ time: lastDisplay.ts as Time, value: lastDisplay.close });
-        else {
+        if (chartStyle === "line" || chartStyle === "line_markers" || chartStyle === "step_line" || chartStyle === "area" || chartStyle === "baseline") {
+          (ms as ISeriesApi<"Line" | "Area" | "Baseline", Time>).update({ time: lastDisplay.ts as Time, value: lastDisplay.close });
+        } else if (chartStyle === "columns") {
+          (ms as ISeriesApi<"Histogram", Time>).update({ time: lastDisplay.ts as Time, value: lastDisplay.close, color: lastDisplay.close >= lastDisplay.open ? upColor : downColor });
+        } else if (chartStyle === "bars") {
+          (ms as ISeriesApi<"Bar", Time>).update({ time: lastDisplay.ts as Time, open: lastDisplay.open, high: lastDisplay.high, low: lastDisplay.low, close: lastDisplay.close });
+        } else if (chartStyle === "high_low") {
+          (ms as ISeriesApi<"Candlestick", Time>).update({ time: lastDisplay.ts as Time, open: lastDisplay.low, high: lastDisplay.high, low: lastDisplay.low, close: lastDisplay.high });
+        } else {
           const ov = barColorMap.get(lastDisplay.ts), isHollow = chartStyle === "hollow";
           (ms as ISeriesApi<"Candlestick", Time>).update({ time: lastDisplay.ts as Time, open: lastDisplay.open, high: lastDisplay.high, low: lastDisplay.low, close: lastDisplay.close, ...(ov ? { color: isHollow ? "transparent" : ov, borderColor: ov, wickColor: ov } : {}) });
         }
@@ -257,23 +282,63 @@ export function ChartContainer({ paneId }: { paneId: string }) {
       paperPriceLinesRef.current = [];
       try { markersPluginRef.current?.detach(); } catch { /* ignore */ }
       markersPluginRef.current = null;
-      try { mainSeriesRef.current.detachPrimitive(sessionPrimRef.current); mainSeriesRef.current.detachPrimitive(drawingPrimRef.current); mainSeriesRef.current.detachPrimitive(pinePrimRef.current); chart.removeSeries(mainSeriesRef.current); } catch { /* ignore */ }
+      try { mainSeriesRef.current.detachPrimitive(sessionPrimRef.current); mainSeriesRef.current.detachPrimitive(stylePrimRef.current); mainSeriesRef.current.detachPrimitive(drawingPrimRef.current); mainSeriesRef.current.detachPrimitive(pinePrimRef.current); chart.removeSeries(mainSeriesRef.current); } catch { /* ignore */ }
       mainSeriesRef.current = null;
     }
 
     let mainSeries: ISeriesApi<SeriesType, Time>;
-    if (chartStyle === "line" || chartStyle === "area") {
-      mainSeries = chartStyle === "line" ? chart.addSeries(LineSeries, { color: "#2962ff", lineWidth: 2 }, 0) : chart.addSeries(AreaSeries, { lineColor: "#2962ff", topColor: "rgba(41,98,255,0.35)", bottomColor: "rgba(41,98,255,0.02)", lineWidth: 2 }, 0);
+    if (chartStyle === "bars") {
+      mainSeries = chart.addSeries(BarSeries, { upColor, downColor }, 0);
+      mainSeries.setData(displayBars.map((b) => ({ time: b.ts as Time, open: b.open, high: b.high, low: b.low, close: b.close })));
+    } else if (chartStyle === "line" || chartStyle === "line_markers" || chartStyle === "step_line" || chartStyle === "hlc_area" || chartStyle === "kagi") {
+      mainSeries = chart.addSeries(LineSeries, {
+        color: chartStyle === "hlc_area" ? "#94a3b8" : "#2962ff",
+        lineWidth: 2,
+        lineType: chartStyle === "step_line" || chartStyle === "kagi" ? LineType.WithSteps : LineType.Simple,
+        pointMarkersVisible: chartStyle === "line_markers",
+        pointMarkersRadius: 3,
+      }, 0);
+      if (chartStyle === "kagi") {
+        mainSeries.setData(kagiPoints.map((pt) => ({ time: pt.time as Time, value: pt.value, color: pt.yang ? upColor : downColor })));
+      } else {
+        mainSeries.setData(displayBars.map((b) => ({ time: b.ts as Time, value: b.close })));
+      }
+    } else if (chartStyle === "area") {
+      mainSeries = chart.addSeries(AreaSeries, { lineColor: "#2962ff", topColor: "rgba(41,98,255,0.35)", bottomColor: "rgba(41,98,255,0.02)", lineWidth: 2 }, 0);
       mainSeries.setData(displayBars.map((b) => ({ time: b.ts as Time, value: b.close })));
+    } else if (chartStyle === "baseline") {
+      const basePrice = displayBars.length ? displayBars[Math.floor(displayBars.length / 2)].close : 0;
+      mainSeries = chart.addSeries(BaselineSeries, { baseValue: { type: "price", price: basePrice }, topLineColor: upColor, bottomLineColor: downColor, lineWidth: 2 }, 0);
+      mainSeries.setData(displayBars.map((b) => ({ time: b.ts as Time, value: b.close })));
+    } else if (chartStyle === "columns") {
+      mainSeries = chart.addSeries(HistogramSeries, { priceLineVisible: false }, 0);
+      mainSeries.setData(displayBars.map((b) => ({ time: b.ts as Time, value: b.close, color: b.close >= b.open ? upColor : downColor })));
+    } else if (chartStyle === "high_low") {
+      mainSeries = chart.addSeries(CandlestickSeries, { upColor: "#38bdf866", downColor: "#38bdf866", borderUpColor: "#38bdf8", borderDownColor: "#38bdf8", wickVisible: false }, 0);
+      mainSeries.setData(displayBars.map((b) => ({ time: b.ts as Time, open: b.low, high: b.high, low: b.low, close: b.high })));
+    } else if (chartStyle === "point_figure") {
+      mainSeries = chart.addSeries(CandlestickSeries, { upColor: "transparent", downColor: "transparent", borderVisible: false, wickVisible: false }, 0);
+      mainSeries.setData(displayBars.map((b) => ({ time: b.ts as Time, open: b.open, high: b.high, low: b.low, close: b.close })));
+    } else if (chartStyle === "volume_candles") {
+      const avgV = displayBars.length ? displayBars.slice(-50).reduce((a, b) => a + Math.max(0, b.volume), 0) / Math.min(50, displayBars.length) : 1;
+      mainSeries = chart.addSeries(CandlestickSeries, { upColor, downColor, borderUpColor: upColor, borderDownColor: downColor, wickUpColor: upColor, wickDownColor: downColor }, 0);
+      mainSeries.setData(displayBars.map((b) => {
+        const strong = b.volume >= Math.max(1, avgV * 1.15);
+        const baseC = b.close >= b.open ? upColor : downColor;
+        const c = strong ? baseC : `${baseC}55`;
+        return { time: b.ts as Time, open: b.open, high: b.high, low: b.low, close: b.close, color: c, borderColor: baseC, wickColor: baseC };
+      }));
     } else {
       const isHollow = chartStyle === "hollow";
       mainSeries = chart.addSeries(CandlestickSeries, { upColor: isHollow ? "transparent" : upColor, downColor, borderUpColor: upColor, borderDownColor: downColor, wickUpColor: upColor, wickDownColor: downColor }, 0);
       mainSeries.setData(displayBars.map((b) => { const ov = barColorMap.get(b.ts); return { time: b.ts as Time, open: b.open, high: b.high, low: b.low, close: b.close, ...(ov ? { color: isHollow ? "transparent" : ov, borderColor: ov, wickColor: ov } : {}) }; }));
     }
 
-    mainSeries.attachPrimitive(sessionPrimRef.current); mainSeries.attachPrimitive(drawingPrimRef.current); mainSeries.attachPrimitive(pinePrimRef.current);
+    mainSeries.attachPrimitive(sessionPrimRef.current); mainSeries.attachPrimitive(stylePrimRef.current); mainSeries.attachPrimitive(drawingPrimRef.current); mainSeries.attachPrimitive(pinePrimRef.current);
     markersPluginRef.current = createSeriesMarkers(mainSeries, []); mainSeriesRef.current = mainSeries; chartSyncBus.updateSeries(paneId, mainSeries);
-    sessionPrimRef.current.setData(bars, showSessionHighlight); syncDrawingPrim();
+    sessionPrimRef.current.setData(bars, showSessionHighlight);
+    stylePrimRef.current.setData({ style: chartStyle, bars, pfColumns, upColor, downColor });
+    syncDrawingPrim();
 
     const added: Array<ISeriesApi<SeriesType, Time>> = [], updaters: Array<(snap: TailIndicatorSnapshot, lastBar: Bar) => void> = [];
     const pineEntries: Array<{ scriptId: string; plotIdx: number; style: string; series: ISeriesApi<SeriesType, Time> }> = [];
@@ -292,6 +357,17 @@ export function ChartContainer({ paneId }: { paneId: string }) {
       } else if (ind.kind === "VWAP") {
         const s = addLine(0, "#eab308", calcVWAP(bars), 2);
         updaters.push((snap) => { const pt = snap.vwap[ind.id]; if (pt) s.update({ time: pt.time as Time, value: pt.value }); });
+      } else if (!CORE_INDICATOR_KINDS.has(ind.kind)) {
+        for (const out of computeIndicatorOutputs(ind, bars, upColor, downColor)) {
+          if (!out.data.length) continue;
+          const s = chart.addSeries(LineSeries, {
+            color: out.color, lineWidth: (out.lineWidth ?? 1) as 1 | 2, priceLineVisible: false,
+            lineType: out.style === "stepline" ? LineType.WithSteps : LineType.Simple,
+            lineVisible: out.style !== "dots", pointMarkersVisible: out.style === "dots", pointMarkersRadius: 2,
+          }, 0);
+          s.setData(out.data.map((pt) => ({ time: pt.time as Time, value: pt.value, ...(pt.color ? { color: pt.color } : {}) })));
+          added.push(s);
+        }
       }
     }
 
@@ -314,6 +390,15 @@ export function ChartContainer({ paneId }: { paneId: string }) {
         updaters.push((snap) => { const k = snap.kdj[ind.id]; if (k) { sk.update({ time: k.k.time as Time, value: k.k.value }); sd.update({ time: k.d.time as Time, value: k.d.value }); sj.update({ time: k.j.time as Time, value: k.j.value }); } });
       } else if (ind.kind === "ATR") {
         const s = addLine(pi, "#f97316", calcATR(bars, ind.params.period ?? 14), 2); updaters.push((snap) => { const pt = snap.atr[ind.id]; if (pt) s.update({ time: pt.time as Time, value: pt.value }); });
+      } else if (!CORE_INDICATOR_KINDS.has(ind.kind)) {
+        for (const out of computeIndicatorOutputs(ind, bars, upColor, downColor)) {
+          if (!out.data.length) continue;
+          const s = out.style === "histogram"
+            ? chart.addSeries(HistogramSeries, { color: out.color, priceLineVisible: false }, pi)
+            : chart.addSeries(LineSeries, { color: out.color, lineWidth: (out.lineWidth ?? 1) as 1 | 2, priceLineVisible: false }, pi);
+          s.setData(out.data.map((pt) => ({ time: pt.time as Time, value: pt.value, ...(pt.color ? { color: pt.color } : {}) })));
+          added.push(s);
+        }
       }
       chart.panes()[pi]?.setHeight(subHeight);
     }
@@ -378,7 +463,7 @@ export function ChartContainer({ paneId }: { paneId: string }) {
     for (const ord of paperSnapshot.orders) if (ord.symbol === symbol && ord.status === "pending" && ord.limit_price) addPL(ord.limit_price, "#f59e0b", 1, LineStyle.Dotted, `限价${ord.side === "buy" ? "买" : "卖"} ${ord.qty}`);
   }, [isPaneActive, symbol, paperSnapshot, liveQuote, bars, visibilityLayers.scriptsAndPositions, chartStyle, displayBars]);
 
-  useEffect(() => { sessionPrimRef.current.setData(bars, showSessionHighlight); }, [bars, showSessionHighlight]);
+  useEffect(() => { sessionPrimRef.current.setData(bars, showSessionHighlight); stylePrimRef.current.setData({ style: chartStyle, bars, pfColumns, upColor, downColor }); }, [bars, showSessionHighlight, chartStyle, pfColumns, upColor, downColor]);
   useEffect(() => { pinePrimRef.current.setState(bars, isPaneActive && visibilityLayers.scriptsAndPositions ? mountedScripts : []); }, [bars, isPaneActive, mountedScripts, visibilityLayers.scriptsAndPositions]);
   useEffect(() => { syncDrawingPrim(); }, [drawings, bars, selectedDrawingId, allDrawingsVisible, activeTool]);
 
@@ -540,6 +625,28 @@ export function ChartContainer({ paneId }: { paneId: string }) {
   const tone = !hoverBar || hoverBar.close >= hoverBar.open ? "text-[#26a69a]" : "text-[#ef5350]";
   const markPrice = liveQuote?.price ?? bars[bars.length - 1]?.close ?? null, requiredPts = getRequiredPoints(activeTool);
 
+  const legendSeriesCache = useMemo(() => {
+    const out = new Map<string, Array<{ color: string; map: Map<number, number> }>>();
+    if (!isPaneActive || legendCollapsed || !bars.length) return out;
+    const toMap = (pts: PointValue[]) => new Map(pts.map((pt) => [pt.time, pt.value]));
+    for (const ind of indicators) {
+      if (!ind.visible) continue;
+      if (ind.kind === "MA") out.set(ind.id, Object.values(ind.params).map((p, i) => ({ color: MA_COLORS[i % MA_COLORS.length], map: toMap(calcSMA(bars, p)) })));
+      else if (ind.kind === "EMA") out.set(ind.id, Object.values(ind.params).map((p, i) => ({ color: EMA_COLORS[i % EMA_COLORS.length], map: toMap(calcEMA(bars, p)) })));
+      else if (ind.kind === "BOLL") { const b = calcBollinger(bars, ind.params.period ?? 20, ind.params.mult ?? 2); out.set(ind.id, [{ color: "#06b6d4", map: toMap(b.upper) }, { color: "#f59e0b", map: toMap(b.middle) }, { color: "#06b6d4", map: toMap(b.lower) }]); }
+      else if (ind.kind === "VWAP") out.set(ind.id, [{ color: "#eab308", map: toMap(calcVWAP(bars)) }]);
+      else if (ind.kind === "MACD") { const m = calcMACD(bars, ind.params.fast ?? 12, ind.params.slow ?? 26, ind.params.signal ?? 9); out.set(ind.id, [{ color: "#38bdf8", map: toMap(m.dif) }, { color: "#f59e0b", map: toMap(m.dea) }, { color: "#26a69a", map: toMap(m.hist) }]); }
+      else if (ind.kind === "RSI") out.set(ind.id, [{ color: "#a855f7", map: toMap(calcRSI(bars, ind.params.period ?? 14)) }]);
+      else if (ind.kind === "KDJ") { const k = calcKDJ(bars, ind.params.n ?? 9, ind.params.m1 ?? 3, ind.params.m2 ?? 3); out.set(ind.id, [{ color: "#facc15", map: toMap(k.k) }, { color: "#38bdf8", map: toMap(k.d) }, { color: "#ec4899", map: toMap(k.j) }]); }
+      else if (ind.kind === "ATR") out.set(ind.id, [{ color: "#f97316", map: toMap(calcATR(bars, ind.params.period ?? 14)) }]);
+      else if (ind.kind !== "VOL") out.set(ind.id, computeIndicatorOutputs(ind, bars, upColor, downColor).slice(0, 4).map((o) => ({ color: o.color, map: toMap(o.data) })));
+    }
+    return out;
+  }, [isPaneActive, legendCollapsed, bars, indicators, upColor, downColor]);
+
+  const targetBar = hoverBar ?? bars[bars.length - 1] ?? null;
+  const totalLegendCount = compareSymbols.length + indicators.length + mountedScripts.length;
+
   return (
     <div
       className={`relative w-full h-full overflow-hidden bg-[var(--tv-bg)] ${activeTool === "brush" || activeTool === "highlighter" || activeTool === "zoom_box" ? "touch-none" : ""} ${splitMode !== "1" && isPaneActive ? "ring-1 ring-inset ring-[var(--tv-accent)]" : ""}`}
@@ -576,7 +683,7 @@ export function ChartContainer({ paneId }: { paneId: string }) {
               )}
             </div>
           )}
-          {compareSymbols.length > 0 && (
+          {!legendCollapsed && compareSymbols.length > 0 && (
             <div className="pointer-events-auto flex flex-wrap items-center gap-1">
               {compareSymbols.map((cmp) => (
                 <div key={cmp.symbol} className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--tv-bg)]/88 border border-[var(--tv-border)] text-[11px]">
@@ -586,16 +693,56 @@ export function ChartContainer({ paneId }: { paneId: string }) {
               ))}
             </div>
           )}
-          {mountedScripts.map((sc) => (
-            <div key={sc.id} className="pointer-events-auto flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--tv-bg)]/85 border border-[var(--tv-border)]/80 backdrop-blur-[2px] text-[11px] shadow-sm max-w-full">
-              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${sc.error ? "bg-[#ef5350]" : sc.running ? "bg-[#f59e0b] animate-pulse" : sc.visible ? "bg-[#26a69a]" : "bg-slate-500"}`} />
-              <span className={`truncate max-w-[160px] sm:max-w-[240px] ${sc.visible ? "text-[var(--tv-text)]" : "text-[var(--tv-text-muted)] line-through"}`}>{sc.shortTitle || sc.name}</span>
-              {sc.error && <span className="text-[10px] text-[#ef5350] truncate max-w-[140px]">报错</span>}
-              {sc.inputMetas.length > 0 && <button type="button" onClick={() => setEditingInputsScriptId(sc.id)} title="脚本参数设置" aria-label={`设置 ${sc.name} 参数`} className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"><Settings className="w-3 h-3" /></button>}
-              <button type="button" onClick={() => toggleMountedScriptVisible(sc.id)} title={sc.visible ? "隐藏叠加" : "显示叠加"} aria-label={`${sc.visible ? "隐藏" : "显示"} ${sc.name}`} className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer">{sc.visible ? <Eye className="w-3 h-3 text-[#26a69a]" /> : <EyeOff className="w-3 h-3" />}</button>
-              <button type="button" onClick={() => void unmountScript(sc.id)} title="从图表移除" aria-label={`移除 ${sc.name}`} className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer"><X className="w-3 h-3" /></button>
-            </div>
-          ))}
+          {!legendCollapsed && indicators.map((ind) => {
+            const paramStr = Object.values(ind.params).join(" ");
+            const cachedCols = legendSeriesCache.get(ind.id) ?? [];
+            return (
+              <div key={ind.id} className="pointer-events-auto flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--tv-bg)]/82 border border-[var(--tv-border)]/75 backdrop-blur-[2px] text-[11px] shadow-sm max-w-full">
+                <span className={`truncate max-w-[140px] sm:max-w-[200px] ${ind.visible ? "text-[var(--tv-text)]" : "text-[var(--tv-text-muted)] line-through"}`}>{ind.name}</span>
+                {paramStr && <span className="hidden sm:inline font-mono text-[10px] text-[var(--tv-text-muted)]">{paramStr}</span>}
+                {ind.visible && targetBar && ind.kind === "VOL" && (
+                  <span className="hidden sm:inline font-mono text-[10px]" style={{ color: targetBar.close >= targetBar.open ? upColor : downColor }}>{formatBarVolume(targetBar)}</span>
+                )}
+                {ind.visible && targetBar && cachedCols.map((col, idx) => {
+                  const v = col.map.get(targetBar.ts);
+                  if (v === undefined || !Number.isFinite(v)) return null;
+                  return <span key={idx} className="hidden sm:inline font-mono text-[10px]" style={{ color: col.color }}>{formatPrice(v)}</span>;
+                })}
+                <button type="button" onClick={() => setIndicatorModalOpen(true)} title="参数与指标管理" aria-label={`设置 ${ind.name}`} className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"><Settings className="w-3 h-3" /></button>
+                <button type="button" onClick={() => toggleIndicator(ind.id)} title={ind.visible ? "隐藏指标" : "显示指标"} aria-label={`${ind.visible ? "隐藏" : "显示"} ${ind.name}`} className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer">{ind.visible ? <Eye className="w-3 h-3 text-[#26a69a]" /> : <EyeOff className="w-3 h-3" />}</button>
+                <button type="button" onClick={() => removeIndicator(ind.id)} title="移除指标" aria-label={`移除 ${ind.name}`} className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer"><X className="w-3 h-3" /></button>
+              </div>
+            );
+          })}
+          {!legendCollapsed && mountedScripts.map((sc) => {
+            const visiblePlots = sc.visible && targetBar ? sc.plots.filter((pt) => pt.display !== "none").slice(0, 4) : [];
+            return (
+              <div key={sc.id} className="pointer-events-auto flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--tv-bg)]/85 border border-[var(--tv-border)]/80 backdrop-blur-[2px] text-[11px] shadow-sm max-w-full">
+                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${sc.error ? "bg-[#ef5350]" : sc.running ? "bg-[#f59e0b] animate-pulse" : sc.visible ? "bg-[#26a69a]" : "bg-slate-500"}`} />
+                <span className={`truncate max-w-[160px] sm:max-w-[240px] ${sc.visible ? "text-[var(--tv-text)]" : "text-[var(--tv-text-muted)] line-through"}`}>{sc.shortTitle || sc.name}</span>
+                {visiblePlots.map((pt, idx) => {
+                  const hit = targetBar ? pt.data.find((d) => d.time === targetBar.ts) : undefined;
+                  if (!hit || hit.value === null || !Number.isFinite(hit.value)) return null;
+                  return <span key={idx} className="hidden md:inline font-mono text-[10px]" style={{ color: pt.color || "#38bdf8" }}>{formatPrice(hit.value)}</span>;
+                })}
+                {sc.error && <span className="text-[10px] text-[#ef5350] truncate max-w-[140px]">报错</span>}
+                {sc.inputMetas.length > 0 && <button type="button" onClick={() => setEditingInputsScriptId(sc.id)} title="脚本参数设置" aria-label={`设置 ${sc.name} 参数`} className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"><Settings className="w-3 h-3" /></button>}
+                <button type="button" onClick={() => toggleMountedScriptVisible(sc.id)} title={sc.visible ? "隐藏叠加" : "显示叠加"} aria-label={`${sc.visible ? "隐藏" : "显示"} ${sc.name}`} className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer">{sc.visible ? <Eye className="w-3 h-3 text-[#26a69a]" /> : <EyeOff className="w-3 h-3" />}</button>
+                <button type="button" onClick={() => void unmountScript(sc.id)} title="从图表移除" aria-label={`移除 ${sc.name}`} className="p-0.5 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer"><X className="w-3 h-3" /></button>
+              </div>
+            );
+          })}
+          {totalLegendCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setLegendCollapsed((c) => !c)}
+              aria-label={legendCollapsed ? "展开指标图例" : "折叠指标图例"}
+              title={legendCollapsed ? `展开指标图例 (${totalLegendCount})` : "折叠指标图例"}
+              className="pointer-events-auto flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--tv-bg)]/85 border border-[var(--tv-border)]/80 text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] hover:border-[var(--tv-accent)] text-[10px] shadow-sm cursor-pointer"
+            >
+              {legendCollapsed ? <><ChevronDown className="w-3.5 h-3.5" /><span>{totalLegendCount}</span></> : <ChevronUp className="w-3.5 h-3.5" />}
+            </button>
+          )}
         </div>
       )}
 

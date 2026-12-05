@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useActivePane, useAppStore } from "../store/useAppStore";
+import { computeIndicatorOutputs } from "../utils/extendedIndicators";
 import { calcATR, calcBollinger, calcEMA, calcKDJ, calcMACD, calcRSI, calcSMA, calcVWAP, toHeikinAshi } from "../utils/indicators";
 import { formatBarVolume, formatPrice, formatUnixTime } from "../utils/time";
 
@@ -53,6 +54,11 @@ export function DataWindowPanel() {
       } else if (ind.kind === "ATR") {
         const v = findAtTs(calcATR(sourceBars, ind.params.period || 14), ts);
         rows.push({ label: `ATR(${ind.params.period || 14})`, value: v === null ? "--" : v.toFixed(3), color: "#06b6d4" });
+      } else {
+        for (const out of computeIndicatorOutputs(ind, sourceBars)) {
+          const v = findAtTs(out.data, ts);
+          rows.push({ label: out.label, value: v === null ? "--" : formatPrice(v), color: out.color });
+        }
       }
     }
     return rows;

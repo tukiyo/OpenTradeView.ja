@@ -94,9 +94,9 @@ describe("drawingMath algorithms", () => {
     expect(meas.durationLabel).toBe("15分钟");
   });
 
-  it("M7: supports all 50 drawing labels, Fib time/spiral, ABCD ratios and InfoLine metrics", () => {
+  it("M7: supports all 65 drawing labels, Fib time/spiral, ABCD ratios and InfoLine metrics", () => {
     const tools = Object.keys(DRAWING_TOOL_LABELS) as DrawingTool[];
-    expect(tools.length).toBe(50);
+    expect(tools.length).toBe(65);
     for (const tool of tools) {
       expect(DRAWING_TOOL_LABELS[tool].length).toBeGreaterThan(0);
       if (tool !== "crosshair") {

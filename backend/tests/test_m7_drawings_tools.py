@@ -67,6 +67,21 @@ M7_NEW_TOOLS = [
     "date_price_range",
     "head_shoulders",
     "abcd_pattern",
+    "cypher_pattern",
+    "triangle_pattern",
+    "three_drives",
+    "elliott_correction",
+    "elliott_triangle",
+    "elliott_double_combo",
+    "elliott_triple_combo",
+    "cyclic_lines",
+    "time_cycles",
+    "sine_line",
+    "forecast",
+    "bars_pattern",
+    "ghost_feed",
+    "projection",
+    "anchored_vp",
 ]
 
 

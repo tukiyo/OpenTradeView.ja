@@ -15,9 +15,14 @@ const TOOL_SPECS: Record<DrawingTool, [string, number]> = {
   text_note: ["文字标注", 1], price_label: ["价格标签", 1], callout: ["气泡标注", 2],
   long_position: ["多头头寸", 1], short_position: ["空头头寸", 1],
   price_range: ["价格范围", 2], date_range: ["日期范围", 2], date_price_range: ["日期和价格范围", 2],
-  frvp: ["固定范围成交量分布", 2], anchored_vwap: ["锚定 VWAP", 1],
-  elliott_wave: ["艾略特波浪 (0-5)", 6], harmonic_xabcd: ["谐波形态 (XABCD)", 5],
-  head_shoulders: ["头肩形态", 7], abcd_pattern: ["ABCD 形态", 4],
+  frvp: ["固定范围成交量分布图", 2], anchored_vwap: ["锚定VWAP", 1], anchored_vp: ["锚定成交量分布图", 1],
+  forecast: ["仓位预测", 2], bars_pattern: ["K线形态", 2], ghost_feed: ["模拟K线", 2], projection: ["扇形", 3],
+  elliott_wave: ["艾略特脉冲波 (1·2·3·4·5)", 6], elliott_correction: ["艾略特修正浪 (A·B·C)", 4],
+  elliott_triangle: ["艾略特三角波 (A·B·C·D·E)", 6], elliott_double_combo: ["艾略特双重组合浪 (W·X·Y)", 4],
+  elliott_triple_combo: ["艾略特三重组合浪 (W·X·Y·X·Z)", 6],
+  harmonic_xabcd: ["XABCD形态", 5], cypher_pattern: ["赛福形态", 5], head_shoulders: ["头肩形态", 7],
+  abcd_pattern: ["ABCD形态", 4], triangle_pattern: ["三角形态", 4], three_drives: ["三驱形态", 7],
+  cyclic_lines: ["循环线", 2], time_cycles: ["时间循环", 2], sine_line: ["正弦线", 2],
 };
 
 export const DRAWING_TOOL_LABELS = Object.fromEntries(
@@ -170,4 +175,37 @@ export function computeAbcdRatios(a: DrawingPoint, b: DrawingPoint, c: DrawingPo
 export interface InfoLineMetrics extends MeasureMetrics { angleDeg: number; }
 export function computeInfoLineMetrics(bars: Bar[], p1: DrawingPoint, p2: DrawingPoint, dxPx = 100, dyPx = 0): InfoLineMetrics {
   return { ...computeMeasureMetrics(bars, p1, p2), angleDeg: dxPx === 0 && dyPx === 0 ? 0 : (-Math.atan2(dyPx, Math.abs(dxPx) < 1 ? 1 : dxPx) * 180) / Math.PI };
+}
+
+export interface CypherRatios { abXa: number; xcXa: number; cdXc: number; }
+export function computeCypherRatios(points: DrawingPoint[]): CypherRatios | null {
+  if (points.length < 5) return null;
+  const [x, a, b, c, d] = points;
+  const xa = Math.abs(a.price - x.price), ab = Math.abs(b.price - a.price), xc = Math.abs(c.price - x.price), cd = Math.abs(d.price - c.price);
+  return { abXa: xa > 0 ? ab / xa : 0, xcXa: xa > 0 ? xc / xa : 0, cdXc: xc > 0 ? cd / xc : 0 };
+}
+
+export interface GhostBarItem { ts: number; open: number; high: number; low: number; close: number; }
+export function generateGhostBars(bars: Bar[], p1: DrawingPoint, p2: DrawingPoint): GhostBarItem[] {
+  const tStart = Math.min(p1.time, p2.time), tEnd = Math.max(p1.time, p2.time);
+  const startPrice = p1.time <= p2.time ? p1.price : p2.price, endPrice = p1.time <= p2.time ? p2.price : p1.price;
+  const stepSec = bars.length >= 2 ? Math.max(60, bars[bars.length - 1].ts - bars[bars.length - 2].ts) : 300;
+  const count = Math.max(8, Math.min(28, Math.round(Math.max(stepSec, tEnd - tStart) / stepSec)));
+  const recent = bars.slice(-20);
+  const avgRange = recent.length > 0
+    ? recent.reduce((acc, b) => acc + Math.max(0, b.high - b.low), 0) / recent.length
+    : Math.max(0.01, Math.abs(endPrice - startPrice) * 0.12);
+  const amp = Math.max(avgRange * 0.65, Math.abs(endPrice - startPrice) * 0.08);
+  const out: GhostBarItem[] = [];
+  let prevClose = startPrice;
+  for (let i = 0; i < count; i++) {
+    const ratio = (i + 1) / count, ts = Math.round(tStart + Math.max(stepSec, tEnd - tStart) * ratio);
+    const wave = Math.sin((i + 1) * 1.15) * amp * 0.45 + Math.cos((i + 1) * 0.55) * amp * 0.25;
+    const close = i === count - 1 ? endPrice : startPrice + (endPrice - startPrice) * ratio + wave * (1 - ratio * 0.35);
+    const bodyMax = Math.max(prevClose, close), bodyMin = Math.min(prevClose, close);
+    const wick = Math.max(avgRange * 0.28, Math.abs(close - prevClose) * 0.45);
+    out.push({ ts, open: prevClose, high: bodyMax + wick * 0.7, low: bodyMin - wick * 0.7, close });
+    prevClose = close;
+  }
+  return out;
 }

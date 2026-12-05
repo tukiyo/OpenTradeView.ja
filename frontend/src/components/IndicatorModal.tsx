@@ -1,75 +1,263 @@
-import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import {
+  Activity, BarChart2, Check, Code2, Eye, EyeOff, Plus, Search, Sparkles, Star, Trash2, TrendingUp,
+} from "lucide-react";
+import { useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useActivePane, useAppStore } from "../store/useAppStore";
+import { lsGetJson, lsSet } from "../store/storage";
 import type { IndicatorKind } from "../types/market";
+import { INDICATOR_CATALOG, type IndicatorTag } from "../utils/indicatorCatalog";
 import { ModalShell } from "./ui/Primitives";
 
-const ALL_INDICATORS: Array<{ kind: IndicatorKind; title: string; desc: string }> = [
-  { kind: "MA", title: "移动平均线 MA", desc: "主图多周期简单均线 (5/10/20/60)" },
-  { kind: "EMA", title: "指数移动平均 EMA", desc: "主图指数加权均线 (12/26/200)" },
-  { kind: "BOLL", title: "布林带 BOLL", desc: "上中下轨波动率通道 (20, 2)" },
-  { kind: "VWAP", title: "成交量加权均价 VWAP", desc: "按交易日重置的机构成本线" },
-  { kind: "VOL", title: "成交量 Volume", desc: "独立副图成交量红绿柱" },
-  { kind: "MACD", title: "MACD 指数平滑异同", desc: "DIF / DEA 与动能柱 (12,26,9)" },
-  { kind: "RSI", title: "相对强弱指标 RSI", desc: "超买超卖震荡指标 (14)" },
-  { kind: "KDJ", title: "随机指标 KDJ", desc: "K/D/J 三线随机摆动 (9,3,3)" },
-  { kind: "ATR", title: "平均真实波幅 ATR", desc: "波动率度量指标 (14)" },
+type NavSection = "scripts" | "technical" | "pattern" | "volume_fund" | "active";
+const FAV_KEY = "openview_fav_indicators_v1";
+
+const TAG_FILTERS: Array<{ id: "all" | IndicatorTag; label: string }> = [
+  { id: "all", label: "全部" },
+  { id: "indicator", label: "指标" },
+  { id: "trend", label: "趋势" },
+  { id: "oscillator", label: "震荡" },
+  { id: "volatility", label: "波动率" },
+  { id: "volume", label: "成交量" },
+  { id: "pattern", label: "形态" },
 ];
 
 export function IndicatorModal() {
   const pane = useActivePane();
-  const { indicatorModalOpen, setIndicatorModalOpen, addIndicator, toggleIndicator, updateIndicatorParams, removeIndicator } = useAppStore(
+  const {
+    indicatorModalOpen, setIndicatorModalOpen, addIndicator, toggleIndicator, updateIndicatorParams, removeIndicator,
+    scripts, mountedScripts, mountScript, unmountScript, setPineImportModalOpen, setBottomDrawer, setActiveScriptId,
+    showToast,
+  } = useAppStore(
     useShallow((s) => ({
       indicatorModalOpen: s.indicatorModalOpen, setIndicatorModalOpen: s.setIndicatorModalOpen,
       addIndicator: s.addIndicator, toggleIndicator: s.toggleIndicator,
       updateIndicatorParams: s.updateIndicatorParams, removeIndicator: s.removeIndicator,
+      scripts: s.scripts, mountedScripts: s.mountedScripts, mountScript: s.mountScript, unmountScript: s.unmountScript,
+      setPineImportModalOpen: s.setPineImportModalOpen, setBottomDrawer: s.setBottomDrawer,
+      setActiveScriptId: s.setActiveScriptId, showToast: s.showToast,
     }))
   );
-  const [mobileTab, setMobileTab] = useState<"library" | "active">("library");
+
+  const [section, setSection] = useState<NavSection>("technical");
+  const [tag, setTag] = useState<"all" | IndicatorTag>("all");
+  const [query, setQuery] = useState("");
+  const [favKinds, setFavKinds] = useState<IndicatorKind[]>(() => lsGetJson<IndicatorKind[]>(FAV_KEY, []));
+
+  const enabledKinds = useMemo(() => new Set(pane.indicators.filter((i) => i.visible).map((i) => i.kind)), [pane.indicators]);
+  const mountedScriptIds = useMemo(() => new Set(mountedScripts.map((m) => m.scriptId ?? m.id)), [mountedScripts]);
+
+  const toggleFav = (kind: IndicatorKind) => {
+    setFavKinds((prev) => {
+      const next = prev.includes(kind) ? prev.filter((k) => k !== kind) : [...prev, kind];
+      lsSet(FAV_KEY, next);
+      return next;
+    });
+  };
+
+  const filteredIndicators = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return INDICATOR_CATALOG.filter((it) => {
+      if (!q && (section === "technical" || section === "pattern" || section === "volume_fund") && it.category !== section) return false;
+      if (tag !== "all" && !it.tags.includes(tag)) return false;
+      if (!q) return true;
+      return (
+        it.enName.toLowerCase().includes(q)
+        || it.name.toLowerCase().includes(q)
+        || it.kind.toLowerCase().includes(q)
+        || it.desc.toLowerCase().includes(q)
+      );
+    }).sort((a, b) => Number(favKinds.includes(b.kind)) - Number(favKinds.includes(a.kind)));
+  }, [section, tag, query, favKinds]);
+
+  const filteredScripts = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return scripts.filter((sc) => !q || sc.name.toLowerCase().includes(q) || sc.engine.toLowerCase().includes(q));
+  }, [scripts, query]);
+
   if (!indicatorModalOpen) return null;
 
+  const navItems: Array<{ group: string; items: Array<{ id: NavSection; label: string; icon: typeof Activity; badge?: number }> }> = [
+    {
+      group: "个人",
+      items: [
+        { id: "scripts", label: "我的脚本", icon: Code2, badge: scripts.length },
+        { id: "active", label: "当前已启用", icon: TrendingUp, badge: pane.indicators.length },
+      ],
+    },
+    {
+      group: "内置",
+      items: [
+        { id: "technical", label: "技术指标", icon: Activity },
+        { id: "pattern", label: "自动形态与线", icon: Sparkles },
+        { id: "volume_fund", label: "成交量与资金流", icon: BarChart2 },
+      ],
+    },
+  ];
+
   return (
-    <ModalShell onClose={() => setIndicatorModalOpen(false)} maxWidth="max-w-2xl" title="技术指标库与参数设置">
-      <div className="flex md:hidden items-center gap-1 p-2 border-b border-[var(--tv-border)] bg-[var(--tv-bg)]/40 text-xs">
-        {([["library", "添加指标"], ["active", `已启用 (${pane.indicators.length})`]] as const).map(([id, lbl]) => (
-          <button key={id} onClick={() => setMobileTab(id)} className={`flex-1 py-1.5 rounded cursor-pointer ${mobileTab === id ? "bg-[var(--tv-accent)] text-white font-medium" : "text-[var(--tv-text-muted)]"}`}>{lbl}</button>
-        ))}
-      </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--tv-border)]">
-        <div className={`${mobileTab === "library" ? "block" : "hidden"} md:block p-3 space-y-1.5`}>
-          <div className="text-[11px] font-semibold text-[var(--tv-text-muted)] mb-2">点击添加到图表</div>
-          {ALL_INDICATORS.map((it) => (
-            <button key={it.kind} onClick={() => addIndicator(it.kind)} className="w-full text-left p-2 rounded hover:bg-[var(--tv-panel-hover)] flex items-center justify-between cursor-pointer transition">
-              <div><div className="text-xs font-medium text-[var(--tv-text)]">{it.title}</div><div className="text-[11px] text-[var(--tv-text-muted)]">{it.desc}</div></div>
-              <Plus className="w-4 h-4 text-[var(--tv-accent)] shrink-0" />
-            </button>
-          ))}
+    <ModalShell onClose={() => setIndicatorModalOpen(false)} maxWidth="max-w-4xl" title="指标、衡量标准和策略">
+      <div className="px-4 py-2.5 border-b border-[var(--tv-border)] bg-[var(--tv-bg)]/40">
+        <div className="relative">
+          <Search className="w-4 h-4 text-[var(--tv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索内置指标、自动形态或我的脚本 (例如 RSI / ALMA / Supertrend / Ichimoku)..."
+            autoFocus
+            className="w-full pl-9 pr-3 py-1.5 rounded-md bg-[var(--tv-bg)] border border-[var(--tv-border)] text-xs text-[var(--tv-text)] outline-none focus:border-[var(--tv-accent)]"
+          />
         </div>
-        <div className={`${mobileTab === "active" ? "block" : "hidden"} md:block p-3 space-y-2.5`}>
-          <div className="text-[11px] font-semibold text-[var(--tv-text-muted)]">当前图表面板指标</div>
-          {!pane.indicators.length && <div className="text-xs text-[var(--tv-text-muted)] py-8 text-center">暂未启用任何技术指标</div>}
-          {pane.indicators.map((ind) => (
-            <div key={ind.id} className="p-2.5 rounded border border-[var(--tv-border)] bg-[var(--tv-bg)]/50 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-[var(--tv-text)]">{ind.name}</span>
-                <div className="flex items-center gap-1">
-                  <button onClick={() => toggleIndicator(ind.id)} className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] cursor-pointer" title={ind.visible ? "隐藏" : "显示"}>{ind.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}</button>
-                  <button onClick={() => removeIndicator(ind.id)} className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[#ef5350] cursor-pointer" title="移除指标"><Trash2 className="w-3.5 h-3.5" /></button>
-                </div>
+      </div>
+
+      <div className="flex flex-col md:flex-row h-[62vh] min-h-[380px]">
+        <aside className="w-full md:w-48 shrink-0 border-b md:border-b-0 md:border-r border-[var(--tv-border)] p-2 space-y-3 overflow-x-auto md:overflow-y-auto flex md:block gap-2">
+          {navItems.map((grp) => (
+            <div key={grp.group} className="space-y-0.5 shrink-0">
+              <div className="hidden md:block px-2.5 py-1 text-[10px] font-semibold text-[var(--tv-text-muted)] uppercase tracking-wider">{grp.group}</div>
+              <div className="flex md:block gap-1">
+                {grp.items.map((it) => {
+                  const Icon = it.icon, active = section === it.id;
+                  return (
+                    <button
+                      key={it.id}
+                      onClick={() => setSection(it.id)}
+                      className={`w-auto md:w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-xs cursor-pointer transition whitespace-nowrap ${active ? "bg-[#2962ff24] text-[var(--tv-accent)] font-semibold" : "text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)]"}`}
+                    >
+                      <span className="flex items-center gap-2"><Icon className="w-3.5 h-3.5 shrink-0" /><span>{it.label}</span></span>
+                      {it.badge !== undefined && <span className="px-1.5 rounded-full bg-[var(--tv-bg)] text-[10px] font-mono text-[var(--tv-text-muted)]">{it.badge}</span>}
+                    </button>
+                  );
+                })}
               </div>
-              {Object.keys(ind.params).length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {Object.entries(ind.params).map(([k, v]) => (
-                    <label key={k} className="flex items-center gap-1 text-[11px] text-[var(--tv-text-muted)]">
-                      <span>{k}:</span>
-                      <input type="number" min={1} max={500} value={v} onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n) && n >= 1) updateIndicatorParams(ind.id, { [k]: n }); }} className="w-14 px-1.5 py-0.5 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] text-[var(--tv-text)] outline-none" />
-                    </label>
-                  ))}
-                </div>
-              )}
             </div>
           ))}
+        </aside>
+
+        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+          {section !== "active" && section !== "scripts" && (
+            <div className="px-4 py-2 border-b border-[var(--tv-border)]/70 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+              {TAG_FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => setTag(f.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] cursor-pointer transition whitespace-nowrap ${tag === f.id ? "bg-[var(--tv-text)] text-[var(--tv-bg)] font-semibold" : "bg-[var(--tv-bg)] text-[var(--tv-text-muted)] hover:text-[var(--tv-text)]"}`}
+                >
+                  {f.label}
+                </button>
+              ))}
+              <span className="ml-auto text-[10px] text-[var(--tv-text-muted)] shrink-0">共 {filteredIndicators.length} 项</span>
+            </div>
+          )}
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
+            {section === "active" && (
+              <>
+                {!pane.indicators.length && <div className="text-xs text-[var(--tv-text-muted)] py-12 text-center">当前图表暂未启用内置技术指标</div>}
+                {pane.indicators.map((ind) => (
+                  <div key={ind.id} className="p-2.5 rounded border border-[var(--tv-border)] bg-[var(--tv-bg)]/50 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-[var(--tv-text)]">{ind.name}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] text-[var(--tv-text-muted)]">{ind.pane === "main" ? "主图" : "副图"}</span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button onClick={() => toggleIndicator(ind.id)} className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] cursor-pointer" title={ind.visible ? "隐藏" : "显示"}>{ind.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}</button>
+                        <button onClick={() => removeIndicator(ind.id)} className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[#ef5350] cursor-pointer" title="移除指标"><Trash2 className="w-3.5 h-3.5" /></button>
+                      </div>
+                    </div>
+                    {Object.keys(ind.params).length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {Object.entries(ind.params).map(([k, v]) => (
+                          <label key={k} className="flex items-center gap-1 text-[11px] text-[var(--tv-text-muted)]">
+                            <span>{k}:</span>
+                            <input
+                              type="number"
+                              min={0.005}
+                              step="any"
+                              value={v}
+                              onChange={(e) => {
+                                const n = Number(e.target.value);
+                                if (Number.isFinite(n) && n > 0) updateIndicatorParams(ind.id, { [k]: n });
+                              }}
+                              className="w-16 px-1.5 py-0.5 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] text-[var(--tv-text)] outline-none"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </>
+            )}
+
+            {section === "scripts" && (
+              <>
+                <div className="flex items-center justify-between px-1 pb-2 border-b border-[var(--tv-border)]/60">
+                  <span className="text-[11px] text-[var(--tv-text-muted)]">已保存 Pine / Python 脚本 ({filteredScripts.length})</span>
+                  <div className="flex items-center gap-1.5">
+                    <button onClick={() => { setIndicatorModalOpen(false); setPineImportModalOpen(true); }} className="px-2 py-1 rounded border border-[var(--tv-border)] hover:bg-[var(--tv-panel-hover)] text-[11px] cursor-pointer">导入 .pine</button>
+                    <button onClick={() => { setIndicatorModalOpen(false); setBottomDrawer(true, "pine"); }} className="px-2 py-1 rounded bg-[var(--tv-accent)] text-white text-[11px] cursor-pointer">打开 Pine 编辑器</button>
+                  </div>
+                </div>
+                {!filteredScripts.length && <div className="text-xs text-[var(--tv-text-muted)] py-10 text-center">暂无匹配脚本，可点击右上角导入或新建</div>}
+                {filteredScripts.map((sc) => {
+                  const isMounted = mountedScriptIds.has(sc.id);
+                  return (
+                    <div key={sc.id} className="flex items-center justify-between px-3 py-2 rounded hover:bg-[var(--tv-panel-hover)] border border-transparent hover:border-[var(--tv-border)] transition">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-medium text-[var(--tv-text)] truncate">{sc.name}</span>
+                          <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-[var(--tv-bg)] border border-[var(--tv-border)] text-[var(--tv-text-muted)]">{sc.engine}</span>
+                        </div>
+                        {sc.source_url && <div className="text-[10px] text-[var(--tv-text-muted)] truncate max-w-md">{sc.source_url}</div>}
+                      </div>
+                      {sc.engine === "pine" ? (
+                        <button
+                          onClick={() => { if (isMounted) void unmountScript(sc.id); else void mountScript(sc.id); }}
+                          className={`px-2.5 py-1 rounded text-[11px] cursor-pointer shrink-0 ${isMounted ? "bg-[#26a69a]/20 text-[#26a69a] border border-[#26a69a]/40" : "bg-[var(--tv-accent)] text-white"}`}
+                        >
+                          {isMounted ? "已挂载 (移除)" : "挂载到主图"}
+                        </button>
+                      ) : (
+                        <button onClick={() => { setActiveScriptId(sc.id); setIndicatorModalOpen(false); setBottomDrawer(true, "backtest"); }} className="px-2.5 py-1 rounded border border-[var(--tv-border)] text-[11px] cursor-pointer">去回测</button>
+                      )}
+                    </div>
+                  );
+                })}
+              </>
+            )}
+
+            {section !== "active" && section !== "scripts" && (
+              <>
+                {!filteredIndicators.length && <div className="text-xs text-[var(--tv-text-muted)] py-10 text-center">没有找到匹配的技术指标</div>}
+                {filteredIndicators.map((it) => {
+                  const isAdded = enabledKinds.has(it.kind), isFav = favKinds.includes(it.kind);
+                  const paramSummary = Object.values(it.params).join(", ");
+                  return (
+                    <div key={it.kind} className="group flex items-center justify-between gap-2 px-3 py-2 rounded hover:bg-[var(--tv-panel-hover)] transition">
+                      <button
+                        onClick={() => { addIndicator(it.kind); showToast(`已添加到图表：${it.name}`); }}
+                        className="flex-1 min-w-0 text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-medium text-[var(--tv-text)] truncate">{it.enName}</span>
+                          <span className="text-[11px] text-[var(--tv-text-muted)] truncate">{it.name}</span>
+                          {paramSummary && <span className="text-[10px] font-mono text-[var(--tv-text-muted)]/80">({paramSummary})</span>}
+                          <span className="text-[10px] px-1 rounded bg-[var(--tv-bg)] text-[var(--tv-text-muted)]">{it.pane === "main" ? "主图" : "副图"}</span>
+                        </div>
+                        <div className="text-[11px] text-[var(--tv-text-muted)] truncate">{it.desc}</div>
+                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button onClick={() => toggleFav(it.kind)} aria-label={`收藏 ${it.name}`} title={isFav ? "取消收藏" : "置顶收藏"} className={`p-1 rounded cursor-pointer ${isFav ? "text-[#f59e0b]" : "opacity-40 group-hover:opacity-100 text-[var(--tv-text-muted)] hover:text-[#f59e0b]"}`}><Star className={`w-3.5 h-3.5 ${isFav ? "fill-current" : ""}`} /></button>
+                        <button onClick={() => { addIndicator(it.kind); showToast(`已添加到图表：${it.name}`); }} title={isAdded ? "已添加到图表" : "添加到图表"} className={`p-1 rounded cursor-pointer ${isAdded ? "text-[#26a69a] bg-[#26a69a]/15" : "text-[var(--tv-accent)] hover:bg-[#2962ff22]"}`}>{isAdded ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}</button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </ModalShell>

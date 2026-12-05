@@ -1,7 +1,8 @@
 import {
-  Activity, ArrowUpDown, BarChart2, Bell, Bookmark, Calendar, Camera, ChevronDown, CirclePlus,
-  FileCode2, Layers, LayoutGrid, Map as MapIcon, Maximize, Minimize, Moon, Redo2, RefreshCw,
-  Rewind, Save, Search, Settings, SlidersHorizontal, Star, Sun, Trash2, TrendingUp, Undo2, X,
+  Activity, AlignEndHorizontal, AreaChart, ArrowUpDown, BarChart3, Bell, Bookmark, Calendar, Camera,
+  CandlestickChart, ChevronDown, CirclePlus, FileCode2, GitCommitHorizontal, Grid3x3, Layers, LayoutGrid,
+  Map as MapIcon, Maximize, Minimize, Moon, Redo2, RefreshCw, Rewind, Save, Search, Settings, SlidersHorizontal,
+  Star, Sun, Trash2, TrendingUp, Undo2, X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -19,10 +20,53 @@ export const ALL_INTERVALS: Array<{ value: Interval; label: string; group: strin
   { value: "1d", label: "日线", group: "日周月" }, { value: "1wk", label: "周线", group: "日周月" },
   { value: "1mo", label: "月线", group: "日周月" },
 ];
-const CHART_STYLES: Array<{ value: ChartStyle; label: string }> = [
-  { value: "candles", label: "K线" }, { value: "hollow", label: "空心" },
-  { value: "heikin_ashi", label: "平均" }, { value: "line", label: "折线" }, { value: "area", label: "面积" },
+const CHART_STYLE_GROUPS: Array<Array<{ value: ChartStyle; label: string; badge?: string }>> = [
+  [
+    { value: "bars", label: "美国线" },
+    { value: "candles", label: "K线图" },
+    { value: "hollow", label: "空心K线图" },
+    { value: "volume_candles", label: "成交量蜡烛" },
+  ],
+  [
+    { value: "line", label: "线形图" },
+    { value: "line_markers", label: "带标记线" },
+    { value: "step_line", label: "阶梯线" },
+  ],
+  [
+    { value: "area", label: "面积图" },
+    { value: "hlc_area", label: "HLC区域" },
+    { value: "baseline", label: "基准线" },
+  ],
+  [
+    { value: "columns", label: "柱状图" },
+    { value: "high_low", label: "高-低" },
+  ],
+  [
+    { value: "volume_footprint", label: "成交量轨迹" },
+    { value: "tpo", label: "时间价格机会" },
+    { value: "session_vp", label: "交易时段成交量分布图" },
+  ],
+  [
+    { value: "heikin_ashi", label: "平均K线图" },
+    { value: "renko", label: "砖形图" },
+    { value: "line_break", label: "新价线" },
+    { value: "kagi", label: "卡吉图" },
+    { value: "point_figure", label: "点数图" },
+    { value: "range_bars", label: "范围图" },
+  ],
 ];
+const CHART_STYLES = CHART_STYLE_GROUPS.flat();
+
+function StyleIcon({ style }: { style: ChartStyle }) {
+  if (style === "area" || style === "hlc_area") return <AreaChart className="w-3.5 h-3.5 shrink-0" />;
+  if (style === "line" || style === "step_line") return <TrendingUp className="w-3.5 h-3.5 shrink-0" />;
+  if (style === "line_markers") return <GitCommitHorizontal className="w-3.5 h-3.5 shrink-0" />;
+  if (style === "baseline" || style === "kagi") return <Activity className="w-3.5 h-3.5 shrink-0" />;
+  if (style === "columns" || style === "high_low" || style === "bars") return <BarChart3 className="w-3.5 h-3.5 shrink-0" />;
+  if (style === "volume_footprint" || style === "tpo" || style === "session_vp") return <AlignEndHorizontal className="w-3.5 h-3.5 shrink-0" />;
+  if (style === "point_figure" || style === "renko") return <Grid3x3 className="w-3.5 h-3.5 shrink-0" />;
+  return <CandlestickChart className="w-3.5 h-3.5 shrink-0" />;
+}
 const SPLIT_PRESETS: Array<{ mode: SplitMode; label: string }> = [
   { mode: "1", label: "单图" }, { mode: "2h", label: "左右2图" }, { mode: "2v", label: "上下2图" },
   { mode: "3", label: "左1右2" }, { mode: "4", label: "4宫格" }, { mode: "6", label: "6分屏" }, { mode: "8", label: "8分屏" },
@@ -65,7 +109,7 @@ export function TopToolbar() {
     }))
   );
 
-  const [openMenu, setOpenMenu] = useState<null | "interval" | "template" | "split" | "layout" | "camera">(null);
+  const [openMenu, setOpenMenu] = useState<null | "interval" | "chartStyle" | "template" | "split" | "layout" | "camera">(null);
   const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
   const [newLayoutName, setNewLayoutName] = useState("");
   const [newTemplateName, setNewTemplateName] = useState("");
@@ -180,11 +224,30 @@ export function TopToolbar() {
           </div>
 
           <div className="h-4 w-px bg-[var(--tv-border)] mx-0.5 shrink-0" />
-          <div className="flex items-center shrink-0">
-            <BarChart2 className="w-3.5 h-3.5 text-[var(--tv-text-muted)] mr-0.5" />
-            <select value={chartStyle} onChange={(e) => setChartStyle(e.target.value as ChartStyle)} className="bg-transparent text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)] rounded px-1 py-1 outline-none cursor-pointer">
-              {CHART_STYLES.map((st) => <option key={st.value} value={st.value} className="bg-[var(--tv-panel)] text-[var(--tv-text)]">{st.label}</option>)}
-            </select>
+          <div className="relative shrink-0">
+            <button onClick={() => setOpenMenu(openMenu === "chartStyle" ? null : "chartStyle")} className="flex items-center gap-1 px-1.5 py-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] cursor-pointer whitespace-nowrap" title="选择图表样式（21种）" aria-label="图表样式">
+              <StyleIcon style={chartStyle} />
+              <span className="hidden xl:inline text-[11px]">{CHART_STYLES.find((s) => s.value === chartStyle)?.label ?? "K线图"}</span>
+              <ChevronDown className="w-3 h-3 text-[var(--tv-text-muted)]" />
+            </button>
+            {openMenu === "chartStyle" && (
+              <div className="absolute left-0 top-9 w-56 max-h-[75vh] overflow-y-auto rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-2xl py-1.5 z-50">
+                {CHART_STYLE_GROUPS.map((grp, gIdx) => (
+                  <div key={gIdx} className={gIdx > 0 ? "mt-1 pt-1 border-t border-[var(--tv-border)]/70" : ""}>
+                    {grp.map((st) => (
+                      <button
+                        key={st.value}
+                        onClick={() => { setChartStyle(st.value); setOpenMenu(null); }}
+                        className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-xs text-left cursor-pointer transition ${chartStyle === st.value ? "bg-[#2962ff26] text-[var(--tv-accent)] font-semibold" : "text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)]"}`}
+                      >
+                        <StyleIcon style={st.value} />
+                        <span className="truncate">{st.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
           <button onClick={() => setIndicatorModalOpen(true)} className="flex items-center gap-1 px-1.5 py-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text)] cursor-pointer shrink-0 whitespace-nowrap"><Activity className="w-3.5 h-3.5 text-[var(--tv-accent)]" /><span>指标</span></button>
           <div className="relative shrink-0">

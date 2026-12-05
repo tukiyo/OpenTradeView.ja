@@ -1,6 +1,12 @@
 export type Interval = "1m" | "2m" | "3m" | "5m" | "10m" | "15m" | "30m" | "1h" | "2h" | "4h" | "6h" | "12h" | "1d" | "1wk" | "1mo";
 export type SessionMode = "eth" | "rth";
-export type ChartStyle = "candles" | "hollow" | "heikin_ashi" | "line" | "area";
+export type ChartStyle =
+  | "bars" | "candles" | "hollow" | "volume_candles"
+  | "line" | "line_markers" | "step_line"
+  | "area" | "hlc_area" | "baseline"
+  | "columns" | "high_low"
+  | "volume_footprint" | "tpo" | "session_vp"
+  | "heikin_ashi" | "renko" | "line_break" | "kagi" | "point_figure" | "range_bars";
 export type TimezoneMode = "America/New_York" | "Asia/Shanghai" | "local";
 export type ThemeMode = "dark" | "light";
 export type ColorScheme = "intl" | "cn";
@@ -8,7 +14,13 @@ export type MagnetMode = "off" | "weak" | "strong";
 export type SplitMode = "1" | "2h" | "2v" | "3" | "4" | "6" | "8";
 export type SessionType = "overnight" | "pre" | "regular" | "post" | "maintenance" | "closed" | "24x7" | "futures";
 export type WatchlistFlagColor = "red" | "orange" | "green" | "blue";
-export type IndicatorKind = "MA" | "EMA" | "BOLL" | "VWAP" | "VOL" | "MACD" | "RSI" | "KDJ" | "ATR";
+export type IndicatorKind =
+  | "MA" | "EMA" | "BOLL" | "VWAP" | "VOL" | "MACD" | "RSI" | "KDJ" | "ATR"
+  | "ALMA" | "WMA" | "HMA" | "DEMA" | "TEMA" | "VWMA"
+  | "KC" | "DC" | "SUPERTREND" | "SAR" | "ICHIMOKU" | "PIVOT"
+  | "AUTO_FIB" | "AUTO_TREND" | "ZIGZAG"
+  | "VOL_24H" | "AD" | "OBV" | "CMF" | "MFI"
+  | "AROON" | "ADX" | "AO" | "CCI" | "STOCH" | "STOCH_RSI" | "WILLR" | "MOM" | "ROC" | "CHOP" | "TRIX" | "BBW" | "STDDEV";
 export type ScriptEngine = "pine" | "python";
 export type PinePlotStyle = "line" | "linebr" | "stepline" | "histogram" | "columns" | "circles" | "cross" | "area" | "hline";
 export type HeatmapWeightMode = "market_cap" | "dollar_volume" | "equal";
@@ -22,7 +34,11 @@ export type PersistableDrawingTool =
   | "gann_square" | "gann_fan" | "brush" | "highlighter" | "rectangle" | "ellipse" | "triangle"
   | "path" | "arrow_line" | "arrow_up" | "arrow_down" | "text_note" | "price_label" | "callout"
   | "long_position" | "short_position" | "price_range" | "date_range" | "date_price_range"
-  | "frvp" | "anchored_vwap" | "elliott_wave" | "harmonic_xabcd" | "head_shoulders" | "abcd_pattern";
+  | "frvp" | "anchored_vwap" | "elliott_wave" | "harmonic_xabcd" | "head_shoulders" | "abcd_pattern"
+  | "cypher_pattern" | "triangle_pattern" | "three_drives"
+  | "elliott_correction" | "elliott_triangle" | "elliott_double_combo" | "elliott_triple_combo"
+  | "cyclic_lines" | "time_cycles" | "sine_line"
+  | "forecast" | "bars_pattern" | "ghost_feed" | "projection" | "anchored_vp";
 
 export type DrawingTool = "crosshair" | "measure" | "zoom_box" | PersistableDrawingTool;
 

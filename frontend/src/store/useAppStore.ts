@@ -9,6 +9,7 @@ import type {
   PaperAccountSnapshot, PersistableDrawingTool, Quote, RightPanelTab, ScriptEngine, ScriptOverlayState, ScriptRecord, SessionMode, SplitMode,
   SymbolSummary, SyncOptions, ThemeMode, TimezoneMode, VisibilityLayers, WatchlistFlagColor, WatchlistGroup, WatchlistItem,
 } from "../types/market";
+import { INDICATOR_TEMPLATES } from "../utils/indicatorCatalog";
 import { DEFAULT_CHART_SETTINGS, DEFAULT_FAVORITE_INTERVALS, DEFAULT_FAVORITE_TOOLS, KEYS, lsGetJson, lsGetRaw, lsRemove, lsSet } from "./storage";
 
 const COMPARE_COLORS = ["#f59e0b", "#a855f7", "#06b6d4", "#ec4899", "#22c55e"];
@@ -19,17 +20,6 @@ const DEFAULT_INDICATORS: IndicatorConfig[] = [
   { id: "ma-default", kind: "MA", name: "移动平均线 MA", pane: "main", visible: true, params: { p1: 5, p2: 10, p3: 20, p4: 60 } },
   { id: "macd-default", kind: "MACD", name: "MACD", pane: "sub", visible: true, params: { fast: 12, slow: 26, signal: 9 } },
 ];
-const INDICATOR_TEMPLATES: Record<IndicatorConfig["kind"], { name: string; pane: "main" | "sub"; params: Record<string, number> }> = {
-  MA: { name: "移动平均线 MA", pane: "main", params: { p1: 5, p2: 10, p3: 20, p4: 60 } },
-  EMA: { name: "指数移动平均 EMA", pane: "main", params: { p1: 12, p2: 26, p3: 200 } },
-  BOLL: { name: "布林带 BOLL", pane: "main", params: { period: 20, mult: 2 } },
-  VWAP: { name: "成交量加权均价 VWAP", pane: "main", params: {} },
-  VOL: { name: "成交量 VOL", pane: "sub", params: {} },
-  MACD: { name: "MACD", pane: "sub", params: { fast: 12, slow: 26, signal: 9 } },
-  RSI: { name: "相对强弱指标 RSI", pane: "sub", params: { period: 14 } },
-  KDJ: { name: "随机指标 KDJ", pane: "sub", params: { n: 9, m1: 3, m2: 3 } },
-  ATR: { name: "平均真实波幅 ATR", pane: "sub", params: { period: 14 } },
-};
 
 export type DrawingCommand =
   | { kind: "add"; symbol: string; drawing: DrawingObject }

@@ -2,8 +2,13 @@ import type { IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi,
 import type { Bar, DrawingObject, DrawingPoint, DrawingTool } from "../types/market";
 import { projectDrawing, renderDrawingItem, type RenderedDrawing } from "./drawingRenderers";
 
-const BOUNDS_HIT_TOOLS = new Set<DrawingTool>(["rectangle", "ellipse", "triangle", "gann_box", "gann_square", "gann_square_fixed", "gann_fan", "fib_speed_fan", "fib_speed_arcs", "fib_time_zone", "fib_channel", "frvp", "fib_retracement", "price_range", "date_range", "date_price_range"]);
-const BADGE_HIT_TOOLS = new Set<DrawingTool>(["text_note", "anchored_vwap", "price_label"]);
+const BOUNDS_HIT_TOOLS = new Set<DrawingTool>([
+  "rectangle", "ellipse", "triangle", "gann_box", "gann_square", "gann_square_fixed", "gann_fan",
+  "fib_speed_fan", "fib_speed_arcs", "fib_time_zone", "fib_channel", "frvp", "fib_retracement",
+  "price_range", "date_range", "date_price_range", "forecast", "bars_pattern", "ghost_feed", "projection",
+  "triangle_pattern", "cyclic_lines", "time_cycles", "sine_line",
+]);
+const BADGE_HIT_TOOLS = new Set<DrawingTool>(["text_note", "anchored_vwap", "anchored_vp", "price_label"]);
 const SKIP_ANCHOR_TOOLS = new Set<DrawingTool>(["horizontal_line", "vertical_line", "brush", "highlighter"]);
 
 class DrawingPaneRenderer implements IPrimitivePaneRenderer {

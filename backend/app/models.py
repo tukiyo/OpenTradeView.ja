@@ -17,6 +17,10 @@ DrawingToolType = Literal[
     "path", "arrow_line", "arrow_up", "arrow_down", "text_note", "price_label", "callout",
     "long_position", "short_position", "price_range", "date_range", "date_price_range",
     "frvp", "anchored_vwap", "elliott_wave", "harmonic_xabcd", "head_shoulders", "abcd_pattern",
+    "cypher_pattern", "triangle_pattern", "three_drives",
+    "elliott_correction", "elliott_triangle", "elliott_double_combo", "elliott_triple_combo",
+    "cyclic_lines", "time_cycles", "sine_line",
+    "forecast", "bars_pattern", "ghost_feed", "projection", "anchored_vp",
 ]
 AlertConditionKind = Literal[
     "price_above", "price_below", "price_cross_up", "price_cross_down",
