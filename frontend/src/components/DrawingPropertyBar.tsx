@@ -30,7 +30,7 @@ export function DrawingPropertyBar() {
 
   return (
     <div
-      className="absolute top-3 left-1/2 -translate-x-1/2 max-w-[calc(100%-1rem)] overflow-x-auto no-scrollbar whitespace-nowrap z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)]/95 backdrop-blur shadow-xl text-xs"
+      className="absolute top-7 right-[74px] max-w-[calc(100%-5.5rem)] overflow-x-auto no-scrollbar whitespace-nowrap z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)]/95 backdrop-blur shadow-xl text-xs"
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >

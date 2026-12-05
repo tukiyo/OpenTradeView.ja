@@ -92,7 +92,7 @@ def test_normalize_pine_source_url_and_ssrf_guard():
         "file:///etc/passwd",
         "http://127.0.0.1:8000/secret.pine",
         "http://localhost/test.pine",
-        "http://192.168.100.1/internal.pine",
+        "http://192.168.1.1/internal.pine",
         "https://10.0.0.5/a.pine",
         "https://github.com/owner/repo",
     ]:

@@ -231,14 +231,14 @@ export function TopToolbar() {
               <ChevronDown className="w-3 h-3 text-[var(--tv-text-muted)]" />
             </button>
             {openMenu === "chartStyle" && (
-              <div className="absolute left-0 top-9 w-56 max-h-[75vh] overflow-y-auto rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-2xl py-1.5 z-50">
+              <div className="absolute left-0 top-9 w-56 max-h-[calc(100vh-56px)] overflow-y-auto rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] shadow-2xl py-1 z-50">
                 {CHART_STYLE_GROUPS.map((grp, gIdx) => (
-                  <div key={gIdx} className={gIdx > 0 ? "mt-1 pt-1 border-t border-[var(--tv-border)]/70" : ""}>
+                  <div key={gIdx} className={gIdx > 0 ? "mt-0.5 pt-0.5 border-t border-[var(--tv-border)]/70" : ""}>
                     {grp.map((st) => (
                       <button
                         key={st.value}
                         onClick={() => { setChartStyle(st.value); setOpenMenu(null); }}
-                        className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-xs text-left cursor-pointer transition ${chartStyle === st.value ? "bg-[#2962ff26] text-[var(--tv-accent)] font-semibold" : "text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)]"}`}
+                        className={`w-full flex items-center gap-2.5 px-3 py-1 text-xs text-left cursor-pointer transition ${chartStyle === st.value ? "bg-[#2962ff26] text-[var(--tv-accent)] font-semibold" : "text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)]"}`}
                       >
                         <StyleIcon style={st.value} />
                         <span className="truncate">{st.label}</span>
@@ -300,7 +300,11 @@ export function TopToolbar() {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {layoutToast && <span className="px-2 py-0.5 rounded bg-[#26a69a]/20 text-[#26a69a] text-[11px] max-w-[160px] truncate">{layoutToast}</span>}
+          {layoutToast && (
+            <div className="pointer-events-none fixed bottom-10 right-6 z-50 px-3 py-1.5 rounded-lg border border-[#26a69a]/40 bg-[var(--tv-panel)]/95 backdrop-blur text-[#26a69a] text-xs shadow-xl">
+              {layoutToast}
+            </div>
+          )}
           <div className="relative">
             <button onClick={() => setOpenMenu(openMenu === "split" ? null : "split")} className={`flex items-center gap-1 px-1.5 py-1 rounded border cursor-pointer transition ${splitMode !== "1" ? "border-[var(--tv-accent)] text-[var(--tv-accent)] bg-[#2962ff1a]" : "border-[var(--tv-border)] text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)]"}`} title="多图分屏与同步设置">
               <LayoutGrid className="w-3.5 h-3.5" /><span className="hidden 2xl:inline">{SPLIT_PRESETS.find((p) => p.mode === splitMode)?.label}</span>

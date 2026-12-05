@@ -68,7 +68,7 @@ export function ChartContainer({ paneId }: { paneId: string }) {
   const zoomBoxRef = useRef<{ pointerId: number; startPt: DrawingPoint; curPt: DrawingPoint } | null>(null);
   const paperPriceLinesRef = useRef<IPriceLine[]>([]), lastScreenshotIdRef = useRef(0), seriesStructKeyRef = useRef("");
   const lastBarCountRef = useRef(0), lastBarTsRef = useRef<number | null>(null), prevHistoryKeyRef = useRef(""), prevFirstTsRef = useRef<number | null>(null), prevTotalCountRef = useRef(0), olderLoadAtRef = useRef(0);
-  const indSessionRef = useRef<IncrementalIndicatorSession | null>(null), tailUpdatersRef = useRef<Array<(snap: TailIndicatorSnapshot, lastBar: Bar) => void>>([]);
+  const indSessionRef = useRef<IncrementalIndicatorSession | null>(null), tailUpdatersRef = useRef<Array<(snap: TailIndicatorSnapshot, lastBar: Bar, currentBars: Bar[]) => void>>([]);
   const pinePlotEntriesRef = useRef<Array<{ scriptId: string; plotIdx: number; style: string; series: ISeriesApi<SeriesType, Time> }>>([]), pineRevKeyRef = useRef("");
 
   const pane = useAppStore((s) => s.panes.find((p) => p.id === paneId) ?? s.panes[0]);
@@ -255,7 +255,7 @@ export function ChartContainer({ paneId }: { paneId: string }) {
           (ms as ISeriesApi<"Candlestick", Time>).update({ time: lastDisplay.ts as Time, open: lastDisplay.open, high: lastDisplay.high, low: lastDisplay.low, close: lastDisplay.close, ...(ov ? { color: isHollow ? "transparent" : ov, borderColor: ov, wickColor: ov } : {}) });
         }
         const snap = indSessionRef.current.updateTail(lastBar);
-        for (const fn of tailUpdatersRef.current) fn(snap, lastBar);
+        for (const fn of tailUpdatersRef.current) fn(snap, lastBar, bars);
         if (pineRevKey !== pineRevKeyRef.current && isPaneActive && visibilityLayers.scriptsAndPositions && bars.length > 0) {
           const firstTs = bars[0].ts, lastTs = lastBar.ts;
           const scriptMap = new Map(mountedScripts.map((s) => [s.id, s]));
@@ -340,7 +340,7 @@ export function ChartContainer({ paneId }: { paneId: string }) {
     stylePrimRef.current.setData({ style: chartStyle, bars, pfColumns, upColor, downColor });
     syncDrawingPrim();
 
-    const added: Array<ISeriesApi<SeriesType, Time>> = [], updaters: Array<(snap: TailIndicatorSnapshot, lastBar: Bar) => void> = [];
+    const added: Array<ISeriesApi<SeriesType, Time>> = [], updaters: Array<(snap: TailIndicatorSnapshot, lastBar: Bar, currentBars: Bar[]) => void> = [];
     const pineEntries: Array<{ scriptId: string; plotIdx: number; style: string; series: ISeriesApi<SeriesType, Time> }> = [];
     const visibleIndicators = visibilityLayers.indicators ? indicators.filter((i) => i.visible) : [];
     indSessionRef.current = new IncrementalIndicatorSession(bars, visibleIndicators);
@@ -358,6 +358,7 @@ export function ChartContainer({ paneId }: { paneId: string }) {
         const s = addLine(0, "#eab308", calcVWAP(bars), 2);
         updaters.push((snap) => { const pt = snap.vwap[ind.id]; if (pt) s.update({ time: pt.time as Time, value: pt.value }); });
       } else if (!CORE_INDICATOR_KINDS.has(ind.kind)) {
+        const extSeries: Array<ISeriesApi<SeriesType, Time>> = [];
         for (const out of computeIndicatorOutputs(ind, bars, upColor, downColor)) {
           if (!out.data.length) continue;
           const s = chart.addSeries(LineSeries, {
@@ -366,7 +367,16 @@ export function ChartContainer({ paneId }: { paneId: string }) {
             lineVisible: out.style !== "dots", pointMarkersVisible: out.style === "dots", pointMarkersRadius: 2,
           }, 0);
           s.setData(out.data.map((pt) => ({ time: pt.time as Time, value: pt.value, ...(pt.color ? { color: pt.color } : {}) })));
-          added.push(s);
+          added.push(s); extSeries.push(s);
+        }
+        if (extSeries.length) {
+          updaters.push((_, __, currentBars) => {
+            const outs = computeIndicatorOutputs(ind, currentBars, upColor, downColor);
+            for (let oi = 0; oi < extSeries.length; oi++) {
+              const o = outs[oi];
+              if (o?.data.length) extSeries[oi].setData(o.data.map((pt) => ({ time: pt.time as Time, value: pt.value, ...(pt.color ? { color: pt.color } : {}) })));
+            }
+          });
         }
       }
     }
@@ -391,13 +401,27 @@ export function ChartContainer({ paneId }: { paneId: string }) {
       } else if (ind.kind === "ATR") {
         const s = addLine(pi, "#f97316", calcATR(bars, ind.params.period ?? 14), 2); updaters.push((snap) => { const pt = snap.atr[ind.id]; if (pt) s.update({ time: pt.time as Time, value: pt.value }); });
       } else if (!CORE_INDICATOR_KINDS.has(ind.kind)) {
+        const extSeries: Array<ISeriesApi<SeriesType, Time>> = [];
         for (const out of computeIndicatorOutputs(ind, bars, upColor, downColor)) {
           if (!out.data.length) continue;
           const s = out.style === "histogram"
             ? chart.addSeries(HistogramSeries, { color: out.color, priceLineVisible: false }, pi)
-            : chart.addSeries(LineSeries, { color: out.color, lineWidth: (out.lineWidth ?? 1) as 1 | 2, priceLineVisible: false }, pi);
+            : chart.addSeries(LineSeries, {
+                color: out.color, lineWidth: (out.lineWidth ?? 1) as 1 | 2, priceLineVisible: false,
+                lineType: out.style === "stepline" ? LineType.WithSteps : LineType.Simple,
+                lineVisible: out.style !== "dots", pointMarkersVisible: out.style === "dots", pointMarkersRadius: 2,
+              }, pi);
           s.setData(out.data.map((pt) => ({ time: pt.time as Time, value: pt.value, ...(pt.color ? { color: pt.color } : {}) })));
-          added.push(s);
+          added.push(s); extSeries.push(s);
+        }
+        if (extSeries.length) {
+          updaters.push((_, __, currentBars) => {
+            const outs = computeIndicatorOutputs(ind, currentBars, upColor, downColor);
+            for (let oi = 0; oi < extSeries.length; oi++) {
+              const o = outs[oi];
+              if (o?.data.length) extSeries[oi].setData(o.data.map((pt) => ({ time: pt.time as Time, value: pt.value, ...(pt.color ? { color: pt.color } : {}) })));
+            }
+          });
         }
       }
       chart.panes()[pi]?.setHeight(subHeight);
@@ -755,12 +779,12 @@ export function ChartContainer({ paneId }: { paneId: string }) {
       )}
       {fileDropActive && <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-[#2962ff]/15 border-2 border-dashed border-[#2962ff] backdrop-blur-[1px]"><Upload className="w-7 h-7 text-[#2962ff]" /><div className="text-sm font-medium text-[var(--tv-text)]">松开鼠标导入并挂载 .pine 脚本到主图</div></div>}
       {isPaneActive && replay.selectingCutPoint && (
-        <div onPointerDown={(e) => e.stopPropagation()} className="pointer-events-auto absolute top-16 left-2 right-2 sm:right-auto z-20 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962ff]/95 text-white text-[11px] shadow">
+        <div onPointerDown={(e) => e.stopPropagation()} className="pointer-events-auto absolute bottom-9 right-[74px] max-w-[calc(100%-6rem)] z-20 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962ff]/95 text-white text-[11px] shadow">
           <span className="truncate">【回放选点】点击任意历史 K 线切入回放</span><button onClick={exitReplay} className="px-2 py-0.5 rounded bg-black/25 hover:bg-black/40 text-white shrink-0 cursor-pointer">取消</button>
         </div>
       )}
       {isPaneActive && !replay.selectingCutPoint && activeTool !== "crosshair" && (
-        <div onPointerDown={(e) => e.stopPropagation()} className="pointer-events-auto absolute top-16 left-2 right-2 sm:right-auto z-20 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962ff]/92 text-white text-[11px] shadow">
+        <div onPointerDown={(e) => e.stopPropagation()} className="pointer-events-auto absolute bottom-9 right-[74px] max-w-[calc(100%-6rem)] z-20 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2962ff]/92 text-white text-[11px] shadow">
           <span className="truncate">{activeTool === "path" ? `【${DRAWING_TOOL_LABELS[activeTool]}】点击加点（已点 ${draftCount}）` : activeTool === "brush" || activeTool === "highlighter" ? `【${DRAWING_TOOL_LABELS[activeTool]}】按住拖动自由绘制，松开完成` : activeTool === "zoom_box" ? "【框选放大】按住拖出需要放大的区域" : `【${DRAWING_TOOL_LABELS[activeTool]}】点击图表定位（${draftCount}/${requiredPts}）`}</span>
           <div className="flex items-center gap-1 shrink-0">
             {activeTool === "path" && draftCount >= 2 && <button onClick={finishPathDrawing} className="px-2 py-0.5 rounded bg-[#26a69a] text-white font-medium cursor-pointer">完成</button>}
