@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     openview_cors_origins: str = "*"
     feishu_webhook_url: str = ""
     feishu_webhook_secret: str = ""
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    telegram_api_base: str = "https://api.telegram.org"
 
 
 settings = Settings()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import html
 import json
 import logging
 import time
@@ -12,6 +13,7 @@ import uuid
 
 from app.config import settings
 from app.core.crypto_vault import decrypt_secret, encrypt_secret, mask_secret
+from app.core.http_safe import validate_safe_url
 from app.core.periodic import PeriodicTask
 from app.core.repo import loads_json
 from app.db import get_db
@@ -31,7 +33,7 @@ from app.models import (
     QuantGlobalConfigPatchRequest,
     QuantOrderModel,
 )
-from app.services.alert_engine import send_feishu_notification
+from app.services.alert_engine import clean_telegram_bot_token, send_feishu_notification, send_telegram_notification
 from app.services.bar_store import BarStoreService
 from app.services.okx_trader import OkxApiError, OkxCredentials, OkxTrader, US_STOCK_BASES, quantize_size
 from app.services.quant_strategies import (
@@ -59,9 +61,47 @@ def _default_global_config() -> dict[str, Any]:
         "feishu_enabled": True,
         "feishu_webhook_url": "",
         "feishu_webhook_secret_enc": "",
+        "telegram_enabled": False,
+        "telegram_bot_token_enc": "",
+        "telegram_chat_id": "",
+        "telegram_api_base": "",
         "daily_report_enabled": True,
         "max_spread_bps": 25.0,
     }
+
+
+_TELEGRAM_TEMPLATE_EMOJI = {
+    "green": "🟢",
+    "red": "🔴",
+    "orange": "🟠",
+    "blue": "🔵",
+}
+
+
+def _build_quant_telegram_message(
+    title: str,
+    *,
+    env: QuantEnv,
+    bot_name: str,
+    symbol: str,
+    detail: str,
+    template: str = "blue",
+    now_ts: int | None = None,
+) -> str:
+    ts = now_ts or int(time.time())
+    ts_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    env_label = "模拟盘" if env == "simulated" else "实盘真金"
+    icon = _TELEGRAM_TEMPLATE_EMOJI.get(template, "🔵")
+    return "\n".join(
+        [
+            f"{icon} <b>{html.escape(title)}</b>",
+            f"<b>环境：</b>{html.escape(env_label)}",
+            f"<b>机器人：</b>{html.escape(bot_name)}",
+            f"<b>标的：</b><code>{html.escape(symbol)}</code>",
+            f"<b>时间：</b>{html.escape(ts_str)}",
+            f"<b>详情：</b>\n{html.escape(detail)}",
+        ]
+    )
 
 
 def _build_quant_feishu_card(
@@ -134,12 +174,17 @@ class QuantEngine(PeriodicTask):
     def get_global_config(self) -> QuantGlobalConfigModel:
         raw = self._read_raw_global_config()
         has_secret = bool(raw.get("feishu_webhook_secret_enc")) or bool(settings.feishu_webhook_secret.strip())
+        has_tg_token = bool(raw.get("telegram_bot_token_enc")) or bool(settings.telegram_bot_token.strip())
         return QuantGlobalConfigModel(
             active_env="live" if raw.get("active_env") == "live" else "simulated",
             live_unlocked=bool(raw.get("live_unlocked", False)),
             feishu_enabled=bool(raw.get("feishu_enabled", True)),
             feishu_webhook_url=str(raw.get("feishu_webhook_url") or ""),
             has_feishu_secret=has_secret,
+            telegram_enabled=bool(raw.get("telegram_enabled", False)),
+            telegram_chat_id=str(raw.get("telegram_chat_id") or ""),
+            has_telegram_token=has_tg_token,
+            telegram_api_base=str(raw.get("telegram_api_base") or ""),
             daily_report_enabled=bool(raw.get("daily_report_enabled", True)),
             max_spread_bps=float(raw.get("max_spread_bps", 25.0)),
         )
@@ -157,6 +202,25 @@ class QuantEngine(PeriodicTask):
         if not secret:
             secret = settings.feishu_webhook_secret.strip()
         return enabled, url, secret
+
+    def _resolve_telegram_channel(self) -> tuple[bool, str, str, str]:
+        raw = self._read_raw_global_config()
+        enabled = bool(raw.get("telegram_enabled", False))
+        token = ""
+        if (enc := str(raw.get("telegram_bot_token_enc") or "")):
+            try:
+                token = decrypt_secret(enc, self.db_path)
+            except ValueError:
+                token = ""
+        if not token:
+            token = settings.telegram_bot_token.strip()
+        chat_id = str(raw.get("telegram_chat_id") or "").strip() or settings.telegram_chat_id.strip()
+        api_base = (
+            str(raw.get("telegram_api_base") or "").strip()
+            or settings.telegram_api_base.strip()
+            or "https://api.telegram.org"
+        )
+        return enabled, token, chat_id, api_base
 
     def update_global_config(self, patch: QuantGlobalConfigPatchRequest) -> QuantGlobalConfigModel:
         raw = self._read_raw_global_config()
@@ -193,6 +257,21 @@ class QuantEngine(PeriodicTask):
         if patch.feishu_webhook_secret is not None:
             clean_sec = patch.feishu_webhook_secret.strip()
             raw["feishu_webhook_secret_enc"] = encrypt_secret(clean_sec, self.db_path) if clean_sec else ""
+        if patch.telegram_enabled is not None:
+            raw["telegram_enabled"] = bool(patch.telegram_enabled)
+        if patch.telegram_chat_id is not None:
+            raw["telegram_chat_id"] = patch.telegram_chat_id.strip()
+        if patch.telegram_api_base is not None:
+            clean_base = patch.telegram_api_base.strip().rstrip("/")
+            if clean_base:
+                try:
+                    validate_safe_url(clean_base, require_https=True)
+                except Exception as exc:
+                    raise ValueError(f"电报 API 地址不合法: {getattr(exc, 'detail', str(exc))}") from exc
+            raw["telegram_api_base"] = clean_base
+        if patch.telegram_bot_token is not None:
+            clean_token = clean_telegram_bot_token(patch.telegram_bot_token)
+            raw["telegram_bot_token_enc"] = encrypt_secret(clean_token, self.db_path) if clean_token else ""
         if patch.daily_report_enabled is not None:
             raw["daily_report_enabled"] = bool(patch.daily_report_enabled)
         if patch.max_spread_bps is not None:
@@ -220,6 +299,22 @@ class QuantEngine(PeriodicTask):
             template="green",
         )
         return await send_feishu_notification(url, secret, card)
+
+    async def send_telegram_test(self) -> tuple[bool, str]:
+        _enabled, token, chat_id, api_base = self._resolve_telegram_channel()
+        if not token:
+            return False, "请先填写电报 Bot Token"
+        if not chat_id:
+            return False, "请先填写电报 Chat ID"
+        msg = _build_quant_telegram_message(
+            "OpenView 欧易量化：测试消息发送成功",
+            env=self.get_global_config().active_env,
+            bot_name="系统自检",
+            symbol="NVDA-USDT-SWAP",
+            detail="电报机器人推送通道连接正常，后续开平仓、止损与风控熔断将实时推送到此对话。",
+            template="green",
+        )
+        return await send_telegram_notification(token, chat_id, msg, api_base=api_base)
 
     def get_credentials_status(self) -> dict[QuantEnv, QuantCredentialStatusModel]:
         out: dict[QuantEnv, QuantCredentialStatusModel] = {
@@ -667,7 +762,7 @@ class QuantEngine(PeriodicTask):
             status=status, reason=reason, error_msg=error_msg, created_at=now_ts,
         )
 
-    async def _push_feishu(
+    async def _push_notifications(
         self,
         title: str,
         *,
@@ -678,15 +773,42 @@ class QuantEngine(PeriodicTask):
         template: str = "blue",
     ) -> None:
         enabled, url, secret = self._resolve_feishu_channel()
-        if not enabled or not url:
-            return
-        card = _build_quant_feishu_card(
+        if enabled and url:
+            card = _build_quant_feishu_card(
+                title, env=env, bot_name=bot_name, symbol=symbol, detail=detail, template=template
+            )
+            try:
+                await send_feishu_notification(url, secret, card)
+            except Exception as exc:
+                logger.warning("飞书量化推送失败: %s", exc)
+
+        tg_enabled, tg_token, tg_chat_id, tg_api_base = self._resolve_telegram_channel()
+        if tg_enabled and tg_token and tg_chat_id:
+            msg = _build_quant_telegram_message(
+                title, env=env, bot_name=bot_name, symbol=symbol, detail=detail, template=template
+            )
+            try:
+                ok, tg_detail = await send_telegram_notification(
+                    tg_token, tg_chat_id, msg, api_base=tg_api_base
+                )
+                if not ok:
+                    logger.warning("电报量化推送失败: %s", tg_detail)
+            except Exception as exc:
+                logger.warning("电报量化推送异常: %s", str(exc).replace(tg_token, "***"))
+
+    async def _push_feishu(
+        self,
+        title: str,
+        *,
+        env: QuantEnv,
+        bot_name: str,
+        symbol: str,
+        detail: str,
+        template: str = "blue",
+    ) -> None:
+        await self._push_notifications(
             title, env=env, bot_name=bot_name, symbol=symbol, detail=detail, template=template
         )
-        try:
-            await send_feishu_notification(url, secret, card)
-        except Exception as exc:
-            logger.warning("飞书量化推送失败: %s", exc)
 
     async def _broadcast_update(self, event: str, bot: QuantBotModel | None = None, message: str = "") -> None:
         try:
@@ -1406,7 +1528,7 @@ class QuantEngine(PeriodicTask):
 
     async def _maybe_send_daily_report(self) -> None:
         cfg = self.get_global_config()
-        if not cfg.daily_report_enabled or not cfg.feishu_enabled:
+        if not cfg.daily_report_enabled or (not cfg.feishu_enabled and not cfg.telegram_enabled):
             return
         now_utc = datetime.now(timezone.utc)
         today_str = now_utc.date().isoformat()

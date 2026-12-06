@@ -63,6 +63,67 @@ async def send_feishu_notification(webhook_url: str, secret: str, card_payload: 
         return False, f"请求异常: {exc}"
 
 
+def clean_telegram_bot_token(bot_token: str) -> str:
+    """清洗并校验 Telegram Bot Token，去掉误贴的 bot 前缀并防止 URL 路径注入。"""
+    token = (bot_token or "").strip()
+    if token.lower().startswith("bot") and ":" in token[3:]:
+        token = token[3:]
+    if not token:
+        return ""
+    if any(ch.isspace() or ch in "/?#@" for ch in token):
+        raise ValueError("电报 Bot Token 格式无效（不能包含空格、斜杠或特殊 URL 字符）")
+    return token
+
+
+async def send_telegram_notification(
+    bot_token: str,
+    chat_id: str,
+    text_html: str,
+    *,
+    api_base: str = "https://api.telegram.org",
+    disable_web_page_preview: bool = True,
+) -> tuple[bool, str]:
+    """向 Telegram Bot API sendMessage 接口发送 HTML 格式通知，并在异常中严格脱敏 Token。"""
+    try:
+        clean_token = clean_telegram_bot_token(bot_token)
+    except ValueError as exc:
+        return False, str(exc)
+    if not clean_token:
+        return False, "未配置电报 Bot Token"
+    clean_chat_id = (chat_id or "").strip()
+    if not clean_chat_id:
+        return False, "未配置电报 Chat ID"
+
+    base = (api_base or "").strip().rstrip("/") or "https://api.telegram.org"
+    try:
+        safe_base = validate_safe_url(base, require_https=True).rstrip("/")
+    except Exception as exc:
+        return False, f"电报 API 地址不安全: {getattr(exc, 'detail', str(exc))}"
+
+    endpoint = f"{safe_base}/bot{clean_token}/sendMessage"
+    payload = {
+        "chat_id": clean_chat_id,
+        "text": text_html,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": disable_web_page_preview,
+    }
+    try:
+        resp = await get_http_client().post(endpoint, json=payload, timeout=8.0)
+        try:
+            body = resp.json()
+        except Exception:
+            body = {}
+        if resp.status_code >= 400 or body.get("ok") is not True:
+            desc = str(body.get("description") or "").replace(clean_token, "***")
+            if desc:
+                return False, f"电报接口返回错误: {desc[:120]}"
+            return False, f"电报接口返回 HTTP {resp.status_code}"
+        return True, "电报测试消息发送成功"
+    except Exception as exc:
+        masked_err = str(exc).replace(clean_token, "***")
+        return False, f"电报请求异常: {masked_err}"
+
+
 def compute_drawing_price_at(tool_type: str, points: list[dict[str, Any]], ts: int) -> float | None:
     if not points:
         return None

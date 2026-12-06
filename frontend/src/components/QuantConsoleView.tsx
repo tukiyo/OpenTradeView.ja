@@ -143,12 +143,16 @@ export function QuantConsoleView() {
   const [backtestRes, setBacktestRes] = useState<QuantBacktestResponse | null>(null);
   const [backtestLoading, setBacktestLoading] = useState(false);
 
-  // 密钥与飞书设置表单
+  // 密钥与飞书/电报设置表单
   const [simKey, setSimKey] = useState({ apiKey: "", secretKey: "", passphrase: "" });
   const [liveKey, setLiveKey] = useState({ apiKey: "", secretKey: "", passphrase: "" });
   const [feishuEnabled, setFeishuEnabled] = useState(true);
   const [feishuUrl, setFeishuUrl] = useState("");
   const [feishuSecret, setFeishuSecret] = useState("");
+  const [telegramEnabled, setTelegramEnabled] = useState(false);
+  const [telegramToken, setTelegramToken] = useState("");
+  const [telegramChatId, setTelegramChatId] = useState("");
+  const [telegramApiBase, setTelegramApiBase] = useState("");
   const [dailyReportEnabled, setDailyReportEnabled] = useState(true);
   const [maxSpreadBps, setMaxSpreadBps] = useState("25");
 
@@ -160,6 +164,9 @@ export function QuantConsoleView() {
       setQuantRunningCount(data.bots.filter((b) => b.status === "running").length);
       setFeishuEnabled(data.global_config.feishu_enabled);
       setFeishuUrl(data.global_config.feishu_webhook_url);
+      setTelegramEnabled(data.global_config.telegram_enabled);
+      setTelegramChatId(data.global_config.telegram_chat_id);
+      setTelegramApiBase(data.global_config.telegram_api_base);
       setDailyReportEnabled(data.global_config.daily_report_enabled);
       setMaxSpreadBps(String(data.global_config.max_spread_bps));
       setErrMsg(null);
@@ -1392,6 +1399,159 @@ export function QuantConsoleView() {
                 >
                   发送测试卡片到飞书
                 </button>
+              </div>
+            </div>
+
+            {/* 电报 (Telegram) 机器人推送 */}
+            <div className="rounded-xl border border-[var(--tv-border)] bg-[var(--tv-panel)] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-sm">电报 (Telegram) 机器人战报推送</div>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                    cfg?.has_telegram_token && cfg?.telegram_chat_id
+                      ? cfg.telegram_enabled
+                        ? "bg-[#26a69a]/15 text-[#26a69a]"
+                        : "bg-amber-500/15 text-amber-300"
+                      : "bg-white/5 text-[var(--tv-text-muted)]"
+                  }`}
+                >
+                  {cfg?.has_telegram_token && cfg?.telegram_chat_id
+                    ? cfg.telegram_enabled
+                      ? "已配置并开启推送"
+                      : "已配置（未开启推送开关）"
+                    : "未配置"}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--tv-text-muted)] leading-relaxed">
+                在 Telegram 中向 <span className="font-mono text-[var(--tv-text)]">@BotFather</span> 发送 <span className="font-mono text-[var(--tv-text)]">/newbot</span> 创建机器人获取 Bot Token；再给自己的机器人发送一次 <span className="font-mono text-[var(--tv-text)]">/start</span>，并通过 <span className="font-mono text-[var(--tv-text)]">@userinfobot</span>（个人）或群聊工具获取 Chat ID（群组一般为 <span className="font-mono text-[var(--tv-text)]">-100...</span>）。
+              </p>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-[11px] text-[var(--tv-text-muted)]">
+                    Bot Token（{cfg?.has_telegram_token ? "已加密保存，留空不修改" : "必填"}）
+                  </label>
+                  <input
+                    type="password"
+                    value={telegramToken}
+                    onChange={(e) => setTelegramToken(e.target.value)}
+                    placeholder={cfg?.has_telegram_token ? "留空保持原 Token，或输入新 Token" : "例如 1234567890:AAH..."}
+                    className="mt-1 w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[var(--tv-text-muted)]">Chat ID（个人或群组会话 ID）</label>
+                  <input
+                    value={telegramChatId}
+                    onChange={(e) => setTelegramChatId(e.target.value)}
+                    placeholder="个人如 123456789 或群组如 -1001234567890"
+                    className="mt-1 w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[var(--tv-text-muted)]">自定义 API 代理地址（可选，默认官方直连）</label>
+                  <input
+                    value={telegramApiBase}
+                    onChange={(e) => setTelegramApiBase(e.target.value)}
+                    placeholder="https://api.telegram.org"
+                    className="mt-1 w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-5 pt-1">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={telegramEnabled}
+                    onChange={(e) => setTelegramEnabled(e.target.checked)}
+                  />
+                  <span>开启开平仓、风控熔断与每日战报电报推送</span>
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={busyAction === "tg:save" || busyAction === "tg:test"}
+                  onClick={async () => {
+                    setBusyAction("tg:save");
+                    try {
+                      await api.patchQuantConfig({
+                        telegram_enabled: telegramEnabled,
+                        telegram_chat_id: telegramChatId.trim(),
+                        telegram_api_base: telegramApiBase.trim(),
+                        ...(telegramToken.trim() ? { telegram_bot_token: telegramToken.trim() } : {}),
+                      });
+                      setTelegramToken("");
+                      await loadDashboard(true);
+                      showToast("电报推送配置已保存");
+                    } catch (err) {
+                      setErrMsg(err instanceof Error ? err.message : "保存电报配置失败");
+                    } finally {
+                      setBusyAction(null);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-[var(--tv-accent)] text-white font-medium cursor-pointer disabled:opacity-50"
+                >
+                  {busyAction === "tg:save" ? "保存中..." : "保存电报配置"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction === "tg:test" || busyAction === "tg:save"}
+                  onClick={async () => {
+                    setBusyAction("tg:test");
+                    try {
+                      const hasUnsavedChanges =
+                        telegramToken.trim() !== "" ||
+                        telegramChatId.trim() !== (cfg?.telegram_chat_id ?? "") ||
+                        telegramApiBase.trim() !== (cfg?.telegram_api_base ?? "") ||
+                        telegramEnabled !== (cfg?.telegram_enabled ?? false);
+                      if (hasUnsavedChanges) {
+                        await api.patchQuantConfig({
+                          telegram_enabled: telegramEnabled,
+                          telegram_chat_id: telegramChatId.trim(),
+                          telegram_api_base: telegramApiBase.trim(),
+                          ...(telegramToken.trim() ? { telegram_bot_token: telegramToken.trim() } : {}),
+                        });
+                        setTelegramToken("");
+                        await loadDashboard(true);
+                      }
+                      const r = await api.testQuantTelegram();
+                      showToast(r.detail);
+                    } catch (err) {
+                      setErrMsg(err instanceof Error ? err.message : "电报测试发送失败");
+                    } finally {
+                      setBusyAction(null);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg border border-[var(--tv-border)] hover:bg-[var(--tv-panel-hover)] cursor-pointer disabled:opacity-50"
+                >
+                  {busyAction === "tg:test" ? "正在发送测试..." : "发送测试消息到电报"}
+                </button>
+                {cfg?.has_telegram_token && (
+                  <button
+                    type="button"
+                    disabled={busyAction === "tg:clear"}
+                    onClick={async () => {
+                      if (!window.confirm("确认清除已保存的电报 Bot Token？")) return;
+                      setBusyAction("tg:clear");
+                      try {
+                        await api.patchQuantConfig({ telegram_bot_token: "" });
+                        setTelegramToken("");
+                        await loadDashboard(true);
+                        showToast("已清除电报 Bot Token");
+                      } catch (err) {
+                        setErrMsg(err instanceof Error ? err.message : "清除失败");
+                      } finally {
+                        setBusyAction(null);
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg border border-[#ef5350]/40 text-[#ef5350] hover:bg-[#ef5350]/10 cursor-pointer disabled:opacity-50"
+                  >
+                    清除 Token
+                  </button>
+                )}
               </div>
             </div>
           </div>

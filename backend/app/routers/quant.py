@@ -60,6 +60,14 @@ async def test_quant_feishu(request: Request):
     return {"ok": True, "detail": detail}
 
 
+@router.post("/config/test-telegram")
+async def test_quant_telegram(request: Request):
+    ok, detail = await _engine(request).send_telegram_test()
+    if not ok:
+        raise HTTPException(status_code=400, detail=detail)
+    return {"ok": True, "detail": detail}
+
+
 @router.post("/credentials", response_model=QuantCredentialStatusModel)
 def save_quant_credentials(request: Request, body: QuantCredentialSaveRequest):
     try:

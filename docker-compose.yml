@@ -21,6 +21,9 @@ services:
       OPENVIEW_CORS_ORIGINS: "${OPENVIEW_CORS_ORIGINS:-*}"
       FEISHU_WEBHOOK_URL: "${FEISHU_WEBHOOK_URL:-}"
       FEISHU_WEBHOOK_SECRET: "${FEISHU_WEBHOOK_SECRET:-}"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
+      TELEGRAM_API_BASE: "${TELEGRAM_API_BASE:-https://api.telegram.org}"
     volumes:
       - ./data:/app/data
 

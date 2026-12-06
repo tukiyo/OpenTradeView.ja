@@ -169,10 +169,15 @@ export const api = {
     feishu_enabled?: boolean;
     feishu_webhook_url?: string;
     feishu_webhook_secret?: string;
+    telegram_enabled?: boolean;
+    telegram_bot_token?: string;
+    telegram_chat_id?: string;
+    telegram_api_base?: string;
     daily_report_enabled?: boolean;
     max_spread_bps?: number;
   }) => jsonReq<QuantGlobalConfig>("/api/quant/config", "PATCH", payload),
   testQuantFeishu: () => jsonReq<{ ok: boolean; detail: string }>("/api/quant/config/test-feishu", "POST", {}),
+  testQuantTelegram: () => jsonReq<{ ok: boolean; detail: string }>("/api/quant/config/test-telegram", "POST", {}),
   saveQuantCredentials: (payload: { env: QuantEnv; api_key: string; secret_key: string; passphrase: string }) =>
     jsonReq<QuantCredentialStatus>("/api/quant/credentials", "POST", payload),
   verifyQuantCredentials: (env: QuantEnv) =>

@@ -378,6 +378,10 @@ class QuantGlobalConfigModel(BaseModel):
     feishu_enabled: bool = True
     feishu_webhook_url: str = ""
     has_feishu_secret: bool = False
+    telegram_enabled: bool = False
+    telegram_chat_id: str = ""
+    has_telegram_token: bool = False
+    telegram_api_base: str = ""
     daily_report_enabled: bool = True
     max_spread_bps: float = 25.0
 
@@ -389,6 +393,10 @@ class QuantGlobalConfigPatchRequest(BaseModel):
     feishu_enabled: bool | None = None
     feishu_webhook_url: str | None = None
     feishu_webhook_secret: str | None = None
+    telegram_enabled: bool | None = None
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+    telegram_api_base: str | None = None
     daily_report_enabled: bool | None = None
     max_spread_bps: float | None = Field(default=None, ge=1.0, le=500.0)
 

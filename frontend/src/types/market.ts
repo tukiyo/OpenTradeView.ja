@@ -214,6 +214,10 @@ export interface QuantGlobalConfig {
   feishu_enabled: boolean;
   feishu_webhook_url: string;
   has_feishu_secret: boolean;
+  telegram_enabled: boolean;
+  telegram_chat_id: string;
+  has_telegram_token: boolean;
+  telegram_api_base: string;
   daily_report_enabled: boolean;
   max_spread_bps: number;
 }

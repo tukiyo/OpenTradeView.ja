@@ -559,3 +559,150 @@ async def test_cancel_pending_algos_for_inst_fetches_and_cancels(monkeypatch):
     assert len(cancelled_payloads) == 1
     assert [x["algoId"] for x in cancelled_payloads[0]] == ["ALGO-1", "ALGO-2", "ALGO-3"]
     assert await trader.cancel_pending_algos_for_inst(creds, "XNVDA-USDT") == 0
+
+
+@pytest.mark.asyncio
+async def test_telegram_notification_sender_and_sanitization(monkeypatch):
+    from app.services import alert_engine
+
+    monkeypatch.setattr(alert_engine, "validate_safe_url", lambda url, **_kw: url)
+
+    class _FakeResp:
+        def __init__(self, status_code: int, body: dict[str, Any]) -> None:
+            self.status_code = status_code
+            self._body = body
+
+        def json(self) -> dict[str, Any]:
+            return self._body
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    class _OkClient:
+        async def post(self, url: str, json: dict[str, Any], timeout: float = 8.0):
+            calls.append((url, json))
+            return _FakeResp(200, {"ok": True, "result": {"message_id": 1}})
+
+    monkeypatch.setattr(alert_engine, "get_http_client", lambda: _OkClient())
+    ok, msg = await alert_engine.send_telegram_notification(
+        "bot123456:SECRET_TOKEN_ABC", "-100998877", "<b>Hello &amp; Test</b>"
+    )
+    assert ok is True
+    assert "成功" in msg
+    assert calls[0][0] == "https://api.telegram.org/bot123456:SECRET_TOKEN_ABC/sendMessage"
+    assert calls[0][1]["chat_id"] == "-100998877"
+    assert calls[0][1]["parse_mode"] == "HTML"
+
+    # 非法 Token 字符拦截
+    ok_bad, err_bad = await alert_engine.send_telegram_notification(
+        "123456:BAD/TOKEN", "-100998877", "hi"
+    )
+    assert ok_bad is False
+    assert "无效" in err_bad
+
+    # Telegram 接口错误及网络异常时严禁泄露 bot_token
+    class _FailClient:
+        async def post(self, url: str, json: dict[str, Any], timeout: float = 8.0):
+            raise RuntimeError("Connect failed to https://api.telegram.org/bot999:MY_SUPER_SECRET/sendMessage")
+
+    monkeypatch.setattr(alert_engine, "get_http_client", lambda: _FailClient())
+    ok_exc, err_exc = await alert_engine.send_telegram_notification(
+        "999:MY_SUPER_SECRET", "12345", "hi"
+    )
+    assert ok_exc is False
+    assert "MY_SUPER_SECRET" not in err_exc
+    assert "***" in err_exc
+
+    # 还原真实 validate_safe_url 验证非 HTTPS 拦截
+    from app.core.http_safe import validate_safe_url as real_validate
+
+    monkeypatch.setattr(alert_engine, "validate_safe_url", real_validate)
+    ok_http, err_http = await alert_engine.send_telegram_notification(
+        "999:MY_SUPER_SECRET", "12345", "hi", api_base="http://tg-proxy.example.com"
+    )
+    assert ok_http is False
+    assert "https" in err_http
+
+
+@pytest.mark.asyncio
+async def test_quant_telegram_config_test_and_dual_channel_dispatch(tmp_path: Path, monkeypatch):
+    from app.services import alert_engine, quant_engine as qe_mod
+
+    db_file = tmp_path / "openview_tg.db"
+    monkeypatch.setattr(settings, "openview_access_password", "")
+    monkeypatch.setattr(qe_mod, "validate_safe_url", lambda url, **_kw: url)
+
+    sent_tg: list[tuple[str, str, str, str]] = []
+    sent_feishu: list[dict[str, Any]] = []
+
+    async def _fake_send_tg(bot_token: str, chat_id: str, text_html: str, *, api_base: str = "https://api.telegram.org", disable_web_page_preview: bool = True):
+        sent_tg.append((bot_token, chat_id, text_html, api_base))
+        return True, "电报测试消息发送成功"
+
+    async def _fake_send_feishu(url: str, secret: str, card: dict[str, Any]):
+        sent_feishu.append(card)
+        return True, "发送成功"
+
+    monkeypatch.setattr(qe_mod, "send_telegram_notification", _fake_send_tg)
+    monkeypatch.setattr(qe_mod, "send_feishu_notification", _fake_send_feishu)
+    monkeypatch.setattr(alert_engine, "send_telegram_notification", _fake_send_tg)
+
+    app = create_app(db_path=str(db_file), provider=_DummyQuantMarketProvider(), enable_background_tasks=False)
+    with TestClient(app) as client:
+        # 未配置前测试电报返回 400 中文提示
+        r_empty = client.post("/api/quant/config/test-telegram")
+        assert r_empty.status_code == 400
+        assert "Token" in r_empty.json()["detail"]
+
+        # 保存电报配置并确认返回脱敏字段（无明文 Token）
+        r_patch = client.patch("/api/quant/config", json={
+            "feishu_enabled": False,
+            "telegram_enabled": True,
+            "telegram_bot_token": "bot888:SECRET_TG_VAL",
+            "telegram_chat_id": "-1001234567",
+            "telegram_api_base": "https://tg.proxy.example/custom/",
+        })
+        assert r_patch.status_code == 200
+        cfg_json = r_patch.json()
+        assert cfg_json["telegram_enabled"] is True
+        assert cfg_json["has_telegram_token"] is True
+        assert cfg_json["telegram_chat_id"] == "-1001234567"
+        assert cfg_json["telegram_api_base"] == "https://tg.proxy.example/custom"
+        assert "SECRET_TG_VAL" not in str(cfg_json)
+
+        # 测试电报发送
+        r_test = client.post("/api/quant/config/test-telegram")
+        assert r_test.status_code == 200
+        assert r_test.json()["ok"] is True
+        assert len(sent_tg) == 1
+        assert sent_tg[0][0] == "888:SECRET_TG_VAL"
+        assert sent_tg[0][1] == "-1001234567"
+        assert sent_tg[0][3] == "https://tg.proxy.example/custom"
+
+        # 创建机器人并触发双通道分发 + 每日战报（即使 feishu_enabled=False 也应推送到电报）
+        engine = app.state.quant_engine
+        await engine._push_feishu(
+            "模拟开仓成功 <NVDA>", env="simulated", bot_name="TrendBot & 1",
+            symbol="NVDA-USDT-SWAP", detail="做多 0.01 张", template="green",
+        )
+        assert len(sent_feishu) == 0
+        assert len(sent_tg) == 2
+        assert "&lt;NVDA&gt;" in sent_tg[1][2]
+        assert "TrendBot &amp; 1" in sent_tg[1][2]
+
+        client.post("/api/quant/bots", json={
+            "name": "TG日报测试bot", "env": "simulated", "strategy_type": "spot_grid",
+            "instrument_mode": "spot", "symbols": ["SOL-USDT"], "interval": "15m",
+            "budget_usdt": 10.0, "auto_start": False,
+        })
+        monkeypatch.setattr(qe_mod, "datetime", type("_FixedDt", (), {
+            "now": staticmethod(lambda tz=None: datetime(2026, 12, 6, 0, 5, tzinfo=timezone.utc)),
+            "fromtimestamp": staticmethod(datetime.fromtimestamp),
+        }))
+        await engine._maybe_send_daily_report()
+        assert len(sent_tg) == 3
+        assert "每日战报汇总" in sent_tg[2][2]
+
+        # 清除电报 Token
+        r_clear = client.patch("/api/quant/config", json={"telegram_bot_token": ""})
+        assert r_clear.status_code == 200
+        assert r_clear.json()["has_telegram_token"] is False
