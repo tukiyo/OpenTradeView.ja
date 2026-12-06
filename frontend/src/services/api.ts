@@ -2,9 +2,11 @@ import type {
   AggregatedNewsResponse, AlertChannels, AlertCondition, AlertLogItem, AlertRule,
   BacktestRunRecord, BarsResponse, CalendarResponse, DrawingObject, DrawingPoint, DrawingStyle,
   FundamentalsResponse, HeatmapPreset, HeatmapResponse, IndicatorConfig, IndicatorTemplateRecord,
-  LayoutConfig, LayoutRecord, MarketEvent, PaperAccountSnapshot, PersistableDrawingTool, Quote,
-  ScreenerResponse, ScriptEngine, ScriptImportUrlResponse, ScriptRecord, SearchResult,
-  SymbolNote, SymbolSummary, WatchlistFlagColor, WatchlistGroup, WatchlistItem,
+  LayoutConfig, LayoutRecord, MarketEvent, PaperAccountSnapshot, PersistableDrawingTool,
+  QuantBacktestResponse, QuantBot, QuantCredentialStatus, QuantDashboardSnapshot, QuantEnv,
+  QuantGlobalConfig, QuantGridRecommendation, QuantInstrumentMode, QuantInstrumentRule,
+  QuantLeverageMode, QuantStrategyType, Quote, ScreenerResponse, ScriptEngine, ScriptImportUrlResponse,
+  ScriptRecord, SearchResult, SymbolNote, SymbolSummary, WatchlistFlagColor, WatchlistGroup, WatchlistItem,
 } from "../types/market";
 
 class ApiError extends Error {
@@ -158,6 +160,73 @@ export const api = {
   createHeatmapPreset: (name: string, symbols: string[]) => jsonReq<HeatmapPreset>("/api/heatmaps", "POST", { name, symbols }),
   updateHeatmapPreset: (id: string, payload: { name?: string; symbols?: string[] }) => jsonReq<HeatmapPreset>(`/api/heatmaps/${enc(id)}`, "PUT", payload),
   deleteHeatmapPreset: (id: string) => jsonReq<{ deleted: string }>(`/api/heatmaps/${enc(id)}`, "DELETE"),
+
+  getQuantDashboard: () => request<QuantDashboardSnapshot>("/api/quant/dashboard"),
+  patchQuantConfig: (payload: {
+    active_env?: QuantEnv;
+    unlock_confirm_phrase?: string;
+    lock_live?: boolean;
+    feishu_enabled?: boolean;
+    feishu_webhook_url?: string;
+    feishu_webhook_secret?: string;
+    telegram_enabled?: boolean;
+    telegram_bot_token?: string;
+    telegram_chat_id?: string;
+    telegram_api_base?: string;
+    daily_report_enabled?: boolean;
+    max_spread_bps?: number;
+  }) => jsonReq<QuantGlobalConfig>("/api/quant/config", "PATCH", payload),
+  testQuantFeishu: () => jsonReq<{ ok: boolean; detail: string }>("/api/quant/config/test-feishu", "POST", {}),
+  testQuantTelegram: () => jsonReq<{ ok: boolean; detail: string }>("/api/quant/config/test-telegram", "POST", {}),
+  saveQuantCredentials: (payload: { env: QuantEnv; api_key: string; secret_key: string; passphrase: string }) =>
+    jsonReq<QuantCredentialStatus>("/api/quant/credentials", "POST", payload),
+  verifyQuantCredentials: (env: QuantEnv) =>
+    jsonReq<QuantCredentialStatus>(`/api/quant/credentials/${enc(env)}/verify`, "POST", {}),
+  deleteQuantCredentials: (env: QuantEnv) =>
+    jsonReq<QuantCredentialStatus>(`/api/quant/credentials/${enc(env)}`, "DELETE"),
+  listQuantInstruments: (env: QuantEnv = "simulated") =>
+    request<QuantInstrumentRule[]>(`/api/quant/instruments?env=${enc(env)}`),
+  recommendQuantGrid: (payload: { symbol: string; interval?: string; grid_count?: number }) =>
+    jsonReq<QuantGridRecommendation>("/api/quant/grid-recommend", "POST", payload),
+  runQuantBacktest: (payload: {
+    strategy_type: QuantStrategyType;
+    instrument_mode: QuantInstrumentMode;
+    symbols: string[];
+    interval: string;
+    budget_usdt: number;
+    leverage_mode: QuantLeverageMode;
+    max_leverage: number;
+    risk_per_trade_pct: number;
+    max_daily_loss_pct: number;
+    max_drawdown_pct: number;
+    fee_rate?: number;
+    slippage_bps?: number;
+    params?: Record<string, unknown>;
+  }) => jsonReq<QuantBacktestResponse>("/api/quant/backtest", "POST", payload),
+  createQuantBot: (payload: {
+    name: string;
+    env: QuantEnv;
+    strategy_type: QuantStrategyType;
+    instrument_mode: QuantInstrumentMode;
+    basket_id?: string;
+    symbols: string[];
+    interval: string;
+    budget_usdt: number;
+    leverage_mode: QuantLeverageMode;
+    max_leverage: number;
+    risk_per_trade_pct: number;
+    max_daily_loss_pct: number;
+    max_drawdown_pct: number;
+    params?: Record<string, unknown>;
+    auto_start?: boolean;
+  }) => jsonReq<QuantBot>("/api/quant/bots", "POST", payload),
+  updateQuantBot: (botId: string, payload: Record<string, unknown>) =>
+    jsonReq<QuantBot>(`/api/quant/bots/${enc(botId)}`, "PATCH", payload),
+  deleteQuantBot: (botId: string) => jsonReq<{ deleted: string }>(`/api/quant/bots/${enc(botId)}`, "DELETE"),
+  startQuantBot: (botId: string) => jsonReq<QuantBot>(`/api/quant/bots/${enc(botId)}/start`, "POST", {}),
+  pauseQuantBot: (botId: string) => jsonReq<QuantBot>(`/api/quant/bots/${enc(botId)}/pause`, "POST", {}),
+  closeQuantBotAll: (botId: string) => jsonReq<QuantBot>(`/api/quant/bots/${enc(botId)}/close-all`, "POST", {}),
+  emergencyStopQuant: () => jsonReq<{ stopped_count: number; errors: string[] }>("/api/quant/emergency-stop", "POST", {}),
 };
 
 export function createQuoteSocket(

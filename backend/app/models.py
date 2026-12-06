@@ -346,3 +346,219 @@ class AggregatedNewsItemModel(NewsItemModel):
 
 class AggregatedNewsResponse(BaseModel):
     scope: str; updated_at: int; items: list[AggregatedNewsItemModel]
+
+
+QuantEnv = Literal["simulated", "live"]
+QuantStrategyType = Literal["trend_breakout", "spot_grid", "momentum_rotation"]
+QuantInstrumentMode = Literal["spot", "swap"]
+QuantLeverageMode = Literal["volatility_target", "signal_strength", "fixed"]
+QuantBotStatus = Literal["running", "paused", "halted", "error"]
+
+
+class QuantCredentialStatusModel(BaseModel):
+    env: QuantEnv
+    has_credentials: bool = False
+    api_key_mask: str = ""
+    verified: bool = False
+    last_verified_at: int | None = None
+    last_balance_usdt: float | None = None
+    updated_at: int = 0
+
+
+class QuantCredentialSaveRequest(BaseModel):
+    env: QuantEnv
+    api_key: str = Field(..., min_length=4, max_length=200)
+    secret_key: str = Field(..., min_length=4, max_length=200)
+    passphrase: str = Field(..., min_length=1, max_length=200)
+
+
+class QuantGlobalConfigModel(BaseModel):
+    active_env: QuantEnv = "simulated"
+    live_unlocked: bool = False
+    feishu_enabled: bool = True
+    feishu_webhook_url: str = ""
+    has_feishu_secret: bool = False
+    telegram_enabled: bool = False
+    telegram_chat_id: str = ""
+    has_telegram_token: bool = False
+    telegram_api_base: str = ""
+    daily_report_enabled: bool = True
+    max_spread_bps: float = 25.0
+
+
+class QuantGlobalConfigPatchRequest(BaseModel):
+    active_env: QuantEnv | None = None
+    unlock_confirm_phrase: str = ""
+    lock_live: bool = False
+    feishu_enabled: bool | None = None
+    feishu_webhook_url: str | None = None
+    feishu_webhook_secret: str | None = None
+    telegram_enabled: bool | None = None
+    telegram_bot_token: str | None = None
+    telegram_chat_id: str | None = None
+    telegram_api_base: str | None = None
+    daily_report_enabled: bool | None = None
+    max_spread_bps: float | None = Field(default=None, ge=1.0, le=500.0)
+
+
+class QuantInstrumentRuleModel(BaseModel):
+    inst_id: str
+    inst_type: Literal["SPOT", "SWAP"]
+    base_ccy: str = ""
+    quote_ccy: str = "USDT"
+    min_sz: float = 0.01
+    lot_sz: float = 0.01
+    tick_sz: float = 0.01
+    ct_val: float = 1.0
+    max_lever: int = 1
+    last_price: float | None = None
+    min_notional_usdt: float | None = None
+    category: Literal["us_stock_spot", "us_stock_swap", "crypto_spot", "crypto_swap"] = "crypto_spot"
+    display_name: str = ""
+
+
+class QuantPresetBasketModel(BaseModel):
+    id: str
+    name: str
+    description: str
+    spot_symbols: list[str]
+    swap_symbols: list[str]
+
+
+class QuantBotCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    env: QuantEnv = "simulated"
+    strategy_type: QuantStrategyType
+    instrument_mode: QuantInstrumentMode = "swap"
+    basket_id: str = Field(default="balanced_allstar", max_length=40)
+    symbols: list[SymbolStr] = Field(..., min_length=1, max_length=20)
+    interval: IntervalStr = "15m"
+    budget_usdt: float = Field(default=10.0, ge=1.0, le=1000000.0)
+    leverage_mode: QuantLeverageMode = "volatility_target"
+    max_leverage: int = Field(default=20, ge=1, le=50)
+    risk_per_trade_pct: float = Field(default=3.0, ge=0.5, le=25.0)
+    max_daily_loss_pct: float = Field(default=8.0, ge=1.0, le=80.0)
+    max_drawdown_pct: float = Field(default=15.0, ge=2.0, le=90.0)
+    params: dict[str, Any] = Field(default_factory=dict)
+    auto_start: bool = False
+
+
+class QuantBotUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    symbols: list[SymbolStr] | None = Field(default=None, min_length=1, max_length=20)
+    interval: IntervalStr | None = None
+    budget_usdt: float | None = Field(default=None, ge=1.0, le=1000000.0)
+    leverage_mode: QuantLeverageMode | None = None
+    max_leverage: int | None = Field(default=None, ge=1, le=50)
+    risk_per_trade_pct: float | None = Field(default=None, ge=0.5, le=25.0)
+    max_daily_loss_pct: float | None = Field(default=None, ge=1.0, le=80.0)
+    max_drawdown_pct: float | None = Field(default=None, ge=2.0, le=90.0)
+    params: dict[str, Any] | None = None
+
+
+class QuantOrderModel(BaseModel):
+    id: str
+    bot_id: str
+    env: QuantEnv
+    symbol: str
+    inst_type: str
+    side: str
+    pos_side: str = "net"
+    action: str
+    ord_type: str = "market"
+    leverage: int = 1
+    sz: float
+    notional_usdt: float = 0.0
+    req_price: float | None = None
+    fill_price: float | None = None
+    fee_usdt: float = 0.0
+    realized_pnl_usdt: float | None = None
+    okx_ord_id: str = ""
+    okx_algo_id: str = ""
+    status: str
+    reason: str = ""
+    error_msg: str = ""
+    created_at: int
+
+
+class QuantEquityPointModel(BaseModel):
+    ts: int
+    equity_usdt: float
+    realized_pnl_usdt: float = 0.0
+    unrealized_pnl_usdt: float = 0.0
+
+
+class QuantBotModel(BaseModel):
+    id: str
+    name: str
+    env: QuantEnv
+    strategy_type: QuantStrategyType
+    instrument_mode: QuantInstrumentMode
+    basket_id: str = "custom"
+    symbols: list[str]
+    interval: str
+    budget_usdt: float
+    leverage_mode: QuantLeverageMode
+    max_leverage: int
+    risk_per_trade_pct: float
+    max_daily_loss_pct: float
+    max_drawdown_pct: float
+    params: dict[str, Any] = Field(default_factory=dict)
+    status: QuantBotStatus
+    halt_reason: str = ""
+    state: dict[str, Any] = Field(default_factory=dict)
+    equity_curve: list[QuantEquityPointModel] = Field(default_factory=list)
+    created_at: int
+    updated_at: int
+
+
+class QuantBacktestRequest(BaseModel):
+    strategy_type: QuantStrategyType
+    instrument_mode: QuantInstrumentMode = "swap"
+    symbols: list[SymbolStr] = Field(..., min_length=1, max_length=12)
+    interval: IntervalStr = "15m"
+    budget_usdt: float = Field(default=10.0, ge=1.0, le=1000000.0)
+    leverage_mode: QuantLeverageMode = "volatility_target"
+    max_leverage: int = Field(default=20, ge=1, le=50)
+    risk_per_trade_pct: float = Field(default=3.0, ge=0.5, le=25.0)
+    max_daily_loss_pct: float = Field(default=8.0, ge=1.0, le=80.0)
+    max_drawdown_pct: float = Field(default=15.0, ge=2.0, le=90.0)
+    fee_rate: float = Field(default=0.001, ge=0.0, le=0.02)
+    slippage_bps: float = Field(default=2.0, ge=0.0, le=100.0)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class QuantBacktestTradeModel(BaseModel):
+    symbol: str
+    side: Literal["long", "short"]
+    leverage: int = 1
+    qty: float
+    notional_usdt: float
+    entry_time: int
+    exit_time: int
+    entry_price: float
+    exit_price: float
+    fee_usdt: float
+    pnl_usdt: float
+    return_pct: float
+    reason: str = ""
+
+
+class QuantBacktestResponse(BaseModel):
+    strategy_type: QuantStrategyType
+    symbols: list[str]
+    interval: str
+    budget_usdt: float
+    metrics: BacktestMetricsModel
+    trades: list[QuantBacktestTradeModel]
+    equity_curve: list[BacktestEquityPointModel]
+    warnings: list[str] = Field(default_factory=list)
+
+
+class QuantDashboardSnapshotModel(BaseModel):
+    global_config: QuantGlobalConfigModel
+    credentials: dict[QuantEnv, QuantCredentialStatusModel]
+    baskets: list[QuantPresetBasketModel]
+    bots: list[QuantBotModel]
+    recent_orders: list[QuantOrderModel]
+

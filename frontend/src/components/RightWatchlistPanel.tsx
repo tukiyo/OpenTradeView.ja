@@ -471,7 +471,7 @@ export function RightWatchlistPanel({ embedded = false, onSelectSymbol }: { embe
   }
 
   return (
-    <div className="hidden lg:flex shrink-0 h-full overflow-hidden">
+    <div className="hidden lg:flex shrink-0 h-full overflow-visible">
       {rightDrawerOpen && (
         <aside style={{ width: rightDrawerWidth }} className="relative flex flex-col border-l border-[var(--tv-border)] bg-[var(--tv-panel)] overflow-hidden" data-testid="right-drawer-panel">
           <div onPointerDown={handleStartResize} title="左右拖拽调整右侧抽屉宽度" className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-[var(--tv-accent)]/60 z-30" />

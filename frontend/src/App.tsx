@@ -11,7 +11,7 @@ import { PasswordGate } from "./components/PasswordGate";
 import { ReplayControlBar } from "./components/ReplayControlBar";
 import { RightWatchlistPanel } from "./components/RightWatchlistPanel";
 import { TopToolbar } from "./components/TopToolbar";
-import { createQuoteSocket } from "./services/api";
+import { api, createQuoteSocket } from "./services/api";
 import { useActivePane, useAppStore } from "./store/useAppStore";
 import type { AlertToastPayload, Bar } from "./types/market";
 import { playAlertSound } from "./utils/sound";
@@ -23,22 +23,23 @@ const PineInputsModal = lazy(() => import("./components/PineInputsModal").then((
 const ChartSettingsModal = lazy(() => import("./components/ChartSettingsModal").then((m) => ({ default: m.ChartSettingsModal })));
 const CompareSymbolModal = lazy(() => import("./components/CompareSymbolModal").then((m) => ({ default: m.CompareSymbolModal })));
 const MarketHeatmapView = lazy(() => import("./components/MarketHeatmapView").then((m) => ({ default: m.MarketHeatmapView })));
+const QuantConsoleView = lazy(() => import("./components/QuantConsoleView").then((m) => ({ default: m.QuantConsoleView })));
 
 export default function App() {
   const activePane = useActivePane();
   const {
-    authChecked, authRequired, authenticated, panes, watchlist, selectedDrawingId, heatmapFullscreen, activeWatchlistGroupId,
+    authChecked, authRequired, authenticated, panes, watchlist, selectedDrawingId, heatmapFullscreen, quantFullscreen, activeWatchlistGroupId,
     searchModalOpen, indicatorModalOpen, pineImportModalOpen, editingInputsScriptId, chartSettingsModalOpen, compareModalOpen,
     checkAuth, loadWatchlist, loadWatchlistGroups, loadHeatmapPresets, bootstrapDefaultLayout,
     loadAlerts, loadScripts, loadIndicatorTemplates, loadPaperAccount,
-    upsertQuote, upsertLiveBar, setStreamStatus, pushAlertToast,
+    upsertQuote, upsertLiveBar, setStreamStatus, pushAlertToast, setQuantRunningCount, bumpQuantUpdateSeq, showToast,
     setSearchModalOpen, setPineImportModalOpen, setEditingInputsScriptId, setChartSettingsModalOpen,
-    setCompareModalOpen, setHeatmapFullscreen, setActiveTool, deleteDrawing, undoDrawing, redoDrawing, exitReplay,
+    setCompareModalOpen, setHeatmapFullscreen, setQuantFullscreen, setActiveTool, deleteDrawing, undoDrawing, redoDrawing, exitReplay,
   } = useAppStore(
     useShallow((s) => ({
       authChecked: s.authChecked, authRequired: s.authRequired, authenticated: s.authenticated,
       panes: s.panes, watchlist: s.watchlist, selectedDrawingId: s.selectedDrawingId,
-      heatmapFullscreen: s.heatmapFullscreen, activeWatchlistGroupId: s.activeWatchlistGroupId,
+      heatmapFullscreen: s.heatmapFullscreen, quantFullscreen: s.quantFullscreen, activeWatchlistGroupId: s.activeWatchlistGroupId,
       searchModalOpen: s.searchModalOpen, indicatorModalOpen: s.indicatorModalOpen,
       pineImportModalOpen: s.pineImportModalOpen, editingInputsScriptId: s.editingInputsScriptId,
       chartSettingsModalOpen: s.chartSettingsModalOpen, compareModalOpen: s.compareModalOpen,
@@ -47,9 +48,10 @@ export default function App() {
       loadAlerts: s.loadAlerts, loadScripts: s.loadScripts, loadIndicatorTemplates: s.loadIndicatorTemplates,
       loadPaperAccount: s.loadPaperAccount, upsertQuote: s.upsertQuote, upsertLiveBar: s.upsertLiveBar,
       setStreamStatus: s.setStreamStatus, pushAlertToast: s.pushAlertToast,
+      setQuantRunningCount: s.setQuantRunningCount, bumpQuantUpdateSeq: s.bumpQuantUpdateSeq, showToast: s.showToast,
       setSearchModalOpen: s.setSearchModalOpen, setPineImportModalOpen: s.setPineImportModalOpen,
       setEditingInputsScriptId: s.setEditingInputsScriptId, setChartSettingsModalOpen: s.setChartSettingsModalOpen,
-      setCompareModalOpen: s.setCompareModalOpen, setHeatmapFullscreen: s.setHeatmapFullscreen,
+      setCompareModalOpen: s.setCompareModalOpen, setHeatmapFullscreen: s.setHeatmapFullscreen, setQuantFullscreen: s.setQuantFullscreen,
       setActiveTool: s.setActiveTool, deleteDrawing: s.deleteDrawing, undoDrawing: s.undoDrawing,
       redoDrawing: s.redoDrawing, exitReplay: s.exitReplay,
     }))
@@ -67,10 +69,11 @@ export default function App() {
     void loadScripts();
     void loadIndicatorTemplates();
     void loadPaperAccount();
+    api.getQuantDashboard().then((snap) => setQuantRunningCount(snap.bots.filter((b) => b.status === "running").length)).catch(() => undefined);
   }, [
     authChecked, authRequired, authenticated,
     loadWatchlist, loadWatchlistGroups, loadHeatmapPresets, bootstrapDefaultLayout,
-    loadAlerts, loadScripts, loadIndicatorTemplates, loadPaperAccount,
+    loadAlerts, loadScripts, loadIndicatorTemplates, loadPaperAccount, setQuantRunningCount,
   ]);
 
   const sockRef = useRef<ReturnType<typeof createQuoteSocket> | null>(null);
@@ -114,13 +117,17 @@ export default function App() {
           const alertPayload = msg.data as unknown as AlertToastPayload;
           pushAlertToast(alertPayload);
           if (alertPayload.sound !== false) playAlertSound();
+        } else if (msg.type === "quant_update" && msg.data) {
+          const qData = msg.data as unknown as { message?: string };
+          bumpQuantUpdateSeq();
+          if (qData.message) showToast(qData.message);
         }
       },
       (connected) => setStreamStatus({ connected, ...(!connected ? { mode: "reconnecting" } : {}) })
     );
     sockRef.current = sock;
     return () => { sock.close(); if (sockRef.current === sock) sockRef.current = null; };
-  }, [authChecked, authRequired, authenticated, upsertQuote, upsertLiveBar, setStreamStatus, pushAlertToast]);
+  }, [authChecked, authRequired, authenticated, upsertQuote, upsertLiveBar, setStreamStatus, pushAlertToast, bumpQuantUpdateSeq, showToast]);
 
   useEffect(() => {
     if (!sockRef.current) return;
@@ -143,7 +150,7 @@ export default function App() {
       if (e.key === "Escape") {
         setActiveTool("crosshair"); setSearchModalOpen(false); setPineImportModalOpen(false);
         setEditingInputsScriptId(null); setChartSettingsModalOpen(false); setCompareModalOpen(false);
-        setHeatmapFullscreen(false);
+        setHeatmapFullscreen(false); setQuantFullscreen(false);
         if (useAppStore.getState().replay.selectingCutPoint) exitReplay();
         return;
       }
@@ -153,7 +160,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     selectedDrawingId, setSearchModalOpen, setPineImportModalOpen, setEditingInputsScriptId,
-    setChartSettingsModalOpen, setCompareModalOpen, setHeatmapFullscreen, setActiveTool,
+    setChartSettingsModalOpen, setCompareModalOpen, setHeatmapFullscreen, setQuantFullscreen, setActiveTool,
     deleteDrawing, undoDrawing, redoDrawing, exitReplay,
   ]);
 
@@ -192,6 +199,7 @@ export default function App() {
         {chartSettingsModalOpen && <ChartSettingsModal />}
         {compareModalOpen && <CompareSymbolModal />}
         {heatmapFullscreen && <MarketHeatmapView mode="fullscreen" />}
+        {quantFullscreen && <QuantConsoleView />}
       </Suspense>
     </div>
   );

@@ -191,3 +191,158 @@ export interface CalendarDayGroup { date: string; events: CalendarEventItem[]; }
 export interface CalendarResponse { scope: string; updated_at: number; days: CalendarDayGroup[]; }
 export interface AggregatedNewsItem extends NewsItem { symbol: string; }
 export interface AggregatedNewsResponse { scope: string; updated_at: number; items: AggregatedNewsItem[]; }
+
+export type QuantEnv = "simulated" | "live";
+export type QuantStrategyType = "trend_breakout" | "spot_grid" | "momentum_rotation";
+export type QuantInstrumentMode = "spot" | "swap";
+export type QuantLeverageMode = "volatility_target" | "signal_strength" | "fixed";
+export type QuantBotStatus = "running" | "paused" | "halted" | "error";
+
+export interface QuantCredentialStatus {
+  env: QuantEnv;
+  has_credentials: boolean;
+  api_key_mask: string;
+  verified: boolean;
+  last_verified_at: number | null;
+  last_balance_usdt: number | null;
+  updated_at: number;
+}
+
+export interface QuantGlobalConfig {
+  active_env: QuantEnv;
+  live_unlocked: boolean;
+  feishu_enabled: boolean;
+  feishu_webhook_url: string;
+  has_feishu_secret: boolean;
+  telegram_enabled: boolean;
+  telegram_chat_id: string;
+  has_telegram_token: boolean;
+  telegram_api_base: string;
+  daily_report_enabled: boolean;
+  max_spread_bps: number;
+}
+
+export interface QuantInstrumentRule {
+  inst_id: string;
+  inst_type: "SPOT" | "SWAP";
+  base_ccy: string;
+  quote_ccy: string;
+  min_sz: number;
+  lot_sz: number;
+  tick_sz: number;
+  ct_val: number;
+  max_lever: number;
+  last_price: number | null;
+  min_notional_usdt: number | null;
+  category: "us_stock_spot" | "us_stock_swap" | "crypto_spot" | "crypto_swap";
+  display_name: string;
+}
+
+export interface QuantPresetBasket {
+  id: string;
+  name: string;
+  description: string;
+  spot_symbols: string[];
+  swap_symbols: string[];
+}
+
+export interface QuantEquityPoint {
+  ts: number;
+  equity_usdt: number;
+  realized_pnl_usdt: number;
+  unrealized_pnl_usdt: number;
+}
+
+export interface QuantBot {
+  id: string;
+  name: string;
+  env: QuantEnv;
+  strategy_type: QuantStrategyType;
+  instrument_mode: QuantInstrumentMode;
+  basket_id: string;
+  symbols: string[];
+  interval: Interval | string;
+  budget_usdt: number;
+  leverage_mode: QuantLeverageMode;
+  max_leverage: number;
+  risk_per_trade_pct: number;
+  max_daily_loss_pct: number;
+  max_drawdown_pct: number;
+  params: Record<string, unknown>;
+  status: QuantBotStatus;
+  halt_reason: string;
+  state: Record<string, unknown>;
+  equity_curve: QuantEquityPoint[];
+  created_at: number;
+  updated_at: number;
+}
+
+export interface QuantOrder {
+  id: string;
+  bot_id: string;
+  env: QuantEnv;
+  symbol: string;
+  inst_type: string;
+  side: string;
+  pos_side: string;
+  action: string;
+  ord_type: string;
+  leverage: number;
+  sz: number;
+  notional_usdt: number;
+  req_price: number | null;
+  fill_price: number | null;
+  fee_usdt: number;
+  realized_pnl_usdt: number | null;
+  okx_ord_id: string;
+  okx_algo_id: string;
+  status: string;
+  reason: string;
+  error_msg: string;
+  created_at: number;
+}
+
+export interface QuantBacktestTrade {
+  symbol: string;
+  side: "long" | "short";
+  leverage: number;
+  qty: number;
+  notional_usdt: number;
+  entry_time: number;
+  exit_time: number;
+  entry_price: number;
+  exit_price: number;
+  fee_usdt: number;
+  pnl_usdt: number;
+  return_pct: number;
+  reason: string;
+}
+
+export interface QuantBacktestResponse {
+  strategy_type: QuantStrategyType;
+  symbols: string[];
+  interval: string;
+  budget_usdt: number;
+  metrics: BacktestMetrics;
+  trades: QuantBacktestTrade[];
+  equity_curve: BacktestEquityPoint[];
+  warnings: string[];
+}
+
+export interface QuantDashboardSnapshot {
+  global_config: QuantGlobalConfig;
+  credentials: Record<QuantEnv, QuantCredentialStatus>;
+  baskets: QuantPresetBasket[];
+  bots: QuantBot[];
+  recent_orders: QuantOrder[];
+}
+
+export interface QuantGridRecommendation {
+  last_price: number;
+  lower_price: number;
+  upper_price: number;
+  grid_count: number;
+  step_price: number;
+  profit_per_grid_pct: number;
+  levels: number[];
+}

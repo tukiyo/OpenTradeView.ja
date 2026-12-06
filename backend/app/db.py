@@ -19,7 +19,7 @@ DEFAULT_WATCHLIST: list[tuple[str, str, str]] = [tuple(x) for x in _DEFAULTS["de
 DEFAULT_INDICATOR_TEMPLATES: list[tuple[str, str, str]] = [
     tuple(x) for x in _DEFAULTS["default_indicator_templates"]
 ]
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _MISALIGNED_PREDICATE = (
     "((interval='1m' AND ts%60!=0) OR (interval='2m' AND ts%120!=0) "
@@ -102,6 +102,74 @@ CREATE TABLE IF NOT EXISTS heatmap_presets (
     symbols_json TEXT NOT NULL, updated_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS quant_credentials (
+    env TEXT PRIMARY KEY,
+    api_key_enc TEXT NOT NULL DEFAULT '',
+    secret_key_enc TEXT NOT NULL DEFAULT '',
+    passphrase_enc TEXT NOT NULL DEFAULT '',
+    api_key_mask TEXT NOT NULL DEFAULT '',
+    verified INTEGER NOT NULL DEFAULT 0,
+    last_verified_at INTEGER,
+    last_balance_usdt REAL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quant_bots (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    env TEXT NOT NULL DEFAULT 'simulated',
+    strategy_type TEXT NOT NULL,
+    instrument_mode TEXT NOT NULL DEFAULT 'swap',
+    basket_id TEXT NOT NULL DEFAULT 'custom',
+    symbols_json TEXT NOT NULL,
+    interval TEXT NOT NULL DEFAULT '15m',
+    budget_usdt REAL NOT NULL DEFAULT 10.0,
+    leverage_mode TEXT NOT NULL DEFAULT 'volatility_target',
+    max_leverage INTEGER NOT NULL DEFAULT 20,
+    risk_per_trade_pct REAL NOT NULL DEFAULT 3.0,
+    max_daily_loss_pct REAL NOT NULL DEFAULT 8.0,
+    max_drawdown_pct REAL NOT NULL DEFAULT 15.0,
+    params_json TEXT NOT NULL DEFAULT '{{}}',
+    status TEXT NOT NULL DEFAULT 'paused',
+    halt_reason TEXT NOT NULL DEFAULT '',
+    state_json TEXT NOT NULL DEFAULT '{{}}',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quant_bots_status ON quant_bots(status, env);
+CREATE TABLE IF NOT EXISTS quant_orders (
+    id TEXT PRIMARY KEY,
+    bot_id TEXT NOT NULL,
+    env TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    inst_type TEXT NOT NULL,
+    side TEXT NOT NULL,
+    pos_side TEXT NOT NULL DEFAULT 'net',
+    action TEXT NOT NULL,
+    ord_type TEXT NOT NULL DEFAULT 'market',
+    leverage INTEGER NOT NULL DEFAULT 1,
+    sz REAL NOT NULL,
+    notional_usdt REAL NOT NULL DEFAULT 0.0,
+    req_price REAL,
+    fill_price REAL,
+    fee_usdt REAL NOT NULL DEFAULT 0.0,
+    realized_pnl_usdt REAL,
+    okx_ord_id TEXT NOT NULL DEFAULT '',
+    okx_algo_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    error_msg TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quant_orders_bot_ts ON quant_orders(bot_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_quant_orders_env_ts ON quant_orders(env, created_at DESC);
+CREATE TABLE IF NOT EXISTS quant_equity_points (
+    bot_id TEXT NOT NULL,
+    ts INTEGER NOT NULL,
+    equity_usdt REAL NOT NULL,
+    realized_pnl_usdt REAL NOT NULL DEFAULT 0.0,
+    unrealized_pnl_usdt REAL NOT NULL DEFAULT 0.0,
+    PRIMARY KEY (bot_id, ts)
+);
 """
 
 _POOL_LOCK = threading.Lock()
