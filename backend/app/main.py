@@ -15,11 +15,13 @@ from app.providers.base import MarketDataProvider
 from app.providers.composite import CompositeMarketDataProvider
 from app.providers.okx import OkxProvider
 from app.providers.yahoo import YahooProvider
-from app.routers import alerts, backtest, drawings, layouts, market, market_hub, notes, paper, scripts, templates, watchlist, ws
+from app.routers import alerts, backtest, drawings, layouts, market, market_hub, notes, paper, quant, scripts, templates, watchlist, ws
 from app.services.alert_engine import AlertEngine
 from app.services.archiver import BackgroundArchiver
 from app.services.bar_store import BarStoreService
 from app.services.market_hub import MarketHubService
+from app.services.okx_trader import OkxTrader
+from app.services.quant_engine import QuantEngine
 from app.services.streamer import QuoteStreamer
 
 PUBLIC_API_PATHS = {"/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
@@ -70,6 +72,13 @@ def create_app(
         interval_sec=settings.openview_alert_interval_sec,
     )
     market_hub_service = MarketHubService(provider=effective_provider, db_path=effective_db_path)
+    quant_engine = QuantEngine(
+        bar_store=bar_store,
+        streamer=streamer,
+        trader=OkxTrader(),
+        db_path=effective_db_path,
+        interval_sec=settings.openview_quant_interval_sec,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -78,10 +87,12 @@ def create_app(
             archiver.start()
             streamer.start()
             alert_engine.start()
+            quant_engine.start()
         try:
             yield
         finally:
             if bg_enabled:
+                await quant_engine.stop()
                 await alert_engine.stop()
                 await archiver.stop()
                 await streamer.stop()
@@ -96,6 +107,7 @@ def create_app(
     app.state.streamer = streamer
     app.state.alert_engine = alert_engine
     app.state.market_hub = market_hub_service
+    app.state.quant_engine = quant_engine
 
     raw_origins = [o.strip() for o in settings.openview_cors_origins.split(",") if o.strip()]
     if not raw_origins or raw_origins == ["*"]:
@@ -133,6 +145,7 @@ def create_app(
         alerts.router,
         templates.router,
         paper.router,
+        quant.router,
         notes.router,
         market_hub.router,
         ws.router,

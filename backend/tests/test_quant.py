@@ -1,0 +1,464 @@
+"""欧易自动量化系统单元测试与集成测试（全 Mock 零外网，覆盖加解密/签名隔离/动态杠杆/三套策略/分级熔断/实盘锁）。"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import math
+from pathlib import Path
+import time
+from typing import Any
+
+from fastapi.testclient import TestClient
+import pytest
+
+from app.config import settings
+from app.core.crypto_vault import decrypt_secret, encrypt_secret, mask_secret
+from app.main import create_app
+from app.models import (
+    BarModel,
+    QuantBacktestRequest,
+    QuantInstrumentRuleModel,
+    QuoteModel,
+    SearchResultModel,
+)
+from app.providers.base import MarketDataProvider
+from app.services.okx_trader import (
+    OkxCredentials,
+    OkxTrader,
+    build_okx_auth_headers,
+    quantize_price,
+    quantize_size,
+)
+from app.services.quant_strategies import (
+    PRESET_BASKETS,
+    compute_dynamic_sizing,
+    evaluate_momentum_rotation,
+    evaluate_trend_breakout_signal,
+    recommend_grid_range,
+    run_quant_backtest,
+)
+
+
+def _make_bars(
+    prices: list[float],
+    *,
+    start_ts: int = 1_759_999_500,
+    step_sec: int = 900,
+    volatility: float = 0.008,
+    volumes: list[float] | None = None,
+) -> list[BarModel]:
+    bars: list[BarModel] = []
+    for i, c in enumerate(prices):
+        prev = prices[i - 1] if i > 0 else c
+        hi = max(prev, c) * (1.0 + volatility)
+        lo = min(prev, c) * (1.0 - volatility)
+        vol = volumes[i] if volumes else 1000.0
+        bars.append(
+            BarModel(
+                ts=start_ts + i * step_sec,
+                open=round(prev, 6),
+                high=round(hi, 6),
+                low=round(lo, 6),
+                close=round(c, 6),
+                volume=vol,
+                session="24x7",
+                trade_date="2025-10-09",
+            )
+        )
+    return bars
+
+
+class _DummyQuantMarketProvider(MarketDataProvider):
+    async def fetch_bars(self, symbol: str, interval: str, period: str | None = None) -> list[BarModel]:
+        sym = symbol.upper()
+        n = 160
+        if "SOL" in sym:
+            prices = [60.0 + 4.0 * math.sin(i / 4.0) + (0.15 * i if i > 80 else 0.0) for i in range(n)]
+        elif "NVDA" in sym:
+            prices = [130.0 + 0.28 * i + 1.5 * math.sin(i / 5.0) for i in range(n)]
+        else:
+            prices = [400.0 - 0.1 * i + 3.0 * math.sin(i / 6.0) for i in range(n)]
+        return _make_bars(prices)
+
+    async def fetch_quote(self, symbol: str) -> QuoteModel:
+        return QuoteModel(symbol=symbol.upper(), price=140.0)
+
+    async def search_symbols(self, query: str) -> list[SearchResultModel]:
+        return []
+
+    async def fetch_summary(self, symbol: str) -> dict[str, Any]:
+        return {"symbol": symbol}
+
+
+def test_crypto_vault_roundtrip_tamper_and_mask(tmp_path: Path):
+    db_file = str(tmp_path / "vault.db")
+    plain = "okx-api-key-99887766"
+    token = encrypt_secret(plain, db_file)
+    assert token.startswith("ov1:")
+    assert plain not in token
+    assert decrypt_secret(token, db_file) == plain
+    assert encrypt_secret("", db_file) == ""
+    assert decrypt_secret("", db_file) == ""
+
+    # 篡改密文应拒绝解密
+    tampered = token[:-4] + ("AAAA" if not token.endswith("AAAA") else "BBBB")
+    with pytest.raises(ValueError):
+        decrypt_secret(tampered, db_file)
+
+    assert mask_secret("ab12cd34ef56") == "ab12****ef56"
+    assert mask_secret("12345") == "1****5"
+
+
+def test_okx_headers_env_isolation_and_precision_quantization():
+    sim_creds = OkxCredentials("k1", "s1", "p1", env="simulated")
+    live_creds = OkxCredentials("k2", "s2", "p2", env="live")
+
+    sim_hdrs = build_okx_auth_headers(sim_creds, "GET", "/api/v5/account/balance", "", "2026-01-01T00:00:00.000Z")
+    live_hdrs = build_okx_auth_headers(live_creds, "GET", "/api/v5/account/balance", "", "2026-01-01T00:00:00.000Z")
+
+    assert sim_hdrs["x-simulated-trading"] == "1"
+    assert "x-simulated-trading" not in live_hdrs
+    assert sim_hdrs["OK-ACCESS-SIGN"] != ""
+
+    assert quantize_size(0.159, 0.01, 0.01) == pytest.approx(0.15)
+    assert quantize_size(0.009, 0.01, 0.01) == 0.0
+    assert quantize_price(141.294, 0.01) == pytest.approx(141.29)
+    assert quantize_price(141.296, 0.01) == pytest.approx(141.30)
+
+
+@pytest.mark.asyncio
+async def test_okx_trader_isolated_leverage_and_place_order_mock(monkeypatch):
+    trader = OkxTrader(base_url="https://mock.okx")
+    recorded_calls: list[tuple[str, str, dict[str, str], Any]] = []
+
+    class _Resp:
+        def __init__(self, status_code: int, body: dict[str, Any]) -> None:
+            self.status_code = status_code
+            self._body = body
+
+        def json(self) -> dict[str, Any]:
+            return self._body
+
+    class _FakeHttp:
+        async def get(self, url: str, params: Any = None, headers: dict[str, str] | None = None, timeout: float = 10.0):
+            recorded_calls.append(("GET", url, dict(headers or {}), params))
+            if url.endswith("/api/v5/public/instruments"):
+                inst_type = (params or {}).get("instType")
+                if inst_type == "SWAP":
+                    return _Resp(200, {"code": "0", "data": [{"instId": "NVDA-USDT-SWAP", "state": "live", "minSz": "0.01", "lotSz": "0.01", "tickSz": "0.01", "ctVal": "1", "lever": "50", "settleCcy": "USDT"}]})
+                return _Resp(200, {"code": "0", "data": [{"instId": "XNVDA-USDT", "state": "live", "minSz": "0.01", "lotSz": "0.01", "tickSz": "0.01", "baseCcy": "XNVDA", "quoteCcy": "USDT"}]})
+            return _Resp(200, {"code": "0", "data": [{"instId": "NVDA-USDT-SWAP", "last": "141.4", "bidPx": "141.39", "askPx": "141.40"}]})
+
+        async def request(self, method: str, url: str, content: bytes | None = None, headers: dict[str, str] | None = None, timeout: float = 12.0):
+            import json as _json
+            body = _json.loads(content.decode("utf-8")) if content else None
+            recorded_calls.append((method, url, dict(headers or {}), body))
+            if "/account/set-leverage" in url:
+                return _Resp(200, {"code": "0", "data": [{"lever": body["lever"], "mgnMode": body["mgnMode"]}]})
+            if "/trade/order" in url:
+                return _Resp(200, {"code": "0", "data": [{"ordId": "ORD-999", "sCode": "0"}]})
+            return _Resp(200, {"code": "0", "data": [{"totalEq": "10.0", "details": [{"ccy": "USDT", "availBal": "10.0", "eq": "10.0"}]}]})
+
+    monkeypatch.setattr(trader, "_client", lambda: _FakeHttp())
+    creds = OkxCredentials("ak", "sk", "pp", env="simulated")
+
+    eff_lever = await trader.set_isolated_leverage(creds, "NVDA-USDT-SWAP", 35)
+    assert eff_lever == 35
+    set_lev_call = [c for c in recorded_calls if "set-leverage" in c[1]][-1]
+    assert set_lev_call[2]["x-simulated-trading"] == "1"
+    assert set_lev_call[3]["mgnMode"] == "isolated"
+
+    ord_res = await trader.place_order(
+        creds,
+        "NVDA-USDT-SWAP",
+        "buy",
+        0.556,
+        sl_trigger_px=135.123,
+        tp_trigger_px=155.789,
+    )
+    assert ord_res["ord_id"] == "ORD-999"
+    assert ord_res["sz"] == pytest.approx(0.55)
+    order_call = [c for c in recorded_calls if c[1].endswith("/api/v5/trade/order")][-1]
+    assert order_call[3]["tdMode"] == "isolated"
+    assert order_call[3]["attachAlgoOrds"][0]["slTriggerPx"] == "135.12"
+    assert order_call[3]["attachAlgoOrds"][0]["tpTriggerPx"] == "155.79"
+
+
+def test_dynamic_sizing_modes_and_bounds():
+    # 稳健反推：大止损距离自动降杠杆，且严格被单品种最高杠杆钳制
+    s_wide = compute_dynamic_sizing(
+        budget_usdt=10.0,
+        price=140.0,
+        inst_type="SWAP",
+        leverage_mode="volatility_target",
+        max_leverage=50,
+        inst_max_lever=20,
+        risk_per_trade_pct=3.0,
+        stop_distance_pct=0.10,
+        lot_sz=0.01,
+        min_sz=0.01,
+    )
+    assert 1 <= s_wide.leverage <= 7
+    assert s_wide.qty > 0
+
+    # 强信号放大模式：信号强度接近 1.0 时拉高杠杆并受 inst_max_lever 钳制
+    s_weak = compute_dynamic_sizing(
+        budget_usdt=10.0,
+        price=140.0,
+        inst_type="SWAP",
+        leverage_mode="signal_strength",
+        max_leverage=50,
+        inst_max_lever=20,
+        risk_per_trade_pct=3.0,
+        stop_distance_pct=0.02,
+        signal_strength=0.1,
+    )
+    s_strong = compute_dynamic_sizing(
+        budget_usdt=10.0,
+        price=140.0,
+        inst_type="SWAP",
+        leverage_mode="signal_strength",
+        max_leverage=50,
+        inst_max_lever=20,
+        risk_per_trade_pct=3.0,
+        stop_distance_pct=0.02,
+        signal_strength=1.0,
+    )
+    assert s_strong.leverage == 20
+    assert s_strong.leverage > s_weak.leverage
+
+    # 现货永远 1x
+    s_spot = compute_dynamic_sizing(
+        budget_usdt=10.0,
+        price=60.0,
+        inst_type="SPOT",
+        leverage_mode="signal_strength",
+        max_leverage=50,
+        inst_max_lever=50,
+        risk_per_trade_pct=3.0,
+        stop_distance_pct=0.03,
+        signal_strength=1.0,
+    )
+    assert s_spot.leverage == 1
+    assert s_spot.qty > 0
+
+
+def test_three_strategies_and_10_usdt_backtest():
+    assert len(PRESET_BASKETS) == 3
+
+    # 1. 顺势突破信号 + 回测（先横盘震荡蓄势，再稳步放量突破，保证 RSI 处于健康趋势区）
+    trend_prices = [100.0 + (1.2 if i % 2 == 0 else -1.2) for i in range(25)] + [101.8, 102.6, 103.5, 104.8] + [105.0 + i * 0.8 for i in range(35)] + [133.0 - i * 1.1 for i in range(25)]
+    bars_nvda = _make_bars(trend_prices, volatility=0.005)
+    sig = evaluate_trend_breakout_signal(bars_nvda[:29], allow_short=True)
+    assert sig.action == "open_long"
+    assert sig.stop_loss is not None and sig.stop_loss < bars_nvda[28].close
+
+    bt_trend = run_quant_backtest(
+        QuantBacktestRequest(
+            strategy_type="trend_breakout",
+            instrument_mode="swap",
+            symbols=["NVDA-USDT-SWAP"],
+            interval="15m",
+            budget_usdt=10.0,
+            leverage_mode="volatility_target",
+            max_leverage=20,
+        ),
+        {"NVDA-USDT-SWAP": bars_nvda},
+        {"NVDA-USDT-SWAP": QuantInstrumentRuleModel(inst_id="NVDA-USDT-SWAP", inst_type="SWAP", min_sz=0.01, lot_sz=0.01, max_lever=50, last_price=130.0)},
+    )
+    assert bt_trend.budget_usdt == 10.0
+    assert bt_trend.metrics.total_trades >= 1
+    assert len(bt_trend.equity_curve) >= 10
+
+    # 2. 震荡区间自动网格回测
+    osc_prices = [60.0 + 5.0 * math.sin(i / 2.2) for i in range(90)]
+    bars_sol = _make_bars(osc_prices, volatility=0.015)
+    rec = recommend_grid_range(bars_sol[:30], grid_count=6)
+    assert rec["upper_price"] > rec["lower_price"]
+
+    bt_grid = run_quant_backtest(
+        QuantBacktestRequest(
+            strategy_type="spot_grid",
+            instrument_mode="spot",
+            symbols=["SOL-USDT"],
+            interval="15m",
+            budget_usdt=10.0,
+            params={"lower_price": 55.0, "upper_price": 65.0, "grid_count": 5},
+        ),
+        {"SOL-USDT": bars_sol},
+        {"SOL-USDT": QuantInstrumentRuleModel(inst_id="SOL-USDT", inst_type="SPOT", min_sz=0.01, lot_sz=0.01, max_lever=1, last_price=60.0)},
+    )
+    assert bt_grid.metrics.total_trades >= 1
+
+    # 3. 强弱轮动：全跌时应空仓避险
+    bear_bars = _make_bars([120.0 - i * 0.8 for i in range(70)])
+    rot_bear = evaluate_momentum_rotation({"XNVDA-USDT": bear_bars, "SOL-USDT": bear_bars})
+    assert rot_bear.cash_hedge is True
+    assert rot_bear.target_symbols == []
+
+    bull_bars = _make_bars([100.0 + i * 0.9 for i in range(70)])
+    rot_bull = evaluate_momentum_rotation({"XNVDA-USDT": bull_bars, "SOL-USDT": bear_bars})
+    assert rot_bull.cash_hedge is False
+    assert rot_bull.target_symbols == ["XNVDA-USDT"]
+
+
+@pytest.mark.asyncio
+async def test_risk_circuit_breaker_swap_vs_spot(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "openview_access_password", "")
+    app = create_app(db_path=str(tmp_path / "risk.db"), provider=_DummyQuantMarketProvider(), enable_background_tasks=False)
+    engine = app.state.quant_engine
+
+    # Mock trader 以测试合约全平 vs 现货保留
+    closed_swaps: list[str] = []
+    sold_spots: list[str] = []
+
+    async def _fake_balance(creds):
+        return {"usdt_available": 100.0, "usdt_equity": 100.0, "total_eq": 100.0}
+
+    async def _fake_close_swap(creds, inst_id):
+        closed_swaps.append(inst_id)
+        return {"ordId": "CLOSE-1"}
+
+    async def _fake_sell_spot(creds, base_ccy, inst_id, qty=None):
+        sold_spots.append(inst_id)
+        return {"ord_id": "SELL-1"}
+
+    async def _fake_spread(env, inst_id):
+        return {"last": 100.0, "bid": 99.9, "ask": 100.1, "spread_bps": 20.0}
+
+    monkeypatch.setattr(engine.trader, "test_connection_and_balance", _fake_balance)
+    monkeypatch.setattr(engine.trader, "close_swap_position", _fake_close_swap)
+    monkeypatch.setattr(engine.trader, "sell_spot_balance", _fake_sell_spot)
+    monkeypatch.setattr(engine.trader, "fetch_ticker_spread", _fake_spread)
+
+    with TestClient(app) as client:
+        client.post("/api/quant/credentials", json={"env": "simulated", "api_key": "sim-k1234", "secret_key": "sim-s1234", "passphrase": "sim-p"})
+        assert client.post("/api/quant/credentials/simulated/verify").status_code == 200
+
+        # 创建一台 SWAP 机器人（人工注入浮亏状态）
+        swap_bot = client.post("/api/quant/bots", json={
+            "name": "SWAP熔断测试", "env": "simulated", "strategy_type": "trend_breakout",
+            "instrument_mode": "swap", "symbols": ["NVDA-USDT-SWAP"], "interval": "15m",
+            "budget_usdt": 10.0, "max_daily_loss_pct": 5.0, "max_drawdown_pct": 10.0, "auto_start": True,
+        }).json()
+
+        # 创建一台 SPOT 机器人（人工注入浮亏状态，确认触发熔断后绝不卖出割肉）
+        spot_bot = client.post("/api/quant/bots", json={
+            "name": "SPOT保留测试", "env": "simulated", "strategy_type": "trend_breakout",
+            "instrument_mode": "spot", "symbols": ["SOL-USDT"], "interval": "15m",
+            "budget_usdt": 10.0, "max_daily_loss_pct": 5.0, "max_drawdown_pct": 10.0, "auto_start": True,
+        }).json()
+
+        # 修改本地 state 与实时报价让持仓出现明显浮亏（触发 >5% 日亏）
+        engine.streamer._latest_quotes.set("NVDA-USDT-SWAP", QuoteModel(symbol="NVDA-USDT-SWAP", price=120.0))
+        engine.streamer._latest_quotes.set("SOL-USDT", QuoteModel(symbol="SOL-USDT", price=120.0))
+        today_utc = datetime.now(timezone.utc).date().isoformat()
+        from app.db import get_db
+        import json as _json
+        with get_db(str(tmp_path / "risk.db"), write=True) as conn:
+            swap_state = {
+                "cash_usdt": 5.0, "equity_usdt": 10.0, "realized_pnl_usdt": 0.0, "unrealized_pnl_usdt": 0.0,
+                "day_str": today_utc, "day_start_equity": 10.0, "peak_equity": 10.0, "buy_paused": False,
+                "positions": {"NVDA-USDT-SWAP": {"inst_type": "SWAP", "side": "long", "qty": 0.1, "entry_px": 170.0, "ct_val": 1.0, "leverage": 3, "margin_usdt": 5.0}},
+                "grid_lots": {}, "last_equity_point_ts": int(time.time()),
+            }
+            spot_state = {
+                "cash_usdt": 2.0, "equity_usdt": 10.0, "realized_pnl_usdt": 0.0, "unrealized_pnl_usdt": 0.0,
+                "day_str": today_utc, "day_start_equity": 10.0, "peak_equity": 10.0, "buy_paused": False,
+                "positions": {"SOL-USDT": {"inst_type": "SPOT", "side": "long", "qty": 0.04, "entry_px": 250.0, "ct_val": 1.0, "leverage": 1, "margin_usdt": 8.0}},
+                "grid_lots": {}, "last_equity_point_ts": int(time.time()),
+            }
+            conn.execute("UPDATE quant_bots SET state_json = ? WHERE id = ?", (_json.dumps(swap_state), swap_bot["id"]))
+            conn.execute("UPDATE quant_bots SET state_json = ? WHERE id = ?", (_json.dumps(spot_state), spot_bot["id"]))
+
+        await engine.tick_once()
+
+        dash = client.get("/api/quant/dashboard").json()
+        by_id = {b["id"]: b for b in dash["bots"]}
+        assert by_id[swap_bot["id"]]["status"] == "halted"
+        assert "NVDA-USDT-SWAP" in closed_swaps
+        assert by_id[spot_bot["id"]]["status"] == "halted"
+        assert by_id[spot_bot["id"]]["state"]["buy_paused"] is True
+        assert by_id[spot_bot["id"]]["state"]["positions"].get("SOL-USDT") is not None
+        assert sold_spots == []  # 现货风控只停买单、绝不强制割肉
+
+
+def test_rest_api_live_unlock_budget_guard_and_emergency_stop(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "openview_access_password", "")
+    app = create_app(db_path=str(tmp_path / "api_quant.db"), provider=_DummyQuantMarketProvider(), enable_background_tasks=False)
+    engine = app.state.quant_engine
+
+    async def _fake_balance(creds):
+        return {"usdt_available": 12.0 if creds.env == "live" else 500.0, "usdt_equity": 12.0, "total_eq": 12.0}
+
+    monkeypatch.setattr(engine.trader, "test_connection_and_balance", _fake_balance)
+
+    with TestClient(app) as client:
+        # 1. 保存密钥后返回的掩码绝对不包含原文 Secret
+        r_save = client.post("/api/quant/credentials", json={
+            "env": "live", "api_key": "live-key-abcdef1234", "secret_key": "super-secret-xyz", "passphrase": "my-pass",
+        })
+        assert r_save.status_code == 200
+        assert "super-secret-xyz" not in r_save.text
+        assert r_save.json()["api_key_mask"] == "live****1234"
+        assert client.post("/api/quant/credentials/live/verify").status_code == 200
+
+        # 2. 切实盘口令不对必须被拦截
+        bad_unlock = client.patch("/api/quant/config", json={"active_env": "live", "unlock_confirm_phrase": "我要开实盘"})
+        assert bad_unlock.status_code == 400
+
+        ok_unlock = client.patch("/api/quant/config", json={"active_env": "live", "unlock_confirm_phrase": "确认实盘"})
+        assert ok_unlock.status_code == 200
+        assert ok_unlock.json()["live_unlocked"] is True
+
+        # 3. 实盘创建两台机器人：第一台 8U 成功启动，第二台 8U（合计 16U > 余额 12U）被拒绝启动
+        b1 = client.post("/api/quant/bots", json={
+            "name": "实盘1号", "env": "live", "strategy_type": "trend_breakout",
+            "instrument_mode": "swap", "symbols": ["NVDA-USDT-SWAP"], "interval": "15m",
+            "budget_usdt": 8.0, "auto_start": True,
+        })
+        assert b1.status_code == 200
+        assert b1.json()["status"] == "running"
+
+        b2 = client.post("/api/quant/bots", json={
+            "name": "实盘2号", "env": "live", "strategy_type": "trend_breakout",
+            "instrument_mode": "swap", "symbols": ["SOL-USDT-SWAP"], "interval": "15m",
+            "budget_usdt": 8.0, "auto_start": False,
+        }).json()
+        r_b2_start = client.post(f"/api/quant/bots/{b2['id']}/start")
+        assert r_b2_start.status_code == 400
+        assert "超过账户可用余额" in r_b2_start.json()["detail"]
+
+        # 4. 同环境同标的冲突拦截（模拟盘跑同一个标的）
+        client.post("/api/quant/credentials", json={"env": "simulated", "api_key": "sim-key-11112222", "secret_key": "sim-s", "passphrase": "sim-p"})
+        client.post("/api/quant/credentials/simulated/verify")
+        s1 = client.post("/api/quant/bots", json={
+            "name": "模拟1号", "env": "simulated", "strategy_type": "trend_breakout",
+            "instrument_mode": "swap", "symbols": ["SOL-USDT-SWAP"], "interval": "15m",
+            "budget_usdt": 10.0, "auto_start": True,
+        })
+        assert s1.status_code == 200
+        s2 = client.post("/api/quant/bots", json={
+            "name": "模拟冲突", "env": "simulated", "strategy_type": "spot_grid",
+            "instrument_mode": "swap", "symbols": ["SOL-USDT-SWAP"], "interval": "15m",
+            "budget_usdt": 10.0, "auto_start": False,
+        }).json()
+        r_conflict = client.post(f"/api/quant/bots/{s2['id']}/start")
+        assert r_conflict.status_code == 400
+        assert "避免仓位打架" in r_conflict.json()["detail"]
+
+        # 5. 回测接口实测
+        r_bt = client.post("/api/quant/backtest", json={
+            "strategy_type": "trend_breakout", "instrument_mode": "swap",
+            "symbols": ["NVDA-USDT-SWAP"], "interval": "15m", "budget_usdt": 10.0,
+        })
+        assert r_bt.status_code == 200
+        assert r_bt.json()["budget_usdt"] == 10.0
+
+        # 6. 全局紧急停机接口：停止所有运行中机器人并重新扣上实盘安全锁
+        r_stop = client.post("/api/quant/emergency-stop")
+        assert r_stop.status_code == 200
+        assert r_stop.json()["stopped_count"] >= 2
+        dash = client.get("/api/quant/dashboard").json()
+        assert dash["global_config"]["live_unlocked"] is False
+        assert dash["global_config"]["active_env"] == "simulated"

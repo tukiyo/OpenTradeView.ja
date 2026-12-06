@@ -1,5 +1,5 @@
 import {
-  BarChart3, Bell, CandlestickChart, Code2, Crosshair, Eye, EyeOff, FlaskConical, Infinity as InfinityIcon,
+  BarChart3, Bell, Bot, CandlestickChart, Code2, Crosshair, Eye, EyeOff, FlaskConical, Infinity as InfinityIcon,
   Layers, List, Lock, Magnet, PenTool, Redo2, Ruler, Trash2, TrendingUp, Undo2, Unlock, X, ZoomIn,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -28,7 +28,7 @@ export function MobileBottomNav() {
   const {
     mobileSheet, bottomDrawerOpen, bottomTab, activeTool, magnetMode, stayInDrawingMode,
     allDrawingsLocked, allDrawingsVisible, drawingUndoStack, drawingRedoStack, selectedDrawingId, rightPanelTab,
-    setMobileSheet, setBottomDrawer, setActiveTool, cycleMagnetMode, toggleStayInDrawingMode,
+    setMobileSheet, setBottomDrawer, setQuantFullscreen, setActiveTool, cycleMagnetMode, toggleStayInDrawingMode,
     toggleAllDrawingsLocked, toggleAllDrawingsVisible, undoDrawing, redoDrawing,
     deleteDrawing, clearPaneDrawings, setRightPanelTab,
   } = useAppStore(
@@ -38,7 +38,7 @@ export function MobileBottomNav() {
       allDrawingsLocked: s.allDrawingsLocked, allDrawingsVisible: s.allDrawingsVisible,
       drawingUndoStack: s.drawingUndoStack, drawingRedoStack: s.drawingRedoStack,
       selectedDrawingId: s.selectedDrawingId, rightPanelTab: s.rightPanelTab,
-      setMobileSheet: s.setMobileSheet, setBottomDrawer: s.setBottomDrawer, setActiveTool: s.setActiveTool,
+      setMobileSheet: s.setMobileSheet, setBottomDrawer: s.setBottomDrawer, setQuantFullscreen: s.setQuantFullscreen, setActiveTool: s.setActiveTool,
       cycleMagnetMode: s.cycleMagnetMode, toggleStayInDrawingMode: s.toggleStayInDrawingMode,
       toggleAllDrawingsLocked: s.toggleAllDrawingsLocked, toggleAllDrawingsVisible: s.toggleAllDrawingsVisible,
       undoDrawing: s.undoDrawing, redoDrawing: s.redoDrawing, deleteDrawing: s.deleteDrawing,
@@ -127,6 +127,9 @@ export function MobileBottomNav() {
           <div className="w-full h-[84dvh] rounded-t-2xl border-t border-[var(--tv-border)] bg-[var(--tv-bg)] shadow-2xl flex flex-col overflow-hidden safe-pb" onClick={(e) => e.stopPropagation()}>
             <div className="px-3 py-2 border-b border-[var(--tv-border)] bg-[var(--tv-panel)] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar text-[11px]">
+                <button onClick={() => { closeAll(); setQuantFullscreen(true); }} className="flex items-center gap-1 px-2 py-1 rounded shrink-0 cursor-pointer bg-[#26a69a]/15 text-[#26a69a] font-medium">
+                  <Bot className="w-3.5 h-3.5" /><span>欧易量化台</span>
+                </button>
                 {QUANT_TABS.map((tab) => (
                   <button key={tab.id} onClick={() => setBottomDrawer(true, tab.id)} className={`flex items-center gap-1 px-2 py-1 rounded shrink-0 cursor-pointer transition ${bottomTab === tab.id ? "bg-[var(--tv-accent)] text-white font-medium" : "text-[var(--tv-text-muted)] hover:text-[var(--tv-text)]"}`}>
                     <tab.icon className="w-3.5 h-3.5" /><span>{tab.label}</span>
