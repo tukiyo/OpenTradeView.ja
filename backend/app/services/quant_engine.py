@@ -33,7 +33,7 @@ from app.models import (
 )
 from app.services.alert_engine import send_feishu_notification
 from app.services.bar_store import BarStoreService
-from app.services.okx_trader import OkxApiError, OkxCredentials, OkxTrader, quantize_size
+from app.services.okx_trader import OkxApiError, OkxCredentials, OkxTrader, US_STOCK_BASES, quantize_size
 from app.services.quant_strategies import (
     PRESET_BASKETS,
     compute_dynamic_sizing,
@@ -49,6 +49,7 @@ logger = logging.getLogger("openview.quant")
 _GLOBAL_CONFIG_KEY = "quant_global_config"
 _DAILY_REPORT_META_KEY = "quant_daily_report_last_date"
 _LIVE_UNLOCK_PHRASE = "确认实盘"
+_US_STOCK_SET = set(US_STOCK_BASES)
 
 
 def _default_global_config() -> dict[str, Any]:
@@ -372,10 +373,28 @@ class QuantEngine(PeriodicTask):
             s = raw.strip().upper()
             if not s:
                 continue
-            if mode == "swap" and not s.endswith("-SWAP"):
-                s = f"{s[1:] if s.startswith('X') else s}-SWAP" if "-" in s else f"{s}-USDT-SWAP"
-            elif mode == "spot" and s.endswith("-SWAP"):
-                s = s[:-5]
+            if mode == "swap":
+                if not s.endswith("-SWAP"):
+                    if "-" in s:
+                        parts = s.split("-")
+                        base = parts[0]
+                        if base.startswith("X") and base[1:] in _US_STOCK_SET:
+                            base = base[1:]
+                        s = f"{base}-{'-'.join(parts[1:])}-SWAP"
+                    else:
+                        base = s[1:] if (s.startswith("X") and s[1:] in _US_STOCK_SET) else s
+                        s = f"{base}-USDT-SWAP"
+            elif mode == "spot":
+                if s.endswith("-SWAP"):
+                    core = s[:-5]
+                    parts = core.split("-")
+                    base = parts[0]
+                    if base in _US_STOCK_SET:
+                        s = f"X{base}-{'-'.join(parts[1:])}"
+                    else:
+                        s = core
+                elif "-" not in s:
+                    s = f"X{s}-USDT" if s in _US_STOCK_SET else f"{s}-USDT"
             if s not in seen:
                 seen.add(s)
                 out.append(s)
@@ -527,6 +546,9 @@ class QuantEngine(PeriodicTask):
         symbols = self._normalize_symbols(patch.symbols, bot.instrument_mode) if patch.symbols is not None else bot.symbols
         new_budget = float(patch.budget_usdt) if patch.budget_usdt is not None else bot.budget_usdt
         state = dict(bot.state)
+        if patch.params is not None or patch.symbols is not None:
+            state.pop("grid_lower", None)
+            state.pop("grid_upper", None)
         if patch.budget_usdt is not None and not state.get("positions") and not state.get("grid_lots"):
             state["cash_usdt"] = round(new_budget, 4)
             state["equity_usdt"] = round(new_budget, 4)
@@ -710,6 +732,10 @@ class QuantEngine(PeriodicTask):
             pass
 
         if inst_type == "SWAP":
+            try:
+                await self.trader.cancel_pending_algos_for_inst(creds, symbol)
+            except Exception:
+                pass
             if algo_id:
                 try:
                     await self.trader.cancel_algo_orders(creds, symbol, [algo_id])
@@ -1079,6 +1105,10 @@ class QuantEngine(PeriodicTask):
                         await self._close_single_position(bot, creds, state, sym, positions.pop(sym), sig.reason)
                     elif sig.action == "update_sl" and sig.stop_loss:
                         if is_swap:
+                            try:
+                                await self.trader.cancel_pending_algos_for_inst(creds, sym)
+                            except Exception:
+                                pass
                             old_algo = str(cur_pos.get("algo_id") or "")
                             if old_algo:
                                 try:
@@ -1116,11 +1146,16 @@ class QuantEngine(PeriodicTask):
             px = prices_map.get(primary)
             if px and px > 0:
                 grid_count = max(3, min(30, int(bot.params.get("grid_count", 8))))
-                lower = float(bot.params.get("lower_price") or 0.0)
-                upper = float(bot.params.get("upper_price") or 0.0)
+                lower = float(bot.params.get("lower_price") or state.get("grid_lower") or 0.0)
+                upper = float(bot.params.get("upper_price") or state.get("grid_upper") or 0.0)
                 if lower <= 0 or upper <= lower:
                     rec = recommend_grid_range(bars, grid_count)
                     lower, upper = float(rec["lower_price"]), float(rec["upper_price"])
+                    state["grid_lower"] = lower
+                    state["grid_upper"] = upper
+                else:
+                    state["grid_lower"] = lower
+                    state["grid_upper"] = upper
                 levels = [lower + i * (upper - lower) / grid_count for i in range(grid_count + 1)]
                 rule = await self.trader.get_instrument_rule(bot.env, primary)
 

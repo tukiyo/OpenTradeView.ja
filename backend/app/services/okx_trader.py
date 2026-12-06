@@ -594,6 +594,30 @@ class OkxTrader:
         body = [{"instId": inst_id.strip().upper(), "algoId": aid} for aid in clean_ids]
         await self._private_request(creds, "POST", "/api/v5/trade/cancel-algos", body=body)
 
+    async def cancel_pending_algos_for_inst(self, creds: OkxCredentials, inst_id: str) -> int:
+        """查询并撤销指定合约标的在欧易挂起的条件止损单（含 conditional/oco），防止重复留单。"""
+        upper = inst_id.strip().upper()
+        if not upper.endswith("-SWAP"):
+            return 0
+        found_ids: list[str] = []
+        for ord_type in ("conditional", "oco"):
+            try:
+                rows = await self._private_request(
+                    creds,
+                    "GET",
+                    "/api/v5/trade/orders-algo-pending",
+                    params={"instType": "SWAP", "instId": upper, "ordType": ord_type},
+                )
+                for row in rows:
+                    if (aid := str(row.get("algoId") or "")):
+                        found_ids.append(aid)
+            except Exception:
+                continue
+        unique_ids = list(dict.fromkeys(found_ids))
+        if unique_ids:
+            await self.cancel_algo_orders(creds, upper, unique_ids)
+        return len(unique_ids)
+
     async def close_swap_position(self, creds: OkxCredentials, inst_id: str) -> dict[str, Any]:
         """市价全平指定永续合约逐仓仓位。"""
         upper = inst_id.strip().upper()

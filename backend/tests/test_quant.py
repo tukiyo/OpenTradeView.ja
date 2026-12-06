@@ -462,3 +462,100 @@ def test_rest_api_live_unlock_budget_guard_and_emergency_stop(tmp_path: Path, mo
         dash = client.get("/api/quant/dashboard").json()
         assert dash["global_config"]["live_unlocked"] is False
         assert dash["global_config"]["active_env"] == "simulated"
+
+
+def test_normalize_symbols_preserves_xrp_and_maps_us_stocks(tmp_path: Path):
+    from app.services.bar_store import BarStoreService
+    from app.services.quant_engine import QuantEngine
+    from app.services.streamer import QuoteStreamer
+
+    prov = _DummyQuantMarketProvider()
+    db_file = str(tmp_path / "norm.db")
+    bs = BarStoreService(prov, db_path=db_file)
+    st = QuoteStreamer(prov, bs, db_path=db_file)
+    eng = QuantEngine(bar_store=bs, streamer=st, db_path=db_file)
+
+    assert eng._normalize_symbols(["XRP-USDT", "XNVDA-USDT", "NVDA-USDT-SWAP"], "swap") == [
+        "XRP-USDT-SWAP",
+        "NVDA-USDT-SWAP",
+    ]
+    assert eng._normalize_symbols(["NVDA-USDT-SWAP", "XRP-USDT-SWAP", "SOL-USDT-SWAP"], "spot") == [
+        "XNVDA-USDT",
+        "XRP-USDT",
+        "SOL-USDT",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_spot_grid_locks_recommended_range_across_ticks(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "openview_access_password", "")
+    app = create_app(db_path=str(tmp_path / "grid_lock.db"), provider=_DummyQuantMarketProvider(), enable_background_tasks=False)
+    engine = app.state.quant_engine
+
+    async def _fake_balance(creds):
+        return {"usdt_available": 100.0, "usdt_equity": 100.0, "total_eq": 100.0}
+
+    async def _fake_spread(env, inst_id):
+        return {"last": 65.0, "bid": 64.99, "ask": 65.01, "spread_bps": 3.0}
+
+    async def _fake_rule(env, inst_id):
+        return QuantInstrumentRuleModel(inst_id=inst_id, inst_type="SPOT", min_sz=0.01, lot_sz=0.01, max_lever=1, last_price=65.0)
+
+    monkeypatch.setattr(engine.trader, "test_connection_and_balance", _fake_balance)
+    monkeypatch.setattr(engine.trader, "fetch_ticker_spread", _fake_spread)
+    monkeypatch.setattr(engine.trader, "get_instrument_rule", _fake_rule)
+
+    with TestClient(app) as client:
+        client.post("/api/quant/credentials", json={"env": "simulated", "api_key": "sim-k1", "secret_key": "sim-s1", "passphrase": "p"})
+        assert client.post("/api/quant/credentials/simulated/verify").status_code == 200
+        bot = client.post("/api/quant/bots", json={
+            "name": "网格锁边界测试", "env": "simulated", "strategy_type": "spot_grid",
+            "instrument_mode": "spot", "symbols": ["SOL-USDT"], "interval": "15m",
+            "budget_usdt": 10.0, "params": {"grid_count": 6}, "auto_start": True,
+        }).json()
+
+        await engine.tick_once()
+        b_after_1 = engine.get_bot(bot["id"])
+        lo1, hi1 = b_after_1.state.get("grid_lower"), b_after_1.state.get("grid_upper")
+        assert lo1 and hi1 and hi1 > lo1
+
+        # 第二次巡检价格大幅上涨，网格边界仍应保持锁定不漂移
+        engine.streamer._latest_quotes.set("SOL-USDT", QuoteModel(symbol="SOL-USDT", price=180.0))
+        await engine.tick_once()
+        b_after_2 = engine.get_bot(bot["id"])
+        assert b_after_2.state.get("grid_lower") == lo1
+        assert b_after_2.state.get("grid_upper") == hi1
+
+
+@pytest.mark.asyncio
+async def test_cancel_pending_algos_for_inst_fetches_and_cancels(monkeypatch):
+    trader = OkxTrader(base_url="https://mock.okx")
+    cancelled_payloads: list[Any] = []
+
+    class _Resp:
+        def __init__(self, body: dict[str, Any]) -> None:
+            self.status_code = 200
+            self._body = body
+
+        def json(self) -> dict[str, Any]:
+            return self._body
+
+    class _FakeHttp:
+        async def request(self, method: str, url: str, content: bytes | None = None, headers: dict[str, str] | None = None, timeout: float = 12.0):
+            import json as _json
+            if "orders-algo-pending" in url:
+                if "ordType=conditional" in url:
+                    return _Resp({"code": "0", "data": [{"algoId": "ALGO-1"}, {"algoId": "ALGO-2"}]})
+                return _Resp({"code": "0", "data": [{"algoId": "ALGO-2"}, {"algoId": "ALGO-3"}]})
+            if "cancel-algos" in url:
+                cancelled_payloads.append(_json.loads(content.decode("utf-8")))
+                return _Resp({"code": "0", "data": [{"sCode": "0"}]})
+            return _Resp({"code": "0", "data": []})
+
+    monkeypatch.setattr(trader, "_client", lambda: _FakeHttp())
+    creds = OkxCredentials("ak", "sk", "pp", env="simulated")
+    cnt = await trader.cancel_pending_algos_for_inst(creds, "NVDA-USDT-SWAP")
+    assert cnt == 3
+    assert len(cancelled_payloads) == 1
+    assert [x["algoId"] for x in cancelled_payloads[0]] == ["ALGO-1", "ALGO-2", "ALGO-3"]
+    assert await trader.cancel_pending_algos_for_inst(creds, "XNVDA-USDT") == 0
