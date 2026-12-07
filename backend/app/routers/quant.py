@@ -1,4 +1,4 @@
-"""欧易自动量化控制台 REST 路由（密钥加密仓 + 策略工坊回测 + 机器人生命周期 + 全局急停）。"""
+"""OKX 自動クオンツコンソール REST ルーター（暗号化キー保管庫 + 戦略バックテスト + Bot ライフサイクル + 緊急停止）。"""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ router = APIRouter(prefix="/api/quant", tags=["quant"])
 def _engine(request: Request) -> QuantEngine:
     eng = getattr(request.app.state, "quant_engine", None)
     if eng is None:
-        raise HTTPException(status_code=503, detail="量化服务尚未初始化")
+        raise HTTPException(status_code=503, detail="クオンツサービスが初期化されていません")
     return eng
 
 
@@ -55,6 +55,22 @@ def patch_quant_config(request: Request, body: QuantGlobalConfigPatchRequest):
 @router.post("/config/test-feishu")
 async def test_quant_feishu(request: Request):
     ok, detail = await _engine(request).send_feishu_test()
+    if not ok:
+        raise HTTPException(status_code=400, detail=detail)
+    return {"ok": True, "detail": detail}
+
+
+@router.post("/config/test-slack")
+async def test_quant_slack(request: Request):
+    ok, detail = await _engine(request).send_slack_test()
+    if not ok:
+        raise HTTPException(status_code=400, detail=detail)
+    return {"ok": True, "detail": detail}
+
+
+@router.post("/config/test-discord")
+async def test_quant_discord(request: Request):
+    ok, detail = await _engine(request).send_discord_test()
     if not ok:
         raise HTTPException(status_code=400, detail=detail)
     return {"ok": True, "detail": detail}
@@ -128,7 +144,7 @@ def update_quant_bot(request: Request, bot_id: str, body: QuantBotUpdateRequest)
     try:
         return _engine(request).update_bot(bot_id, body)
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail="量化机器人不存在") from exc
+        raise HTTPException(status_code=404, detail="クオンツ Bot が見つかりません") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -139,7 +155,7 @@ def delete_quant_bot(request: Request, bot_id: str):
         _engine(request).delete_bot(bot_id)
         return {"deleted": bot_id}
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail="量化机器人不存在") from exc
+        raise HTTPException(status_code=404, detail="クオンツ Bot が見つかりません") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -149,7 +165,7 @@ def start_quant_bot(request: Request, bot_id: str):
     try:
         return _engine(request).start_bot(bot_id)
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail="量化机器人不存在") from exc
+        raise HTTPException(status_code=404, detail="クオンツ Bot が見つかりません") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -159,15 +175,15 @@ def pause_quant_bot(request: Request, bot_id: str):
     try:
         return _engine(request).pause_bot(bot_id)
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail="量化机器人不存在") from exc
+        raise HTTPException(status_code=404, detail="クオンツ Bot が見つかりません") from exc
 
 
 @router.post("/bots/{bot_id}/close-all", response_model=QuantBotModel)
 async def close_quant_bot_positions(request: Request, bot_id: str):
     try:
-        return await _engine(request).close_bot_positions(bot_id, halt=False, reason="用户手动一键平仓")
+        return await _engine(request).close_bot_positions(bot_id, halt=False, reason="ユーザーによる手動全決済")
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail="量化机器人不存在") from exc
+        raise HTTPException(status_code=404, detail="クオンツ Bot が見つかりません") from exc
     except OkxApiError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

@@ -1,4 +1,4 @@
-"""SQLite WAL 高性能连接池、部分索引清理与幂等 Schema 管理。"""
+"""SQLite WAL 高性能接続プール、部分インデックス整理、冪等スキーマ管理。"""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS bar_sync_meta (
     PRIMARY KEY (symbol, interval)
 );
 CREATE TABLE IF NOT EXISTS watchlist (
-    symbol TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT '自选',
+    symbol TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'ウォッチリスト',
     sort_order INTEGER NOT NULL DEFAULT 0, added_at INTEGER NOT NULL,
     group_id TEXT NOT NULL DEFAULT 'default', flag_color TEXT
 );
@@ -233,7 +233,7 @@ def close_db_connections(db_path: str | None = None) -> None:
 
 @contextmanager
 def get_db(db_path: str | None = None, *, write: bool = False) -> Iterator[sqlite3.Connection]:
-    """线程复用 SQLite 连接；写事务使用 BEGIN IMMEDIATE，纯读零 commit 开销，关闭受互斥锁保护。"""
+    """スレッド単位で SQLite 接続を再利用。書き込みトランザクションは BEGIN IMMEDIATE を使用。"""
     while True:
         entry = _get_pooled_entry(db_path)
         entry[1].acquire()
@@ -281,7 +281,7 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
 
 
 def init_db(db_path: str | None = None) -> None:
-    """初始化 WAL 模式、表结构、部分索引与默认数据。"""
+    """WAL モード・テーブル構造・部分インデックス・初期データを初期化する。"""
     abs_path = _norm_key(db_path)
     if not os.path.exists(abs_path):
         close_db_connections(abs_path)
@@ -298,8 +298,8 @@ def init_db(db_path: str | None = None) -> None:
                 "INSERT OR IGNORE INTO watchlist (symbol, name, category, sort_order, added_at) VALUES (?, ?, ?, ?, ?)",
                 [(sym, name, cat, idx, now_ts) for idx, (sym, name, cat) in enumerate(DEFAULT_WATCHLIST)],
             )
-        conn.execute("INSERT OR IGNORE INTO watchlist_groups (id, name, sort_order, created_at) VALUES ('default', '默认自选', 0, ?)", (now_ts,))
-        conn.execute("INSERT OR IGNORE INTO paper_accounts (id, name, initial_cash, cash, updated_at) VALUES ('default', '默认模拟账户', 100000.0, 100000.0, ?)", (now_ts,))
+        conn.execute("INSERT OR IGNORE INTO watchlist_groups (id, name, sort_order, created_at) VALUES ('default', 'デフォルト', 0, ?)", (now_ts,))
+        conn.execute("INSERT OR IGNORE INTO paper_accounts (id, name, initial_cash, cash, updated_at) VALUES ('default', 'デフォルト模擬口座', 100000.0, 100000.0, ?)", (now_ts,))
         seeded = conn.execute("SELECT 1 FROM app_meta WHERE key = 'seeded_indicator_templates'").fetchone()
         if not seeded:
             tpl_row = conn.execute("SELECT COUNT(*) AS cnt FROM indicator_templates").fetchone()

@@ -1,4 +1,4 @@
-"""统一后台周期任务生命周期基类。"""
+"""統一バックグラウンド定期タスクライフサイクル基底クラス。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import asyncio
 
 
 class PeriodicTask:
-    """统一管理 start / stop / _stop_event 与异步协程安全取消。"""
+    """start / stop / _stop_event および非同期コルーチンの安全なキャンセルを統一管理する。"""
 
     task_name: str = "openview-task"
 
@@ -29,7 +29,7 @@ class PeriodicTask:
                 pass
 
     async def _sleep_or_stop(self, seconds: float) -> bool:
-        """等待指定秒数，若收到停止信号返回 True。"""
+        """指定秒数だけ待機する。停止シグナルを受信した場合は True を返す。"""
         try:
             await asyncio.wait_for(self._stop_event.wait(), timeout=max(0.05, seconds))
             return True

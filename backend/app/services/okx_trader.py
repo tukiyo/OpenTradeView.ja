@@ -1,4 +1,4 @@
-"""欧易（OKX）v5 实盘与模拟盘统一交易执行器（HMAC-SHA256 签名 + 精度规整 + 强制逐仓）。"""
+"""OKX v5 本番／デモ取引統合執行クライアント（HMAC-SHA256 署名 + 精度丸め + 強制分離マージン）。"""
 
 from __future__ import annotations
 
@@ -30,41 +30,41 @@ _US_STOCK_SET = set(US_STOCK_BASES)
 _CRYPTO_SET = set(CRYPTO_BASES)
 
 _DISPLAY_NAME_MAP: dict[str, str] = {
-    "NVDA": "英伟达",
-    "TSLA": "特斯拉",
-    "AAPL": "苹果",
-    "MSFT": "微软",
-    "AMZN": "亚马逊",
+    "NVDA": "NVIDIA",
+    "TSLA": "Tesla",
+    "AAPL": "Apple",
+    "MSFT": "Microsoft",
+    "AMZN": "Amazon",
     "META": "Meta",
-    "GOOGL": "谷歌",
-    "QQQ": "纳指100 ETF",
-    "SPY": "标普500 ETF",
+    "GOOGL": "Google",
+    "QQQ": "Nasdaq 100 ETF",
+    "SPY": "S&P 500 ETF",
     "COIN": "Coinbase",
     "MSTR": "MicroStrategy",
     "AMD": "AMD",
-    "NFLX": "奈飞",
+    "NFLX": "Netflix",
     "PLTR": "Palantir",
-    "INTC": "英特尔",
+    "INTC": "Intel",
     "HOOD": "Robinhood",
     "ARM": "Arm",
-    "SMCI": "超微电脑",
-    "BTC": "比特币",
-    "ETH": "以太坊",
+    "SMCI": "Super Micro",
+    "BTC": "ビットコイン",
+    "ETH": "イーサリアム",
     "SOL": "Solana",
-    "DOGE": "狗狗币",
-    "XRP": "瑞波币",
-    "BNB": "币安币",
+    "DOGE": "ドージコイン",
+    "XRP": "XRP",
+    "BNB": "BNB",
     "SUI": "Sui",
     "PEPE": "Pepe",
-    "AVAX": "雪崩",
-    "ADA": "艾达币",
+    "AVAX": "Avalanche",
+    "ADA": "Cardano",
     "LINK": "Chainlink",
     "OKB": "OKB",
 }
 
 
 class OkxApiError(RuntimeError):
-    """欧易 v5 API 调用异常。"""
+    """OKX v5 API 呼び出しエラー。"""
 
     def __init__(self, message: str, *, code: str = "", status_code: int = 0, payload: Any = None) -> None:
         super().__init__(message)
@@ -75,7 +75,7 @@ class OkxApiError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class OkxCredentials:
-    """欧易 API 凭证，严格绑定环境标识。"""
+    """OKX API 認証情報（環境識別子と厳密に紐付け）。"""
 
     api_key: str
     secret_key: str
@@ -84,7 +84,7 @@ class OkxCredentials:
 
 
 def okx_iso_timestamp(now: datetime | None = None) -> str:
-    """生成 OKX v5 规范的 UTC ISO8601 毫秒时间戳。"""
+    """OKX v5 仕様の UTC ISO8601 ミリ秒タイムスタンプを生成する。"""
     dt = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
     return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
 
@@ -96,7 +96,7 @@ def build_okx_auth_headers(
     body_str: str = "",
     timestamp: str | None = None,
 ) -> dict[str, str]:
-    """构建 OKX v5 HMAC-SHA256 签名请求头；仅模拟盘注入 x-simulated-trading: 1。"""
+    """OKX v5 HMAC-SHA256 署名リクエストヘッダーを構築する（デモ環境のみ x-simulated-trading: 1 を付与）。"""
     ts = timestamp or okx_iso_timestamp()
     prehash = f"{ts}{method.upper()}{request_path}{body_str}"
     digest = hmac.new(
@@ -134,7 +134,7 @@ def _format_decimal_str(val: Decimal) -> str:
 
 
 def quantize_size(raw_sz: float | Decimal, lot_sz: float | Decimal, min_sz: float | Decimal) -> float:
-    """按 lot_sz 向下取整下单数量，低于 min_sz 返回 0.0。"""
+    """lot_sz 単位で注文数量を切り捨てる。min_sz 未満の場合は 0.0 を返す。"""
     d_raw = _to_decimal(raw_sz)
     d_lot = _to_decimal(lot_sz, Decimal("0.01"))
     d_min = _to_decimal(min_sz, Decimal("0.01"))
@@ -148,7 +148,7 @@ def quantize_size(raw_sz: float | Decimal, lot_sz: float | Decimal, min_sz: floa
 
 
 def quantize_price(raw_px: float | Decimal, tick_sz: float | Decimal) -> float:
-    """按 tick_sz 四舍五入价格精度，保证为正数。"""
+    """tick_sz 単位で価格を四捨五入し、正の数を保証する。"""
     d_px = _to_decimal(raw_px)
     d_tick = _to_decimal(tick_sz, Decimal("0.01"))
     if d_px <= 0:
@@ -167,7 +167,7 @@ def _classify_instrument(inst_id: str, inst_type: Literal["SPOT", "SWAP"]) -> tu
     str,
     bool,
 ]:
-    """识别品种分类、中文展示名以及是否属于本次量化预设关注范围。"""
+    """銘柄カテゴリ・日本語表示名およびクオンツプリセット対象か否かを判定する。"""
     upper = inst_id.upper()
     parts = upper.split("-")
     base = parts[0] if parts else upper
@@ -175,20 +175,20 @@ def _classify_instrument(inst_id: str, inst_type: Literal["SPOT", "SWAP"]) -> tu
         if base.startswith("X") and base[1:] in _US_STOCK_SET:
             stock = base[1:]
             cn = _DISPLAY_NAME_MAP.get(stock, stock)
-            return "us_stock_spot", f"{cn} 代币化美股 ({upper})", True
+            return "us_stock_spot", f"{cn} トークン化米国株 ({upper})", True
         if base in _US_STOCK_SET:
             cn = _DISPLAY_NAME_MAP.get(base, base)
-            return "us_stock_spot", f"{cn} 现货 ({upper})", True
+            return "us_stock_spot", f"{cn} 現物 ({upper})", True
         cn = _DISPLAY_NAME_MAP.get(base, base)
-        return "crypto_spot", f"{cn} 现货 ({upper})", base in _CRYPTO_SET
+        return "crypto_spot", f"{cn} 現物 ({upper})", base in _CRYPTO_SET
 
     # SWAP
     stock_key = base[1:] if base.startswith("X") and base[1:] in _US_STOCK_SET else base
     if stock_key in _US_STOCK_SET:
         cn = _DISPLAY_NAME_MAP.get(stock_key, stock_key)
-        return "us_stock_swap", f"{cn} 美股永续 ({upper})", True
+        return "us_stock_swap", f"{cn} 米国株無期限先物 ({upper})", True
     cn = _DISPLAY_NAME_MAP.get(base, base)
-    return "crypto_swap", f"{cn} 永续 ({upper})", base in _CRYPTO_SET
+    return "crypto_swap", f"{cn} 無期限先物 ({upper})", base in _CRYPTO_SET
 
 
 def _extract_okx_error(payload: Any, status_code: int, path: str) -> str:
@@ -201,14 +201,14 @@ def _extract_okx_error(payload: Any, status_code: int, path: str) -> str:
         if isinstance(data, list) and data and isinstance(data[0], dict):
             sub_code = str(data[0].get("sCode") or "")
             sub_msg = str(data[0].get("sMsg") or "").strip()
-        detail = sub_msg or msg or "欧易接口返回未知错误"
+        detail = sub_msg or msg or "OKX API から不明なエラーが返されました"
         tag = sub_code or code
-        return f"欧易接口错误 ({path}, HTTP {status_code}, code={tag}): {detail}"
-    return f"欧易接口响应无效 ({path}, HTTP {status_code})"
+        return f"OKX API エラー ({path}, HTTP {status_code}, code={tag}): {detail}"
+    return f"OKX API のレスポンスが無効です ({path}, HTTP {status_code})"
 
 
 class OkxTrader:
-    """欧易 v5 交易与行情精度适配器。"""
+    """OKX v5 取引および相場精度アダプター。"""
 
     def __init__(self, base_url: str | None = None, max_concurrency: int = 8) -> None:
         self.base_url = (base_url or settings.openview_okx_base_url).rstrip("/")
@@ -242,7 +242,7 @@ class OkxTrader:
         try:
             payload = resp.json()
         except Exception as exc:
-            raise OkxApiError(f"欧易接口响应解析失败 ({path}, HTTP {resp.status_code})", status_code=resp.status_code) from exc
+            raise OkxApiError(f"OKX API レスポンスの解析に失敗しました ({path}, HTTP {resp.status_code})", status_code=resp.status_code) from exc
 
         if resp.status_code >= 400 or not isinstance(payload, dict) or str(payload.get("code", "0")) != "0":
             code = str(payload.get("code", "")) if isinstance(payload, dict) else ""
@@ -282,7 +282,7 @@ class OkxTrader:
         try:
             payload = resp.json()
         except Exception as exc:
-            raise OkxApiError(f"欧易私有接口响应解析失败 ({path}, HTTP {resp.status_code})", status_code=resp.status_code) from exc
+            raise OkxApiError(f"OKX プライベート API レスポンスの解析に失敗しました ({path}, HTTP {resp.status_code})", status_code=resp.status_code) from exc
 
         if resp.status_code >= 400 or not isinstance(payload, dict) or str(payload.get("code", "0")) != "0":
             code = str(payload.get("code", "")) if isinstance(payload, dict) else ""
@@ -357,7 +357,7 @@ class OkxTrader:
         )
 
     async def get_instrument_rule(self, env: QuantEnv, inst_id: str) -> QuantInstrumentRuleModel:
-        """获取指定品种在模拟盘或实盘下的真实精度与杠杆上限规则。"""
+        """指定銘柄のデモ／本番環境における実際の精度および最大レバレッジ規則を取得する。"""
         upper = inst_id.strip().upper()
         inst_type: Literal["SPOT", "SWAP"] = "SWAP" if upper.endswith("-SWAP") else "SPOT"
         insts, tickers = await asyncio.gather(
@@ -366,11 +366,11 @@ class OkxTrader:
         )
         raw = insts.get(upper)
         if raw is None:
-            raise OkxApiError(f"欧易{'模拟盘' if env == 'simulated' else '实盘'}当前未上线交易对: {upper}")
+            raise OkxApiError(f"OKX {'デモ' if env == 'simulated' else '本番'}環境では未上場の取引ペアです: {upper}")
         return self._build_rule_model(raw, inst_type, tickers.get(upper))
 
     async def list_supported_instruments(self, env: QuantEnv) -> list[QuantInstrumentRuleModel]:
-        """汇总欧易当前支持的全部代币化美股、美股永续与主流加密货币规则与最小门槛。"""
+        """OKX で現在サポートされているトークン化米国株・米国株無期限先物・主要暗号資産の取引規則と最小注文単位を集約する。"""
         spot_map, swap_map, spot_tickers, swap_tickers = await asyncio.gather(
             self._load_instruments_map(env, "SPOT"),
             self._load_instruments_map(env, "SWAP"),
@@ -399,7 +399,7 @@ class OkxTrader:
         return results
 
     async def fetch_ticker_spread(self, env: QuantEnv, inst_id: str) -> dict[str, float | None]:
-        """查询当前最新价与买卖盘口点差（单位 bps）。"""
+        """現在値と最良気配スプレッド（単位: bps）を取得する。"""
         upper = inst_id.strip().upper()
         rows = await self._public_get(env, "/api/v5/market/ticker", {"instId": upper})
         if not rows:
@@ -414,7 +414,7 @@ class OkxTrader:
         return {"last": last, "bid": bid, "ask": ask, "spread_bps": spread_bps}
 
     async def test_connection_and_balance(self, creds: OkxCredentials) -> dict[str, float]:
-        """验证欧易 API 密钥连通性并返回当前 USDT 可用/总权益。"""
+        """OKX API キーの接続性を検証し、現在の USDT 利用可能残高・総純資産を返す。"""
         rows = await self._private_request(creds, "GET", "/api/v5/account/balance", params={"ccy": "USDT"})
         total_eq = 0.0
         usdt_available = 0.0
@@ -434,7 +434,7 @@ class OkxTrader:
         }
 
     async def fetch_spot_balance(self, creds: OkxCredentials, ccy: str) -> float:
-        """查询现货指定币种可用余额。"""
+        """現物口座における指定通貨の利用可能残高を取得する。"""
         target = ccy.strip().upper()
         rows = await self._private_request(creds, "GET", "/api/v5/account/balance", params={"ccy": target})
         if not rows:
@@ -445,7 +445,7 @@ class OkxTrader:
         return 0.0
 
     async def fetch_positions(self, creds: OkxCredentials, inst_id: str | None = None) -> list[dict[str, Any]]:
-        """查询欧易永续合约持仓列表。"""
+        """OKX 無期限先物の保有ポジション一覧を取得する。"""
         params: dict[str, Any] = {"instType": "SWAP"}
         if inst_id:
             params["instId"] = inst_id.strip().upper()
@@ -471,7 +471,7 @@ class OkxTrader:
         return out
 
     async def set_isolated_leverage(self, creds: OkxCredentials, inst_id: str, lever: int) -> int:
-        """强制设置逐仓杠杆倍数（mgnMode=isolated），防止连累其他仓位。"""
+        """他ポジションへの波及を防ぐため、分離マージン（mgnMode=isolated）のレバレッジ倍率を強制設定する。"""
         rule = await self.get_instrument_rule(creds.env, inst_id)
         if rule.inst_type != "SWAP":
             return 1
@@ -502,12 +502,12 @@ class OkxTrader:
         tp_trigger_px: float | None = None,
         client_ord_id: str = "",
     ) -> dict[str, Any]:
-        """提交现货（cash）或合约（isolated）委托，并在开仓时同步挂载服务端硬止损/止盈单。"""
+        """現物（cash）または無期限先物（isolated）注文を発注し、新規建て時にサーバー側ハード損切り／利確注文を同時設定する。"""
         rule = await self.get_instrument_rule(creds.env, inst_id)
         q_sz = quantize_size(sz, rule.lot_sz, rule.min_sz)
         if q_sz <= 0:
             raise OkxApiError(
-                f"{rule.inst_id} 下单数量 {sz} 低于最小下单门槛 {rule.min_sz}"
+                f"{rule.inst_id} の注文数量 {sz} が最小注文数量 {rule.min_sz} を下回っています"
             )
 
         body: dict[str, Any] = {
@@ -529,7 +529,7 @@ class OkxTrader:
 
         if ord_type == "limit":
             if px is None or px <= 0:
-                raise OkxApiError("限价单必须提供有效价格")
+                raise OkxApiError("指値注文には有効な価格を指定してください")
             q_px = quantize_price(px, rule.tick_sz)
             body["px"] = _format_decimal_str(_to_decimal(q_px))
 
@@ -565,7 +565,7 @@ class OkxTrader:
         sz: float,
         sl_trigger_px: float,
     ) -> str:
-        """为合约持仓挂设服务端条件止损单（用于移动止损上移/下移）。"""
+        """先物ポジション向けにサーバー側条件付き損切り注文を設定する（トレーリングストップの引き上げ／引き下げ用）。"""
         rule = await self.get_instrument_rule(creds.env, inst_id)
         if rule.inst_type != "SWAP":
             return ""
@@ -587,7 +587,7 @@ class OkxTrader:
         return str(rows[0].get("algoId") or "") if rows else ""
 
     async def cancel_algo_orders(self, creds: OkxCredentials, inst_id: str, algo_ids: list[str]) -> None:
-        """撤销指定的合约条件止损单。"""
+        """指定した先物の条件付き損切り注文をキャンセルする。"""
         clean_ids = [aid for aid in algo_ids if aid]
         if not clean_ids:
             return
@@ -595,7 +595,7 @@ class OkxTrader:
         await self._private_request(creds, "POST", "/api/v5/trade/cancel-algos", body=body)
 
     async def cancel_pending_algos_for_inst(self, creds: OkxCredentials, inst_id: str) -> int:
-        """查询并撤销指定合约标的在欧易挂起的条件止损单（含 conditional/oco），防止重复留单。"""
+        """指定先物銘柄について OKX 上の未約定条件付き損切り注文（conditional/oco）を照会・一括キャンセルし、重複残存を防ぐ。"""
         upper = inst_id.strip().upper()
         if not upper.endswith("-SWAP"):
             return 0
@@ -619,7 +619,7 @@ class OkxTrader:
         return len(unique_ids)
 
     async def close_swap_position(self, creds: OkxCredentials, inst_id: str) -> dict[str, Any]:
-        """市价全平指定永续合约逐仓仓位。"""
+        """指定した無期限先物の分離マージンポジションを成行全決済する。"""
         upper = inst_id.strip().upper()
         rows = await self._private_request(
             creds,
@@ -630,7 +630,7 @@ class OkxTrader:
         return rows[0] if rows else {}
 
     async def sell_spot_balance(self, creds: OkxCredentials, base_ccy: str, inst_id: str, qty: float | None = None) -> dict[str, Any] | None:
-        """市价卖出现货持仓（按可卖数量与最小步长规整）。"""
+        """現物保有残高を成行売却する（売却可能数量と最小刻みで丸め処理）。"""
         avail = await self.fetch_spot_balance(creds, base_ccy)
         target_qty = avail if qty is None else min(avail, float(qty))
         rule = await self.get_instrument_rule(creds.env, inst_id)
@@ -640,7 +640,7 @@ class OkxTrader:
         return await self.place_order(creds, rule.inst_id, "sell", q_sz, ord_type="market")
 
     async def cancel_order(self, creds: OkxCredentials, inst_id: str, ord_id: str) -> None:
-        """撤回普通限价委托。"""
+        """通常の指値注文をキャンセルする。"""
         await self._private_request(
             creds,
             "POST",
@@ -649,7 +649,7 @@ class OkxTrader:
         )
 
     async def get_order(self, creds: OkxCredentials, inst_id: str, ord_id: str) -> dict[str, Any]:
-        """查询订单成交详情（含均价、成交量与手续费）。"""
+        """注文の約定詳細（平均約定価格・約定数量・手数料）を取得する。"""
         rows = await self._private_request(
             creds,
             "GET",

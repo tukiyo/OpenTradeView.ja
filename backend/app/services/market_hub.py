@@ -1,4 +1,4 @@
-"""市场全景服务：大盘云图 Treemap、市场筛选器、财报分红日历与聚合新闻流。"""
+"""マーケットハブサービス：ヒートマップ Treemap、スクリーナー、決算・配当カレンダー、ニュース集約。"""
 
 from __future__ import annotations
 
@@ -34,9 +34,20 @@ class CoreSymbolMeta:
 
 CORE_UNIVERSE: list[CoreSymbolMeta] = [CoreSymbolMeta(s, n, sec, mc, pe, tuple(tags)) for s, n, sec, mc, pe, tags in load_defaults()["core_universe"]]
 CORE_META_MAP: dict[str, CoreSymbolMeta] = {m.symbol: m for m in CORE_UNIVERSE}
-CATEGORY_TO_SECTOR = {"美股/ETF": "美股自选", "期货/贵金属/外汇": "期货与外汇", "加密货币": "加密货币"}
+CATEGORY_TO_SECTOR = {
+    "貴金属・エネルギー": "貴金属・エネルギー",
+    "株価指数": "株価指数",
+    "FX (為替)": "FX (為替)",
+    "日本株/指数": "日本株ウォッチリスト",
+    "米国株/ETF": "米国株ウォッチリスト",
+    "先物/貴金属/FX": "先物・FX",
+    "暗号資産": "暗号資産",
+    "美股/ETF": "米国株ウォッチリスト",
+    "期货/贵金属/外汇": "先物・FX",
+    "加密货币": "暗号資産",
+}
 _VALID_SCREENER_SORTS = {"symbol", "price", "change_percent", "amplitude_pct", "volume", "dollar_volume", "market_cap", "pe_ratio", "rsi14"}
-_PRESET_REPO = SqliteTableRepo("heatmap_presets", not_found_msg="云图预设不存在")
+_PRESET_REPO = SqliteTableRepo("heatmap_presets", not_found_msg="ヒートマッププリセットが見つかりません")
 
 
 def _compute_rsi14(closes: list[float]) -> float | None:
@@ -54,7 +65,7 @@ class _SymbolSnap:
 
 
 class MarketHubService:
-    """提供全市场筛选器、大盘云图 Treemap、财报日历与聚合新闻服务。"""
+    """マーケットスクリーナー、ヒートマップ Treemap、イベントカレンダー、ニュース集約を提供する。"""
 
     def __init__(self, provider: MarketDataProvider, db_path: str) -> None:
         self._provider, self._db_path = provider, db_path
@@ -68,7 +79,7 @@ class MarketHubService:
         if (meta := CORE_META_MAP.get(sym)) is not None:
             return meta.name, meta.sector, meta.market_cap_b * 1e9, meta.pe_est
         wl = wl_map.get(sym)
-        return (wl[0], CATEGORY_TO_SECTOR.get(wl[1], wl[1]), 50e9, None) if wl else (sym, "其他标的", 50e9, None)
+        return (wl[0], CATEGORY_TO_SECTOR.get(wl[1], wl[1]), 50e9, None) if wl else (sym, "その他銘柄", 50e9, None)
 
     def _load_watchlist_rows(self) -> list[dict[str, Any]]:
         with get_db(self._db_path) as conn:
@@ -161,7 +172,14 @@ class MarketHubService:
 
     async def get_screener(self, pool: str = "sp_core", sort: str = "change_percent", order: str = "desc", q: str = "", sector: str = "all", rsi_filter: str = "all") -> ScreenerResponse:
         wl_rows = self._load_watchlist_rows()
-        symbols = [str(r["symbol"]) for r in wl_rows] if pool == "watchlist" else ([m.symbol for m in CORE_UNIVERSE] + [str(r["symbol"]) for r in wl_rows]) if pool == "all" else [m.symbol for m in CORE_UNIVERSE if "sp_core" in m.tags]
+        if pool == "watchlist":
+            symbols = [str(r["symbol"]) for r in wl_rows]
+        elif pool == "jp_core":
+            symbols = [m.symbol for m in CORE_UNIVERSE if "jp_core" in m.tags]
+        elif pool == "all":
+            symbols = [m.symbol for m in CORE_UNIVERSE] + [str(r["symbol"]) for r in wl_rows]
+        else:
+            symbols = [m.symbol for m in CORE_UNIVERSE if "sp_core" in m.tags]
         snaps = await self._ensure_snapshots(symbols, wl_rows=wl_rows)
         rows: list[ScreenerRowModel] = []
         kw = q.strip().lower()
@@ -207,11 +225,13 @@ class MarketHubService:
 
     async def get_heatmap(self, preset: str = "sp_core", group_id: str = "all") -> HeatmapResponse:
         wl_rows = self._load_watchlist_rows()
-        preset_name, kind = "标普核心板块云图", "system"
-        if preset == "nasdaq_core":
-            preset_name, symbols = "纳指核心科技云图", [m.symbol for m in CORE_UNIVERSE if "nasdaq_core" in m.tags]
+        preset_name, kind = "S&P コア銘柄ヒートマップ", "system"
+        if preset == "jp_core":
+            preset_name, symbols = "日本株コア（東証主力）ヒートマップ", [m.symbol for m in CORE_UNIVERSE if "jp_core" in m.tags]
+        elif preset == "nasdaq_core":
+            preset_name, symbols = "Nasdaq コアテック ヒートマップ", [m.symbol for m in CORE_UNIVERSE if "nasdaq_core" in m.tags]
         elif preset == "watchlist":
-            preset_name, kind = "我的自选股云图", "watchlist"
+            preset_name, kind = "マイウォッチリスト ヒートマップ", "watchlist"
             symbols = [str(r["symbol"]) for r in wl_rows if group_id == "all" or str(r.get("group_id") or "default") == group_id]
         elif (custom := {p.id: p for p in self.list_heatmap_presets()}.get(preset)) is not None and preset != "sp_core":
             preset_name, kind, symbols = custom.name, custom.kind, custom.symbols

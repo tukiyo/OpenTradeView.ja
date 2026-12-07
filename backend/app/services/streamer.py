@@ -1,4 +1,4 @@
-"""实时报价与 K 线增量 WebSocket 广播服务（倒排索引 + 预编码并发扇出 + 有界缓存）。"""
+"""リアルタイム気配値およびローソク足増分 WebSocket ブロードキャストサービス（転置インデックス + 事前エンコード並列ファンアウト + 有界キャッシュ）。"""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ LIVE_RECORD_INTERVALS: tuple[str, ...] = ("1m", "2m", "3m", "5m", "10m", "15m", 
 
 
 def _seed_intraday_bar(symbol: str, interval: str, price: float, tick_ts: int, volume_delta: float = 0.0) -> BarModel | None:
-    """无种子柱时按周期桶边界冷启动合成实时 K 线（支持 24/5 夜盘、盘前、大宗商品与加密货币）。"""
+    """シードバー未存在時に時間足バケット境界でリアルタイムローソク足をコールドスタート生成する（24/5 夜間取引、プレ市場、コモディティ、暗号資産対応）。"""
     step = INTRADAY_INTERVAL_SECONDS.get(interval)
     if step is None:
         return None
@@ -47,7 +47,7 @@ def _same_macro_period(prev_date: str, new_date: str, interval: str) -> bool:
 
 
 def apply_tick_to_bar(last_bar: BarModel | None, symbol: str, interval: str, price: float, tick_ts: int, volume_delta: float = 0.0) -> BarModel | None:
-    """将实时成交 Tick 增量合成为当前周期最新 K 线（支持日/周/月跨期开新柱与美股 1h :30 网格对齐）。"""
+    """リアルタイム約定 Tick を現在時間足の最新ローソク足へ増分合成する（日／週／月の期跨ぎ新規バー生成および米国株 1h :30 グリッド揃え対応）。"""
     if last_bar is None:
         return None
     vol_inc = max(0.0, float(volume_delta))
@@ -63,7 +63,7 @@ def apply_tick_to_bar(last_bar: BarModel | None, symbol: str, interval: str, pri
     step = INTRADAY_INTERVAL_SECONDS.get(interval)
     if step is None:
         return None
-    # 美股 1h/高周期若基准落在 :30 网格，沿用 :30 相位偏移，防止与历史 :30 柱分叉
+    # 米国株 1h／上位足の基準が :30 グリッドにある場合、過去の :30 バーとの乖離を防ぐため :30 位相オフセットを維持する
     offset = 1800 if (step >= 3600 and last_bar.ts % 3600 == 1800) else 0
     if offset == 0 and step <= 1800 and last_bar.ts % step != 0:
         last_bar = last_bar.model_copy(update={"ts": (last_bar.ts // step) * step})
@@ -77,7 +77,7 @@ def apply_tick_to_bar(last_bar: BarModel | None, symbol: str, interval: str, pri
 
 
 class QuoteStreamer:
-    """管理 WebSocket 客户端订阅，优先 Yahoo 实时流，断线自动降级并发轮询。"""
+    """WebSocket クライアントの購読を管理。Yahoo リアルタイムストリームを優先し、切断時は並列ポーリングへ自動フォールバックする。"""
 
     def __init__(
         self, provider: MarketDataProvider, bar_store: BarStoreService, poll_interval_sec: int = 5,
@@ -124,7 +124,7 @@ class QuoteStreamer:
         return {"type": "stream_status", "mode": self._stream_mode, "provider": self._provider_label(), "connected": True}
 
     def reload_watchlist_symbols(self) -> set[str]:
-        """从自选表重载需后台实时录制的全部标的（股票/ETF/大宗商品/外汇/加密）。"""
+        """ウォッチリストテーブルからバックグラウンドリアルタイム記録対象となる全銘柄（株式／ETF／コモディティ／FX／暗号資産）を再読み込みする。"""
         if not self.record_watchlist:
             return set()
         try:
@@ -132,7 +132,7 @@ class QuoteStreamer:
                 rows = conn.execute("SELECT symbol FROM watchlist").fetchall()
             syms = {str(r["symbol"]).strip().upper() for r in rows if r["symbol"] and str(r["symbol"]).strip()}
         except Exception as exc:
-            logger.debug("加载自选录制列表失败: %s", exc)
+            logger.debug("ウォッチリスト記録対象リストの読み込み失敗: %s", exc)
             return self._watchlist_symbols
         self._watchlist_symbols = syms
         self._sync_yahoo_subscriptions()
@@ -398,7 +398,7 @@ class QuoteStreamer:
         try:
             return await asyncio.to_thread(self.bar_store.save_live_bars_batch, entries)
         except Exception as exc:
-            logger.debug("实时 K 线批量落库失败，稍后重试: %s", exc)
+            logger.debug("リアルタイムローソク足のバッチ保存に失敗、後で再試行します: %s", exc)
             for k, v in snapshot.items():
                 self._pending_persist.setdefault(k, v)
             return 0
@@ -446,7 +446,7 @@ class QuoteStreamer:
                     self._latest_quotes.set(sym, q)
                     await self._broadcast_symbol_update(sym, quote=q, bars_to_send={})
                 except Exception as exc:
-                    logger.debug("报价拉取失败 %s: %s", sym, exc)
+                    logger.debug("気配値取得失敗 %s: %s", sym, exc)
 
         async def _do_bar(sym: str, iv: str) -> None:
             async with sem:
@@ -461,7 +461,7 @@ class QuoteStreamer:
                         self._missing_bar_pairs.delete((sym, iv))
                         await self._broadcast_symbol_update(sym, quote=None, bars_to_send={(sym, iv): fetched_bar})
                 except Exception as exc:
-                    logger.debug("K 线拉取失败 %s %s: %s", sym, iv, exc)
+                    logger.debug("ローソク足取得失敗 %s %s: %s", sym, iv, exc)
 
         if (tasks := [_do_quote(s) for s in symbols] + [_do_bar(s, iv) for s, iv in pairs]):
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -500,7 +500,7 @@ class QuoteStreamer:
                     await self._tick_once()
                     wait_timeout = self.poll_interval_sec
             except Exception as exc:
-                logger.debug("WebSocket 广播循环异常: %s", exc)
+                logger.debug("WebSocket ブロードキャストループエラー: %s", exc)
                 wait_timeout = self.poll_interval_sec
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=wait_timeout)

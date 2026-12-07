@@ -1,4 +1,4 @@
-"""统一后端技术指标与数值规整内核（单一口径，纯标量热路径）。"""
+"""統一バックエンドテクニカル指標・数値正規化カーネル（単一ロジック、純スカラー高速パス）。"""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def clean_nonneg_float(val: Any) -> float | None:
 
 
 def sma_last2(values: Sequence[float], period: int) -> tuple[float, float] | None:
-    """计算倒数两根柱的 SMA 值，用于均线交叉判定（O(P) 无需分配整条数组）。"""
+    """末尾 2 本のバーの SMA 値を計算する（移動平均クロス判定用、O(P) で配列全体の確保不要）。"""
     p = max(1, int(period))
     n = len(values)
     if n < p + 1:
@@ -33,7 +33,7 @@ def sma_last2(values: Sequence[float], period: int) -> tuple[float, float] | Non
 
 
 def rsi_wilder_last(values: Sequence[float], period: int = 14) -> float | None:
-    """统一 Wilder RSI 末值（样本不足返回 None；横盘零波动返回 50.0）。"""
+    """統一 Wilder RSI の最新値を計算する（サンプル不足時は None、横ばい変動ゼロ時は 50.0 を返す）。"""
     n = len(values)
     p = max(2, int(period))
     if n <= p:
@@ -69,7 +69,7 @@ def macd_last2(
     slow: int = 26,
     signal: int = 9,
 ) -> tuple[float, float, float, float] | None:
-    """返回 (prev_dif, prev_dea, cur_dif, cur_dea)，样本不足返回 None。"""
+    """(prev_dif, prev_dea, cur_dif, cur_dea) を返す。サンプル不足時は None を返す。"""
     f = max(2, int(fast))
     s = max(f + 1, int(slow))
     sig = max(2, int(signal))

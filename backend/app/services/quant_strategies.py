@@ -1,4 +1,4 @@
-"""欧易量化预设标的包、1~50x 双模式动态杠杆算仓、三套同源策略与 10 USDT 碎股回测引擎。"""
+"""OKX クオンツプリセット銘柄バスケット、1~50x デュアルモード動的レバレッジ・ポジションサイジング、3 種の同源戦略および 10 USDT 端株バックテストエンジン。"""
 
 from __future__ import annotations
 
@@ -26,22 +26,22 @@ from app.services.okx_trader import quantize_size
 PRESET_BASKETS: list[QuantPresetBasketModel] = [
     QuantPresetBasketModel(
         id="balanced_allstar",
-        name="均衡全明星组合",
-        description="美股 NVDA/QQQ/TSLA 搭配 SOL/ETH/BTC，10 美金下单门槛最低、模拟盘与实盘兼容性最好",
+        name="バランス・オールスター・ポートフォリオ",
+        description="米国株 NVDA/QQQ/TSLA に SOL/ETH/BTC を組み合わせ。10 USD からの最小発注ハードルが最も低く、デモ・本番の互換性に優れます",
         spot_symbols=["XNVDA-USDT", "XQQQ-USDT", "XTSLA-USDT", "SOL-USDT", "ETH-USDT", "BTC-USDT"],
         swap_symbols=["NVDA-USDT-SWAP", "QQQ-USDT-SWAP", "TSLA-USDT-SWAP", "SOL-USDT-SWAP", "ETH-USDT-SWAP", "BTC-USDT-SWAP"],
     ),
     QuantPresetBasketModel(
         id="us_tech_core",
-        name="美股科技主力组合",
-        description="聚焦英伟达、特斯拉、苹果、Meta、纳指 QQQ 与标普 SPY，仅配 BTC 作避险轮动",
+        name="米国テック主力ポートフォリオ",
+        description="NVIDIA・Tesla・Apple・Meta・Nasdaq 100 (QQQ)・S&P 500 (SPY) に集中し、BTC のみをローテーション用のヘッジ資産として組み入れ",
         spot_symbols=["XNVDA-USDT", "XTSLA-USDT", "XAAPL-USDT", "XMETA-USDT", "XQQQ-USDT", "XSPY-USDT", "BTC-USDT"],
         swap_symbols=["NVDA-USDT-SWAP", "TSLA-USDT-SWAP", "AAPL-USDT-SWAP", "META-USDT-SWAP", "QQQ-USDT-SWAP", "SPY-USDT-SWAP", "BTC-USDT-SWAP"],
     ),
     QuantPresetBasketModel(
         id="high_beta_hot",
-        name="高波动热门组合",
-        description="专盯 TSLA、MSTR、COIN、NVDA 搭配 SOL、DOGE，弹性大、波段与网格触发最频繁",
+        name="高ボラティリティ人気ポートフォリオ",
+        description="TSLA・MSTR・COIN・NVDA と SOL・DOGE を厳選。値動きが大きく、スイングやグリッドの発火頻度が最も高い構成",
         spot_symbols=["XTSLA-USDT", "XMSTR-USDT", "XCOIN-USDT", "XNVDA-USDT", "SOL-USDT", "DOGE-USDT"],
         swap_symbols=["TSLA-USDT-SWAP", "MSTR-USDT-SWAP", "COIN-USDT-SWAP", "NVDA-USDT-SWAP", "SOL-USDT-SWAP", "DOGE-USDT-SWAP"],
     ),
@@ -57,7 +57,7 @@ def get_preset_basket(basket_id: str) -> QuantPresetBasketModel | None:
 
 @dataclass(frozen=True, slots=True)
 class SizingResult:
-    """动态杠杆与下单数量算仓结果。"""
+    """動的レバレッジおよび注文数量のポジションサイジング結果。"""
 
     leverage: int
     margin_usdt: float
@@ -83,14 +83,14 @@ def compute_dynamic_sizing(
     alloc_fraction: float = 0.85,
 ) -> SizingResult:
     """
-    计算 1~50x 动态杠杆与规整下单数量。
+    1~50x 動的レバレッジおよび丸め済み注文数量を算出する。
 
-    - volatility_target: 按止损距离反推名义仓位，自动控制单笔风险与强平安全垫；
-    - signal_strength: 按信号强度映射杠杆到 max_eff_lever，强信号自动拉高杠杆；
-    - fixed: 直接使用最大可用杠杆。
+    - volatility_target: 損切り幅から想定元本を逆算し、1 回の取引リスクと強制ロスカット安全バッファを自動制御。
+    - signal_strength: シグナル強度に応じて max_eff_lever までレバレッジをマッピングし、強いシグナルで自動的に倍率を引き上げ。
+    - fixed: 最大許容レバレッジをそのまま使用。
     """
     if budget_usdt <= 0 or price <= 0 or ct_val <= 0:
-        return SizingResult(1, 0.0, 0.0, 0.0, "预算或价格无效")
+        return SizingResult(1, 0.0, 0.0, 0.0, "予算または価格が無効です")
 
     eff_alloc = max(0.05, min(0.95, float(alloc_fraction)))
     usable_margin = budget_usdt * eff_alloc
@@ -99,26 +99,26 @@ def compute_dynamic_sizing(
 
     if inst_type == "SPOT":
         leverage = 1
-        # 现货以风险与可用现金双约束定名义仓位，但不低于可用资金内的最小可买份额
+        # 現物はリスク上限と利用可能現金の二重制約で想定元本を決定（利用可能資金内の最小買付単位は下回らない）
         risk_usdt = budget_usdt * (max(0.5, float(risk_per_trade_pct)) / 100.0)
         target_notional = risk_usdt / stop_dist if leverage_mode == "volatility_target" else usable_margin
         notional = min(usable_margin, max(target_notional, usable_margin * 0.5))
         margin = notional
     else:
         max_eff_lever = max(1, min(int(max_leverage), int(inst_max_lever), 50))
-        # 强平距离须留出至少止损距离 1.4 倍的安全垫，避免针刺强平
+        # ヒゲによる強制ロスカットを防ぐため、ロスカット距離は損切り距離の最低 1.4 倍の安全バッファを確保
         safe_lever_cap = max(1, int(math.floor(0.70 / stop_dist)))
         if leverage_mode == "volatility_target":
             risk_usdt = budget_usdt * (max(0.5, float(risk_per_trade_pct)) / 100.0)
             target_notional = risk_usdt / stop_dist
-            # 先按预算的 35%~85% 弹性分配保证金，再反推所需杠杆并钳制
+            # まず予算の 35%~85% を柔軟に証拠金配分し、必要レバレッジを逆算してクランプ
             base_margin = min(usable_margin, max(budget_usdt * 0.25, target_notional / max(1, min(max_eff_lever, safe_lever_cap))))
             raw_lever = round(target_notional / max(base_margin, 1e-6))
             leverage = max(1, min(raw_lever, max_eff_lever, safe_lever_cap))
             margin = min(usable_margin, max(budget_usdt * 0.15, target_notional / leverage))
             notional = margin * leverage
         elif leverage_mode == "signal_strength":
-            # 强信号放大模式：弱信号用约 25% 上限，强共振信号最高拉满 max_eff_lever
+            # 強シグナル増幅モード：弱いシグナルは上限の約 25%、強い共振シグナルは最大 max_eff_lever まで引き上げ
             ratio = 0.20 + 0.80 * (strength ** 1.15)
             leverage = max(1, min(max_eff_lever, int(round(1 + (max_eff_lever - 1) * ratio))))
             margin = usable_margin * (0.45 + 0.55 * strength)
@@ -133,7 +133,7 @@ def compute_dynamic_sizing(
     raw_sz = notional / unit_notional
     q_sz = quantize_size(raw_sz, lot_sz, min_sz)
 
-    # 若按风控折算后刚好略低于 min_sz，但预算本身足以覆盖 1 个 min_sz 所需保证金，则自动补足到 min_sz
+    # リスク計算の結果が min_sz をわずかに下回る場合でも、予算が 1 min_sz 分の証拠金をカバーできれば min_sz へ自動補正
     if q_sz <= 0:
         min_notional = min_sz * unit_notional
         min_req_margin = min_notional / max(1, leverage)
@@ -147,7 +147,7 @@ def compute_dynamic_sizing(
                 margin_usdt=round(margin, 4),
                 notional_usdt=round(notional, 4),
                 qty=0.0,
-                rejected_reason=f"可用预算 {usable_margin:.2f} USDT 不足以支撑最小下单门槛（需保证金 {min_req_margin:.2f} USDT）",
+                rejected_reason=f"利用可能予算 {usable_margin:.2f} USDT が最小注文単位を満たしていません（必要証拠金 {min_req_margin:.2f} USDT）",
             )
     else:
         notional = q_sz * unit_notional
@@ -217,7 +217,7 @@ def _rsi_series(closes: np.ndarray, period: int = 14) -> np.ndarray:
 
 
 def recommend_grid_range(bars: list[BarModel], grid_count: int = 8) -> dict[str, Any]:
-    """根据近期 K 线波幅与均价自动推荐合理的网格上下边界与每格价格。"""
+    """直近のローソク足の値幅と平均価格に基づき、適正なグリッド上下限と各グリッド価格を自動推奨する。"""
     if not bars or len(bars) < 10:
         last_px = float(bars[-1].close) if bars else 100.0
         lower = round(last_px * 0.90, 4)
@@ -254,7 +254,7 @@ def recommend_grid_range(bars: list[BarModel], grid_count: int = 8) -> dict[str,
 
 @dataclass(frozen=True, slots=True)
 class TrendSignal:
-    """顺势突破策略单步信号（回测与实盘同源）。"""
+    """トレンドブレイクアウト戦略の単一ステップシグナル（バックテスト・本番共通ロジック）。"""
 
     action: Literal["hold", "open_long", "open_short", "close", "update_sl"]
     direction: Literal["long", "short", "none"]
@@ -274,7 +274,7 @@ def evaluate_trend_breakout_signal(
     peak_price: float | None = None,
     params: dict[str, Any] | None = None,
 ) -> TrendSignal:
-    """评估顺势突破 + 自动移动止盈止损策略信号。"""
+    """トレンドブレイクアウト + 自動トレーリング利確・損切り戦略のシグナルを評価する。"""
     cfg = params or {}
     fast_ema_p = max(3, int(cfg.get("fast_ema", 9)))
     slow_ema_p = max(fast_ema_p + 2, int(cfg.get("slow_ema", 21)))
@@ -286,7 +286,7 @@ def evaluate_trend_breakout_signal(
     min_bars = max(slow_ema_p + 3, breakout_p + 2, atr_p + 2)
 
     if len(bars) < min_bars:
-        return TrendSignal("hold", "none", current_stop_loss, None, 0.02, 0.0, "K 线样本不足")
+        return TrendSignal("hold", "none", current_stop_loss, None, 0.02, 0.0, "ローソク足サンプル不足")
 
     closes = np.array([float(b.close) for b in bars], dtype=float)
     highs = np.array([float(b.high) for b in bars], dtype=float)
@@ -305,32 +305,32 @@ def evaluate_trend_breakout_signal(
     vol_avg = float(np.mean(vols[-(breakout_p + 1) : -1])) if len(vols) > breakout_p else float(vols[-1])
     vol_ratio = (float(vols[-1]) / vol_avg) if vol_avg > 0 else 1.0
 
-    # 已持仓时的移动止损与反转平仓判定
+    # ポジション保有時のトレーリングストップおよび反転決済判定
     if current_side == "long":
         best_high = max(float(peak_price or last_close), float(highs[-1]), last_close)
         trail_sl = best_high - trail_atr_mult * last_atr
         new_sl = max(float(current_stop_loss or 0.0), trail_sl)
         if current_stop_loss and last_close <= current_stop_loss:
-            return TrendSignal("close", "long", current_stop_loss, None, 0.02, 0.5, f"多头触及移动止损 {current_stop_loss:.4f}")
+            return TrendSignal("close", "long", current_stop_loss, None, 0.02, 0.5, f"ロングがトレーリングストップ {current_stop_loss:.4f} に到達")
         if ema_fast[-1] < ema_slow[-1] and last_close < ema_slow[-1]:
-            return TrendSignal("close", "long", new_sl, None, 0.02, 0.5, "快慢均线死叉，多头趋势结束平仓")
+            return TrendSignal("close", "long", new_sl, None, 0.02, 0.5, "短期・長期 EMA デッドクロス、上昇トレンド終了により決済")
         if current_stop_loss is None or new_sl > current_stop_loss * 1.0015:
-            return TrendSignal("update_sl", "long", round(new_sl, 6), None, max(0.005, (last_close - new_sl) / last_close), 0.5, f"多头盈利，止损上移至 {new_sl:.4f}")
-        return TrendSignal("hold", "long", current_stop_loss, None, 0.02, 0.5, "多头趋势保持中")
+            return TrendSignal("update_sl", "long", round(new_sl, 6), None, max(0.005, (last_close - new_sl) / last_close), 0.5, f"ロング含み益拡大、損切りを {new_sl:.4f} へ引き上げ")
+        return TrendSignal("hold", "long", current_stop_loss, None, 0.02, 0.5, "上昇トレンド継続中")
 
     if current_side == "short":
         best_low = min(float(peak_price or last_close), float(lows[-1]), last_close)
         trail_sl = best_low + trail_atr_mult * last_atr
         new_sl = min(float(current_stop_loss), trail_sl) if current_stop_loss else trail_sl
         if current_stop_loss and last_close >= current_stop_loss:
-            return TrendSignal("close", "short", current_stop_loss, None, 0.02, 0.5, f"空头触及移动止损 {current_stop_loss:.4f}")
+            return TrendSignal("close", "short", current_stop_loss, None, 0.02, 0.5, f"ショートがトレーリングストップ {current_stop_loss:.4f} に到達")
         if ema_fast[-1] > ema_slow[-1] and last_close > ema_slow[-1]:
-            return TrendSignal("close", "short", new_sl, None, 0.02, 0.5, "快慢均线金叉，空头趋势结束平仓")
+            return TrendSignal("close", "short", new_sl, None, 0.02, 0.5, "短期・長期 EMA ゴールデンクロス、下落トレンド終了により決済")
         if current_stop_loss is None or new_sl < current_stop_loss * 0.9985:
-            return TrendSignal("update_sl", "short", round(new_sl, 6), None, max(0.005, (new_sl - last_close) / last_close), 0.5, f"空头盈利，止损下移至 {new_sl:.4f}")
-        return TrendSignal("hold", "short", current_stop_loss, None, 0.02, 0.5, "空头趋势保持中")
+            return TrendSignal("update_sl", "short", round(new_sl, 6), None, max(0.005, (new_sl - last_close) / last_close), 0.5, f"ショート含み益拡大、損切りを {new_sl:.4f} へ引き下げ")
+        return TrendSignal("hold", "short", current_stop_loss, None, 0.02, 0.5, "下落トレンド継続中")
 
-    # 空仓开仓信号：多头排列 + 突破近期高点（或均线金叉放量）
+    # ノーポジション時の新規エントリーシグナル：強気配列 + 直近高値ブレイク（または出来高増のゴールデンクロス）
     bull_cross = ema_fast[-2] <= ema_slow[-2] and ema_fast[-1] > ema_slow[-1]
     bear_cross = ema_fast[-2] >= ema_slow[-2] and ema_fast[-1] < ema_slow[-1]
     trend_up = ema_fast[-1] > ema_slow[-1] and last_close > ema_fast[-1]
@@ -351,7 +351,7 @@ def evaluate_trend_breakout_signal(
             take_profit=round(tp, 6),
             stop_distance_pct=dist,
             signal_strength=round(strength, 3),
-            reason=f"顺势多头突破（EMA{fast_ema_p}>{slow_ema_p}, RSI={rsi[-1]:.1f}, 量比={vol_ratio:.2f}）",
+            reason=f"順張りロングブレイクアウト（EMA{fast_ema_p}>{slow_ema_p}, RSI={rsi[-1]:.1f}, 出来高比={vol_ratio:.2f}）",
         )
 
     if allow_short and trend_down and (last_close < prev_low or bear_cross) and rsi[-1] > 22.0:
@@ -369,15 +369,15 @@ def evaluate_trend_breakout_signal(
             take_profit=round(tp, 6),
             stop_distance_pct=dist,
             signal_strength=round(strength, 3),
-            reason=f"顺势空头破位（EMA{fast_ema_p}<{slow_ema_p}, RSI={rsi[-1]:.1f}, 量比={vol_ratio:.2f}）",
+            reason=f"順張りショートブレイクダウン（EMA{fast_ema_p}<{slow_ema_p}, RSI={rsi[-1]:.1f}, 出来高比={vol_ratio:.2f}）",
         )
 
-    return TrendSignal("hold", "none", None, None, 0.02, 0.0, "等待均线与突破共振信号")
+    return TrendSignal("hold", "none", None, None, 0.02, 0.0, "EMA とブレイクアウトの共振シグナル待機中")
 
 
 @dataclass(frozen=True, slots=True)
 class RotationSignal:
-    """美股+币圈强弱轮动打分与持仓决策。"""
+    """米国株＋暗号資産の強弱ローテーションスコアリングおよび保有判定。"""
 
     target_symbols: list[str]
     scores: dict[str, float]
@@ -390,7 +390,7 @@ def evaluate_momentum_rotation(
     *,
     params: dict[str, Any] | None = None,
 ) -> RotationSignal:
-    """评估一篮子美股与加密货币的相对强弱，全弱时退回 USDT 避险。"""
+    """米国株と暗号資産バスケットの相対モメンタムを評価し、全銘柄軟調時は USDT へ退避する。"""
     cfg = params or {}
     fast_lb = max(3, int(cfg.get("fast_lookback", 12)))
     slow_lb = max(fast_lb + 4, int(cfg.get("slow_lookback", 36)))
@@ -425,14 +425,14 @@ def evaluate_momentum_rotation(
             target_symbols=[],
             scores=scores,
             cash_hedge=True,
-            reason="全篮子均低于趋势均线或动量不足，空仓持有 USDT 避险",
+            reason="バスケット全銘柄がトレンド EMA 下位またはモメンタム不足のため、ノーポジションで USDT 退避",
         )
     best_str = ", ".join(f"{s}({scores[s]:+.2f}%)" for s in targets)
     return RotationSignal(
         target_symbols=targets,
         scores=scores,
         cash_hedge=False,
-        reason=f"强弱轮动锁定强势标的: {best_str}",
+        reason=f"モメンタムローテーションにより強勢銘柄を選定: {best_str}",
     )
 
 
@@ -466,7 +466,7 @@ def _compute_backtest_metrics(
     final_eq = float(equity_series[-1][1])
     total_ret = ((final_eq - initial_cash) / initial_cash * 100.0) if initial_cash > 0 else 0.0
 
-    # 最大回撤
+    # 最大ドローダウン
     peak = initial_cash
     max_dd = 0.0
     for _, eq in equity_series:
@@ -477,7 +477,7 @@ def _compute_backtest_metrics(
             if dd > max_dd:
                 max_dd = dd
 
-    # 年化与夏普
+    # 年率リターンおよびシャープレシオ
     t0, t1 = equity_series[0][0], equity_series[-1][0]
     days = max(1.0 / 24.0, (t1 - t0) / 86400.0)
     annual_ret = (((max(1e-6, final_eq) / initial_cash) ** (365.0 / days)) - 1.0) * 100.0 if initial_cash > 0 else 0.0
@@ -520,12 +520,12 @@ def run_quant_backtest(
     rules_by_symbol: dict[str, QuantInstrumentRuleModel] | None = None,
 ) -> QuantBacktestResponse:
     """
-    10 USDT 碎股/碎币多品种组合回测器（与实盘同源策略 + 真实手续费/滑点 + 逐仓爆仓 + 分级熔断）。
+    10 USDT 端株／小口暗号資産マルチ銘柄ポートフォリオバックテスター（本番同源戦略 + 実手数料／スリッページ + 分離マージン強制ロスカット + 段階サーキットブレーカー）。
     """
     warnings: list[str] = []
     symbols = [s.strip().upper() for s in req.symbols if s.strip() and bars_by_symbol.get(s.strip().upper())]
     if not symbols:
-        raise ValueError("所选标的均无有效历史 K 线数据，无法回测")
+        raise ValueError("選択された銘柄に有効な過去ローソク足データがないため、バックテストを実行できません")
 
     rules = rules_by_symbol or {}
     default_rule_map: dict[str, QuantInstrumentRuleModel] = {}
@@ -550,13 +550,13 @@ def run_quant_backtest(
         max_possible_notional = req.budget_usdt * (1 if r.inst_type == "SPOT" else min(req.max_leverage, r.max_lever, 50))
         if min_notional > max_possible_notional:
             warnings.append(
-                f"{sym} 最小一单门槛约 {min_notional:.2f} USDT，当前 {req.budget_usdt:.2f} USDT 预算可能无法触发开仓"
+                f"{sym} の最小注文金額は約 {min_notional:.2f} USDT です。現在の予算 {req.budget_usdt:.2f} USDT では新規建てできない可能性があります"
             )
 
-    # 对齐共同时间轴
+    # 共通タイムラインのアライメント
     all_ts = sorted({b.ts for sym in symbols for b in bars_by_symbol[sym]})
     if len(all_ts) < 25:
-        raise ValueError("有效历史 K 线少于 25 根，请切换周期或检查标的")
+        raise ValueError("有効な過去ローソク足が 25 本未満です。時間足を切り替えるか銘柄を確認してください")
 
     bar_lookup: dict[str, dict[int, BarModel]] = {
         sym: {b.ts: b for b in bars_by_symbol[sym]} for sym in symbols
@@ -577,10 +577,10 @@ def run_quant_backtest(
     fee_rate = max(0.0, req.fee_rate)
 
     if req.strategy_type == "spot_grid":
-        # 震荡区间自动网格：锁定第一个有 K 线的品种执行独立分格高抛低吸
+        # レンジ自動グリッド：最初にローソク足がある銘柄へ集中してグリッド単位の押し目買い・戻り売りを実行
         primary = symbols[0]
         if len(symbols) > 1:
-            warnings.append(f"自动网格回测将集中使用全部 {req.budget_usdt:.2f} USDT 预算运行主标的 {primary}（避免 10 美金拆散后不够每格最小下单量）")
+            warnings.append(f"自動グリッドバックテストでは予算全額 {req.budget_usdt:.2f} USDT を主銘柄 {primary} に集中配分します（10 USD を分散して各グリッド最小注文数量を下回るのを防ぐため）")
         p_bars = bars_by_symbol[primary]
         rule = default_rule_map[primary]
         rec = recommend_grid_range(p_bars[: max(20, len(p_bars) // 3)], int(req.params.get("grid_count", 8)))
@@ -607,9 +607,9 @@ def run_quant_backtest(
             dd_pct = ((peak_equity - eq) / peak_equity * 100.0) if peak_equity > 0 else 0.0
             if not buy_paused and (daily_loss_pct >= req.max_daily_loss_pct or dd_pct >= req.max_drawdown_pct):
                 buy_paused = True
-                warnings.append(f"回测于 {day_str} 触发现货风控线，暂停新买单但保留已有仓位等待反弹")
+                warnings.append(f"バックテストは {day_str} に現物リスク管理ラインへ到達したため、新規買い注文を一時停止し既存ポジションは反発待ちで維持しました")
 
-            # 先检测卖出止盈：价格涨破某一已持仓网格的上一格
+            # 先に利確売りを判定：価格が保有中グリッドの 1 段上を突破
             for g_idx in sorted(list(grid_lots.keys())):
                 sell_trigger = levels[min(grid_count, g_idx + 1)]
                 if float(bar.high) >= sell_trigger:
@@ -634,11 +634,11 @@ def run_quant_backtest(
                             fee_usdt=round(lot["fee"] + fee, 4),
                             pnl_usdt=round(pnl, 4),
                             return_pct=round((pnl / cost_basis * 100.0) if cost_basis > 0 else 0.0, 2),
-                            reason=f"网格第 {g_idx + 1} 格高抛止盈",
+                            reason=f"グリッド第 {g_idx + 1} 段 利確売り",
                         )
                     )
 
-            # 再检测买入低吸：价格跌至网格线上且该格未持有
+            # 次に押し目買いを判定：価格が未保有グリッドラインまで下落
             if not buy_paused:
                 per_grid_budget = req.budget_usdt / max(2, grid_count // 2)
                 for g_idx in range(grid_count):
@@ -671,7 +671,7 @@ def run_quant_backtest(
             warnings=warnings,
         )
 
-    # 顺势突破 / 强弱轮动状态机
+    # トレンドブレイクアウト / モメンタムローテーション状態マシン
     positions: dict[str, dict[str, Any]] = {}  # sym -> {side, qty, entry_px, entry_ts, lever, margin, fee, sl, tp, peak_px, inst_type}
     max_open_pos = max(1, min(len(symbols), int(req.params.get("max_positions", 2 if req.budget_usdt >= 15 else 1))))
     rebalance_bars = max(1, int(req.params.get("rebalance_bars", 4)))
@@ -699,7 +699,7 @@ def run_quant_backtest(
         if pos["inst_type"] == "SPOT":
             cash += max(0.0, notional - exit_fee)
         else:
-            # 合约退回占用保证金 + 净实现盈亏（逐仓最多亏光保证金）
+            # 先物は拘束証拠金 + 純実現損益を返還（分離マージンの最大損失は証拠金まで）
             cash += max(0.0, pos["margin"] + raw_pnl - exit_fee)
         base_cap = pos["margin"] if pos["inst_type"] == "SWAP" else pos["entry_px"] * pos["qty"]
         trades.append(
@@ -730,7 +730,7 @@ def run_quant_backtest(
         if halted:
             break
 
-        # 先检查已有持仓的爆仓/止盈/止损
+        # 先に保有ポジションの強制ロスカット／利確／損切りを判定
         for sym in list(positions.keys()):
             pos = positions[sym]
             b = bar_lookup[sym].get(ts)
@@ -740,31 +740,31 @@ def run_quant_backtest(
             hi, lo = float(b.high), float(b.low)
             pos["peak_px"] = max(pos["peak_px"], hi) if pos["side"] == "long" else min(pos["peak_px"], lo)
 
-            # 逐仓爆仓保护（亏损 >= 90% 逐仓保证金）
+            # 分離マージン強制ロスカット保護（損失 >= 分離証拠金の 90%）
             if pos["inst_type"] == "SWAP":
                 worst_px = lo if pos["side"] == "long" else hi
                 worst_pnl = _unrealized(pos, worst_px)
                 if worst_pnl <= -0.90 * pos["margin"]:
-                    _close_pos(sym, worst_px, ts, f"逐仓 {pos['lever']}x 触发强平线")
+                    _close_pos(sym, worst_px, ts, f"分離マージン {pos['lever']}x 強制ロスカットライン到達")
                     continue
 
-            # 硬止损 / 止盈检测
+            # ハード損切り / 利確判定
             if pos["side"] == "long":
                 if pos["sl"] and lo <= pos["sl"]:
-                    _close_pos(sym, pos["sl"], ts, "触及硬止损")
+                    _close_pos(sym, pos["sl"], ts, "ハード損切り到達")
                     continue
                 if pos["tp"] and hi >= pos["tp"]:
-                    _close_pos(sym, pos["tp"], ts, "触及止盈目标")
+                    _close_pos(sym, pos["tp"], ts, "利確目標到達")
                     continue
             else:
                 if pos["sl"] and hi >= pos["sl"]:
-                    _close_pos(sym, pos["sl"], ts, "触及空头硬止损")
+                    _close_pos(sym, pos["sl"], ts, "ショートハード損切り到達")
                     continue
                 if pos["tp"] and lo <= pos["tp"]:
-                    _close_pos(sym, pos["tp"], ts, "触及空头止盈目标")
+                    _close_pos(sym, pos["tp"], ts, "ショート利確目標到達")
                     continue
 
-        # 计算总净值并做分级风控检查
+        # 総純資産を計算し段階的リスク管理チェックを実施
         locked_val = 0.0
         for sym, pos in positions.items():
             px = last_known_price.get(sym, pos["entry_px"])
@@ -788,16 +788,16 @@ def run_quant_backtest(
             if has_swap:
                 for sym in list(positions.keys()):
                     if positions[sym]["inst_type"] == "SWAP":
-                        _close_pos(sym, last_known_price.get(sym, positions[sym]["entry_px"]), ts, "触发合约风控熔断自动全平")
+                        _close_pos(sym, last_known_price.get(sym, positions[sym]["entry_px"]), ts, "先物サーキットブレーカー発動により自動全決済")
                 halted = True
-                warnings.append(f"回测于 {day_str} 触发合约风控红线（日亏 {daily_loss_pct:.1f}% / 回撤 {dd_pct:.1f}%），已强制全平停机")
+                warnings.append(f"バックテストは {day_str} に先物リスク上限（日次損失 {daily_loss_pct:.1f}% / ドローダウン {dd_pct:.1f}%）へ到達し、全決済して停止しました")
                 equity_points.append((ts, cash))
                 break
             elif not buy_paused:
                 buy_paused = True
-                warnings.append(f"回测于 {day_str} 触发现货风控红线，停止新买单但保留现货等待修复")
+                warnings.append(f"バックテストは {day_str} に現物リスク上限へ到達したため、新規買い注文を停止し現物保有は回復待ちで維持しました")
 
-        # 评估策略信号
+        # 戦略シグナルを評価
         if req.strategy_type == "trend_breakout":
             for sym in symbols:
                 bars = history_acc[sym]
@@ -865,7 +865,7 @@ def run_quant_backtest(
             target_set = set(rot.target_symbols)
             for sym in list(positions.keys()):
                 if sym not in target_set:
-                    _close_pos(sym, last_known_price.get(sym, positions[sym]["entry_px"]), ts, "轮动调仓卖出弱势标的")
+                    _close_pos(sym, last_known_price.get(sym, positions[sym]["entry_px"]), ts, "ローテーションリバランスにより軟調銘柄を売却")
             if not buy_paused and not rot.cash_hedge:
                 for sym in rot.target_symbols:
                     if sym in positions:
@@ -913,7 +913,7 @@ def run_quant_backtest(
                                 "peak_px": fill_px,
                             }
 
-        # 记录净值
+        # 純資産を記録
         locked_val = 0.0
         for sym, pos in positions.items():
             px = last_known_price.get(sym, pos["entry_px"])
@@ -923,10 +923,10 @@ def run_quant_backtest(
                 locked_val += max(0.0, pos["margin"] + _unrealized(pos, px))
         equity_points.append((ts, cash + locked_val))
 
-    # 回测结束结算未平仓以统计完整指标
+    # バックテスト終了時に未決済ポジションを精算して完全な指標を集計
     last_ts = all_ts[-1]
     for sym in list(positions.keys()):
-        _close_pos(sym, last_known_price.get(sym, positions[sym]["entry_px"]), last_ts, "回测期末结算平仓")
+        _close_pos(sym, last_known_price.get(sym, positions[sym]["entry_px"]), last_ts, "バックテスト期末精算決済")
     if equity_points:
         equity_points[-1] = (last_ts, cash)
 

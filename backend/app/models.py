@@ -1,4 +1,4 @@
-"""Pydantic 数据模型定义（基于继承与共享类型收口重复字段）。"""
+"""Pydantic データモデル定義（継承と共通型による重複排除）。"""
 
 from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
@@ -42,7 +42,7 @@ class BarsResponse(BaseModel):
 class QuoteModel(BaseModel):
     symbol: str; name: str = ""; price: float | None = None; prev_close: float | None = None
     change: float | None = None; change_percent: float | None = None
-    market_type: str = "us_equity"; session: str = "regular"; session_label: str = "盘中"
+    market_type: str = "us_equity"; session: str = "regular"; session_label: str = "立会中"
     currency: str = "USD"; updated_at: int = 0
 
 
@@ -51,13 +51,13 @@ class SearchResultModel(BaseModel):
 
 
 class WatchlistItemModel(BaseModel):
-    symbol: str; name: str; category: str = "美股/ETF"; sort_order: int = 0; added_at: int = 0
+    symbol: str; name: str; category: str = "米国株/ETF"; sort_order: int = 0; added_at: int = 0
     group_id: str = "default"; flag_color: FlagColor | None = None
 
 
 class WatchlistCreateRequest(BaseModel):
     symbol: SymbolStr; name: str = Field(default="", max_length=120)
-    category: str = Field(default="自选", max_length=40); group_id: str = Field(default="default", max_length=40)
+    category: str = Field(default="ウォッチリスト", max_length=40); group_id: str = Field(default="default", max_length=40)
     flag_color: FlagColor | None = None
 
 
@@ -195,6 +195,8 @@ class AlertConditionModel(BaseModel):
 class AlertChannelsModel(BaseModel):
     popup: bool = True; sound: bool = True; feishu: bool = False
     feishu_webhook_url: str = ""; feishu_webhook_secret: str = ""
+    slack: bool = False; slack_webhook_url: str = ""
+    discord: bool = False; discord_webhook_url: str = ""
 
 
 class AlertCreateRequest(BaseModel):
@@ -218,7 +220,15 @@ class AlertLogModel(BaseModel):
 
 
 class FeishuTestRequest(BaseModel):
-    webhook_url: str = ""; secret: str = ""; message: str = "OpenView 告警通道连通性测试通知"
+    webhook_url: str = ""; secret: str = ""; message: str = "OpenTradeView Lark/Feishu アラート接続テスト通知"
+
+
+class SlackTestRequest(BaseModel):
+    webhook_url: str = ""; message: str = "OpenTradeView Slack アラート接続テスト通知"
+
+
+class DiscordTestRequest(BaseModel):
+    webhook_url: str = ""; message: str = "OpenTradeView Discord アラート接続テスト通知"
 
 
 class IndicatorTemplateCreateRequest(BaseModel):
@@ -378,6 +388,10 @@ class QuantGlobalConfigModel(BaseModel):
     feishu_enabled: bool = True
     feishu_webhook_url: str = ""
     has_feishu_secret: bool = False
+    slack_enabled: bool = False
+    slack_webhook_url: str = ""
+    discord_enabled: bool = False
+    discord_webhook_url: str = ""
     telegram_enabled: bool = False
     telegram_chat_id: str = ""
     has_telegram_token: bool = False
@@ -393,6 +407,10 @@ class QuantGlobalConfigPatchRequest(BaseModel):
     feishu_enabled: bool | None = None
     feishu_webhook_url: str | None = None
     feishu_webhook_secret: str | None = None
+    slack_enabled: bool | None = None
+    slack_webhook_url: str | None = None
+    discord_enabled: bool | None = None
+    discord_webhook_url: str | None = None
     telegram_enabled: bool | None = None
     telegram_bot_token: str | None = None
     telegram_chat_id: str | None = None

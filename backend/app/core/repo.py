@@ -1,4 +1,4 @@
-"""通用 SQLite CRUD 仓储与安全 JSON 编解码器。"""
+"""汎用 SQLite CRUD リポジトリおよび安全な JSON エンコーダ／デコーダ。"""
 
 from __future__ import annotations
 
@@ -28,9 +28,9 @@ def dumps_json(val: Any) -> str:
 
 
 class SqliteTableRepo:
-    """封装通用单表查询、删除与冲突处理，消灭手写 CRUD 重复 SQL。"""
+    """汎用の単一テーブル参照・削除および競合処理をカプセル化し、手書き CRUD SQL の重複を排除する。"""
 
-    def __init__(self, table: str, id_col: str = "id", not_found_msg: str = "记录不存在") -> None:
+    def __init__(self, table: str, id_col: str = "id", not_found_msg: str = "レコードが見つかりません") -> None:
         self.table = table
         self.id_col = id_col
         self.not_found_msg = not_found_msg

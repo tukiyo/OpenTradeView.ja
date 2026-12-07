@@ -13,10 +13,14 @@ from app.main import create_app
 from app.models import AlertConditionModel, BarModel, QuoteModel, SearchResultModel
 from app.providers.base import MarketDataProvider
 from app.services.alert_engine import (
+    build_discord_payload,
     build_feishu_card,
     build_feishu_sign,
+    build_slack_payload,
     compute_drawing_price_at,
     evaluate_condition,
+    send_discord_notification,
+    send_slack_notification,
 )
 
 
@@ -62,9 +66,48 @@ def test_feishu_hmac_sha256_signature():
     ).decode("utf-8")
     assert build_feishu_sign(ts, secret) == expected
 
-    card = build_feishu_card("AAPL", "5m", 215.5, "测试告警", "突破阻力", ts)
+    card = build_feishu_card("AAPL", "5m", 215.5, "テストアラート", "レジスタンス突破", ts)
     assert card["msg_type"] == "interactive"
     assert "AAPL" in card["card"]["elements"][0]["fields"][0]["text"]["content"]
+
+    slack = build_slack_payload("7203.T", "5m", 2850.0, "テスト Slack", "上抜け", ts)
+    assert "7203.T" in slack["text"]
+    assert slack["blocks"][0]["type"] == "header"
+
+    discord = build_discord_payload("7203.T", "5m", 2850.0, "テスト Discord", "上抜け", ts)
+    assert discord["embeds"][0]["title"] == "テスト Discord"
+    assert any("7203.T" in f["value"] for f in discord["embeds"][0]["fields"])
+
+
+async def test_slack_and_discord_ssrf_and_dispatch(tmp_path: Path, monkeypatch):
+    ok_s, err_s = await send_slack_notification("http://127.0.0.1:8088/hook", {"text": "x"})
+    assert ok_s is False and "安全ではありません" in err_s
+    ok_d, err_d = await send_discord_notification("http://127.0.0.1:8088/hook", {"embeds": []})
+    assert ok_d is False and "安全ではありません" in err_d
+
+    import app.routers.alerts as alerts_router
+    sent_slack: list[tuple[str, dict[str, Any]]] = []
+    sent_discord: list[tuple[str, dict[str, Any]]] = []
+
+    async def _fake_slack(url: str, payload: dict[str, Any]):
+        sent_slack.append((url, payload))
+        return True, "Slack 通知の送信に成功しました"
+
+    async def _fake_discord(url: str, payload: dict[str, Any]):
+        sent_discord.append((url, payload))
+        return True, "Discord 通知の送信に成功しました"
+
+    monkeypatch.setattr(settings, "openview_access_password", "")
+    monkeypatch.setattr(alerts_router, "send_slack_notification", _fake_slack)
+    monkeypatch.setattr(alerts_router, "send_discord_notification", _fake_discord)
+
+    app = create_app(db_path=str(tmp_path / "m5_sd.db"), provider=DummyM5Provider(_bars([100.0, 105.0])), enable_background_tasks=False)
+    with TestClient(app) as client:
+        rs = client.post("/api/alerts/test-slack", json={"webhook_url": "https://hooks.slack.com/services/T/B/X", "message": "hello slack"})
+        assert rs.status_code == 200 and rs.json()["ok"] is True
+        rd = client.post("/api/alerts/test-discord", json={"webhook_url": "https://discord.com/api/webhooks/1/abc", "message": "hello discord"})
+        assert rd.status_code == 200 and rd.json()["ok"] is True
+    assert len(sent_slack) == 1 and len(sent_discord) == 1
 
 
 def test_drawing_interpolation_and_indicator_conditions():
@@ -81,16 +124,16 @@ def test_drawing_interpolation_and_indicator_conditions():
     assert compute_drawing_price_at("trend_line", drawing["points"], bars[4].ts) == 108.0
     hit, msg, _ = evaluate_condition(AlertConditionModel(kind="drawing_cross_up", drawing_id="d1"), bars, drawing)
     assert hit is True
-    assert "突破画线边界" in msg
+    assert "描画ライン境界" in msg
 
-    # 2. 价格上穿 & MA 金叉测试（构造前一根慢线之上、当前根刚上穿的精确序列）
+    # 2. 価格上抜け & MA ゴールデンクロステスト
     up_bars = _bars([100, 100, 100, 100, 98, 96, 95, 96, 106])
     hit_up, _, _ = evaluate_condition(AlertConditionModel(kind="price_cross_up", value=105.0), up_bars)
     assert hit_up is True
 
     ma_hit, ma_msg, _ = evaluate_condition(AlertConditionModel(kind="ma_cross_up", fast=2, slow=5), up_bars)
     assert ma_hit is True
-    assert "均线金叉" in ma_msg
+    assert "移動平均ゴールデンクロス" in ma_msg
 
     # 3. RSI 超买测试
     rsi_bars = _bars([100 + i * 2.0 for i in range(25)])

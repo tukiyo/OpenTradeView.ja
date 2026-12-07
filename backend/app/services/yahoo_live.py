@@ -1,4 +1,4 @@
-"""Yahoo Finance 实时 WebSocket Protobuf 流封装（含断线退避重连与子任务异常监控）。"""
+"""Yahoo Finance リアルタイム WebSocket Protobuf ストリームラッパー（切断バックオフ再接続およびサブタスク異常監視付き）。"""
 
 from __future__ import annotations
 
@@ -32,12 +32,12 @@ def decode_yahoo_pricing_message(base64_message: str) -> dict[str, Any] | None:
         data = MessageToDict(pricing, preserving_proto_field_name=True)
         return data if isinstance(data, dict) else None
     except Exception as exc:
-        logger.debug("Yahoo PricingData 解码失败: %s", exc)
+        logger.debug("Yahoo PricingData デコード失敗: %s", exc)
         return None
 
 
 def normalize_yahoo_tick(raw: dict[str, Any], prev_quote: QuoteModel | None = None) -> tuple[QuoteModel, int, float | None] | None:
-    """将解码后的 Yahoo Tick 字典规整为 (QuoteModel, tick_ts, day_volume)。"""
+    """デコード済みの Yahoo Tick 辞書を (QuoteModel, tick_ts, day_volume) に正規化する。"""
     sym, price = str(raw.get("id") or "").strip().upper(), clean_float(raw.get("price"))
     if not sym or price is None or price <= 0:
         return None
@@ -75,7 +75,7 @@ def normalize_yahoo_tick(raw: dict[str, Any], prev_quote: QuoteModel | None = No
 
 
 class YahooLiveClient:
-    """带自动重连与增量订阅同步的 Yahoo Finance WebSocket 客户端。"""
+    """自動再接続および増分購読同期を備えた Yahoo Finance WebSocket クライアント。"""
 
     def __init__(self, url: str = YAHOO_WS_URL, heartbeat_interval: float = 15.0, ws_connect: Callable[[str], Any] | None = None) -> None:
         self.url, self.heartbeat_interval, self._ws_connect = url, max(1.0, heartbeat_interval), ws_connect or async_ws_connect
@@ -172,7 +172,7 @@ class YahooLiveClient:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.warning("Yahoo WebSocket 连接异常，准备重连: %s", exc)
+                logger.warning("Yahoo WebSocket 接続エラー、再接続を準備します: %s", exc)
             finally:
                 if sync_task and not sync_task.done():
                     sync_task.cancel()

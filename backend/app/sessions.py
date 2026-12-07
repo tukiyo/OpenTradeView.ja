@@ -1,16 +1,18 @@
-"""美股 23/5 全天候交易时段与多市场分类器（含非美股后缀与 CME 每日休市维护窗）。"""
+"""米国株 23/5 セッション・東証 (JST) セッションおよびマルチマーケット分類器。"""
 
 from datetime import datetime, time, timedelta, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo
 
 ET_TZ = ZoneInfo("America/New_York")
+JST_TZ = ZoneInfo("Asia/Tokyo")
 
-MarketType = Literal["us_equity", "futures", "forex", "crypto"]
+MarketType = Literal["us_equity", "jp_equity", "futures", "forex", "crypto"]
 SessionType = Literal["overnight", "pre", "regular", "post", "maintenance", "closed", "24x7", "futures"]
 
 CRYPTO_SWAP_SUFFIXES = ("-USDT-SWAP", "-USD-SWAP", "-USDC-SWAP")
 CRYPTO_SUFFIXES = ("-USD", "-USDT", "-USDC", "-BTC", "-ETH", "-EUR", *CRYPTO_SWAP_SUFFIXES)
+JP_INDEX_SYMBOLS = ("^N225", "^TOPX", "^TPX")
 NON_US_EXCHANGE_SUFFIXES = (
     ".HK", ".SS", ".SZ", ".BJ", ".TW", ".TWO", ".KS", ".KQ", ".T",
     ".L", ".DE", ".F", ".PA", ".AS", ".BR", ".SW", ".MI", ".MC",
@@ -19,7 +21,7 @@ NON_US_EXCHANGE_SUFFIXES = (
 
 
 def detect_market_type(symbol: str) -> MarketType:
-    """根据 Yahoo 标的代码后缀识别市场类别。"""
+    """Yahoo Finance シンボル接尾辞から市場カテゴリを判定する。"""
     upper = symbol.strip().upper()
     if upper.endswith("=F"):
         return "futures"
@@ -27,7 +29,13 @@ def detect_market_type(symbol: str) -> MarketType:
         return "forex"
     if any(upper.endswith(suffix) for suffix in CRYPTO_SUFFIXES):
         return "crypto"
+    if upper.endswith(".T") or upper in JP_INDEX_SYMBOLS:
+        return "jp_equity"
     return "us_equity"
+
+
+def is_jp_equity_symbol(symbol: str) -> bool:
+    return detect_market_type(symbol) == "jp_equity"
 
 
 def is_us_equity_symbol(symbol: str) -> bool:
@@ -46,7 +54,7 @@ def is_crypto_swap_symbol(symbol: str) -> bool:
 
 
 def to_okx_inst_id(symbol: str) -> str:
-    """将 OpenView 加密货币代码规整为欧易 instId（BTC-USD -> BTC-USDT；BTC-USDT-SWAP 原样保留）。"""
+    """OpenTradeView 暗号資産シンボルを OKX instId へ正規化する（BTC-USD -> BTC-USDT、SWAP はそのまま維持）。"""
     upper = symbol.strip().upper()
     if upper.endswith(CRYPTO_SWAP_SUFFIXES) or upper.endswith(("-USDT", "-USDC", "-BTC", "-ETH", "-EUR")):
         return upper
@@ -55,8 +63,25 @@ def to_okx_inst_id(symbol: str) -> str:
     return upper
 
 
+def classify_jp_equity_session(ts_utc: int) -> tuple[SessionType, str]:
+    """UTC Unix 秒タイムスタンプを東証 (Asia/Tokyo) の立会時間と営業日へ分類する。
+    東証立会時間（2024年11月以降）：前場 09:00-11:30 JST、昼休み 11:30-12:30 JST、後場 12:30-15:30 JST。
+    """
+    dt_jst = datetime.fromtimestamp(ts_utc, tz=timezone.utc).astimezone(JST_TZ)
+    weekday = dt_jst.weekday()
+    t = dt_jst.time()
+    date_str = dt_jst.date().isoformat()
+    if weekday >= 5:
+        return "closed", date_str
+    if time(9, 0) <= t < time(11, 30) or time(12, 30) <= t < time(15, 30):
+        return "regular", date_str
+    if time(11, 30) <= t < time(12, 30):
+        return "maintenance", date_str
+    return "closed", date_str
+
+
 def classify_us_equity_session(ts_utc: int) -> tuple[SessionType, str]:
-    """将 UTC Unix 秒级时间戳映射为美股 23/5 时段与交易日归属。"""
+    """UTC Unix 秒タイムスタンプを米国株 23/5 セッションと取引日へマッピングする。"""
     dt_et = datetime.fromtimestamp(ts_utc, tz=timezone.utc).astimezone(ET_TZ)
     weekday = dt_et.weekday()
     t = dt_et.time()
@@ -83,11 +108,17 @@ def classify_us_equity_session(ts_utc: int) -> tuple[SessionType, str]:
 
 
 def classify_bar_session(symbol: str, ts_utc: int, interval: str = "5m") -> tuple[SessionType, str]:
-    """按标的类型与周期对 K 线时段分类。日线及以上使用 UTC 交易日避免午夜偏移 1 天。"""
+    """銘柄種別と時間足に応じてバーのセッションを分類する。日足以上は UTC ベースで日付ずれを防ぐ。"""
     market_type = detect_market_type(symbol)
     dt_utc = datetime.fromtimestamp(ts_utc, tz=timezone.utc)
     if market_type == "crypto":
         return "24x7", dt_utc.date().isoformat()
+
+    if market_type == "jp_equity":
+        dt_jst = dt_utc.astimezone(JST_TZ)
+        if interval in ("1d", "1wk", "1mo"):
+            return "regular", dt_jst.date().isoformat()
+        return classify_jp_equity_session(ts_utc)
 
     dt_et = dt_utc.astimezone(ET_TZ)
     et_date = dt_et.date().isoformat()
@@ -95,7 +126,7 @@ def classify_bar_session(symbol: str, ts_utc: int, interval: str = "5m") -> tupl
     if market_type in ("futures", "forex"):
         weekday = dt_et.weekday()
         t = dt_et.time()
-        # 周六全休；周日 18:00 前休；周五 17:00 后休；周一至周四 17:00-18:00 ET 每日维护窗
+        # 土曜終日休場 / 日曜 18:00 ET 前休場 / 金曜 17:00 ET 以降休場 / 月-木 17:00-18:00 ET 日次メンテナンス
         if (
             weekday == 5
             or (weekday == 6 and t < time(18, 0))
@@ -106,7 +137,7 @@ def classify_bar_session(symbol: str, ts_utc: int, interval: str = "5m") -> tupl
         return "futures", et_date
 
     if interval in ("1d", "1wk", "1mo"):
-        # 日线时间戳常落在 00:00 UTC，直接按 UTC 自然日避免转为 ET 时提前 1 天
+        # 日足タイムスタンプは 00:00 UTC 付近のため、ET 変換による前日ずれを回避
         utc_date = dt_utc.date().isoformat() if dt_utc.hour < 4 else et_date
         return "regular", utc_date
 
@@ -117,19 +148,19 @@ def classify_bar_session(symbol: str, ts_utc: int, interval: str = "5m") -> tupl
 
 
 def get_current_market_status(symbol: str, now_ts: int | None = None) -> dict[str, str]:
-    """返回当前时刻的市场状态和中文标签。"""
+    """現在時刻の市場ステータスと日本語ラベルを返す。"""
     ts = now_ts if now_ts is not None else int(datetime.now(timezone.utc).timestamp())
     market_type = detect_market_type(symbol)
     session, trade_date = classify_bar_session(symbol, ts, interval="1m")
     label_map = {
-        "overnight": "夜盘",
-        "pre": "盘前",
-        "regular": "盘中",
-        "post": "盘后",
-        "maintenance": "每日维护",
-        "closed": "休市",
-        "24x7": "7×24",
-        "futures": "连续交易",
+        "overnight": "夜間取引",
+        "pre": "プレ市場",
+        "regular": "立会中",
+        "post": "時間外",
+        "maintenance": "昼休み" if market_type == "jp_equity" else "メンテナンス",
+        "closed": "休場",
+        "24x7": "24時間取引",
+        "futures": "連続取引",
     }
     return {
         "market_type": market_type,

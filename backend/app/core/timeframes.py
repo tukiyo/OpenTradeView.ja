@@ -1,4 +1,4 @@
-"""统一周期规格表、市场类型与 K 线重采样聚合。"""
+"""統一時間足仕様テーブル、市場タイプおよびローソク足リサンプリング集計。"""
 
 from __future__ import annotations
 
@@ -52,10 +52,11 @@ RESAMPLE_SPEC: dict[str, tuple[str, int]] = {
 VALID_INTERVAL_PATTERN = "^(1m|2m|3m|5m|10m|15m|30m|1h|2h|4h|6h|12h|1d|1wk|1mo)$"
 
 CATEGORY_BY_MARKET: dict[str, str] = {
-    "us_equity": "美股/ETF",
-    "futures": "期货/贵金属/外汇",
-    "forex": "期货/贵金属/外汇",
-    "crypto": "加密货币",
+    "jp_equity": "日本株/指数",
+    "us_equity": "米国株/ETF",
+    "futures": "先物/貴金属/FX",
+    "forex": "先物/貴金属/FX",
+    "crypto": "暗号資産",
 }
 
 
@@ -65,11 +66,11 @@ def aggregate_bars(
     bucket_sec: int,
     target_interval: str,
 ) -> list[BarModel]:
-    """将细粒度 K 线按指定秒数桶聚合为高周期 K 线（支持美股 1h :30 基准对齐）。"""
+    """細かい時間足のローソク足を指定秒数バケットで上位足へ集計する（米国株 1h の :30 基準アライメントに対応）。"""
     if not base_bars:
         return []
     ordered = sorted(base_bars, key=lambda b: b.ts)
-    # 若 1h 基础柱多落在 :30 网格（美股 09:30 ET 开盘），高周期桶同步锚定 :30 偏移避免跨日割裂
+    # 1h ベースバーの多くが :30 グリッド（米国株 09:30 ET 寄り付き）にある場合、上位足バケットも :30 オフセットに揃えて日跨ぎの分断を防ぐ
     offset = 0
     if bucket_sec >= 7200 and any(b.ts % 3600 == 1800 for b in ordered[:6]):
         offset = 1800

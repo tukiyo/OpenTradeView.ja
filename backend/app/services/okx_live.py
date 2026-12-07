@@ -1,4 +1,4 @@
-"""欧易（OKX）v5 公开 WebSocket 实时行情流客户端（tickers 通道 + 20s 文本 ping 心跳 + 映射还原）。"""
+"""OKX v5 公開 WebSocket リアルタイム相場ストリームクライアント（tickers チャンネル + 20s テキスト ping ハートビート + マッピング復元）。"""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def normalize_okx_ticker(
     orig_symbol: str,
     prev_quote: QuoteModel | None = None,
 ) -> tuple[QuoteModel, int, float | None] | None:
-    """将 OKX WS tickers 推送数据规整为 (QuoteModel, tick_ts, rolling_24h_volume)。"""
+    """OKX WS tickers プッシュデータを (QuoteModel, tick_ts, rolling_24h_volume) に正規化する。"""
     sym = orig_symbol.strip().upper()
     price = clean_float(raw.get("last"))
     if not sym or price is None or price <= 0:
@@ -66,7 +66,7 @@ def normalize_okx_ticker(
             change_percent=change_pct,
             market_type="crypto",
             session="24x7",
-            session_label="7×24",
+            session_label="24時間取引",
             currency=quote_ccy,
             updated_at=tick_ts,
         ),
@@ -76,7 +76,7 @@ def normalize_okx_ticker(
 
 
 class OkxLiveClient:
-    """带自动重连、原始/映射代码多对一扇出与增量订阅同步的 OKX WebSocket 客户端。"""
+    """自動再接続、元シンボル／マッピングシンボル多対一ファンアウト、増分購読同期を備えた OKX WebSocket クライアント。"""
 
     def __init__(
         self,
@@ -214,7 +214,7 @@ class OkxLiveClient:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.warning("OKX WebSocket 连接异常，准备重连: %s", exc)
+                logger.warning("OKX WebSocket 接続エラー、再接続を準備します: %s", exc)
             finally:
                 if sync_task and not sync_task.done():
                     sync_task.cancel()

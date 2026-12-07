@@ -1,4 +1,4 @@
-"""后台定时增量归档与保留期清理服务（复用 PeriodicTask 基类）。"""
+"""バックグラウンド定期増分アーカイブおよび保持期間クリーンアップサービス（PeriodicTask 基底クラスを利用）。"""
 
 import asyncio
 import logging
@@ -69,14 +69,14 @@ class BackgroundArchiver(PeriodicTask):
             if not entries:
                 return 0
             saved = await asyncio.to_thread(self.bar_store.save_overnight_bars_batch, entries)
-            logger.info("美股夜盘历史回补完成 (%s): %d 条 K 线", "全量" if full_history else "滚动", saved)
+            logger.info("米国株夜間取引履歴のバックフィル完了 (%s): %d 本のバー", "全量" if full_history else "ローリング", saved)
             return saved
         except Exception as exc:
-            logger.warning("美股夜盘历史回补异常: %s", exc)
+            logger.warning("米国株夜間取引履歴のバックフィルでエラー: %s", exc)
             return 0
 
     async def sync_active_non_us_markets(self) -> int:
-        """全量刷新自选中的 24h 非美股品类（期货/大宗商品/外汇/加密货币）及派生周期。"""
+        """ウォッチリスト内の 24h 非米国株銘柄（先物／コモディティ／FX／暗号資産）および派生時間足を全量更新する。"""
         symbols = await asyncio.to_thread(self._get_watchlist_symbols)
         targets = [s for s in symbols if detect_market_type(s) in _ACTIVE_24H_MARKETS]
         if not targets:
@@ -93,7 +93,7 @@ class BackgroundArchiver(PeriodicTask):
                         if (agg := aggregate_bars(sym, bars_1m, sec, iv)):
                             total_saved += await asyncio.to_thread(self.bar_store.save_bars, sym, iv, agg)
             except Exception as exc:
-                logger.debug("24h 商品 1m 同步 %s 跳过: %s", sym, exc)
+                logger.debug("24h 銘柄 1m 同期 %s スキップ: %s", sym, exc)
             try:
                 bars_5m = await self.bar_store.provider.fetch_bars(sym, "5m", period="5d")
                 if bars_5m:
@@ -102,10 +102,10 @@ class BackgroundArchiver(PeriodicTask):
                         if (agg := aggregate_bars(sym, bars_5m, sec, iv)):
                             total_saved += await asyncio.to_thread(self.bar_store.save_bars, sym, iv, agg)
             except Exception as exc:
-                logger.debug("24h 商品 5m 同步 %s 跳过: %s", sym, exc)
+                logger.debug("24h 銘柄 5m 同期 %s スキップ: %s", sym, exc)
             await asyncio.sleep(0.15)
         if total_saved > 0:
-            logger.info("24h 期货/外汇/加密全量同步完成: %d 标的, %d 条 K 线", len(targets), total_saved)
+            logger.info("24h 先物/FX/暗号資産の全量同期完了: %d 銘柄, %d 本のバー", len(targets), total_saved)
         return total_saved
 
     async def run_once(self) -> int:
@@ -122,7 +122,7 @@ class BackgroundArchiver(PeriodicTask):
                     if bars:
                         total_saved += await asyncio.to_thread(self.bar_store.save_bars, sym, iv, bars)
                 except Exception as exc:
-                    logger.debug("归档 %s %s 跳过: %s", sym, iv, exc)
+                    logger.debug("アーカイブ %s %s スキップ: %s", sym, iv, exc)
                 await asyncio.sleep(0.35)
         if not self._stop_event.is_set():
             total_saved += await self.backfill_watchlist_overnight(full_history=False)
@@ -148,6 +148,6 @@ class BackgroundArchiver(PeriodicTask):
                     self.last_archived_bars = saved
                 self.last_run_at = int(time.time())
             except Exception as exc:
-                logger.warning("后台归档周期异常: %s", exc)
+                logger.warning("バックグラウンドアーカイブ周期エラー: %s", exc)
             if await self._sleep_or_stop(self.interval_sec):
                 break

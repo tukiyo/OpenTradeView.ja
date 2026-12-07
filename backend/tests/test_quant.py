@@ -407,13 +407,13 @@ def test_rest_api_live_unlock_budget_guard_and_emergency_stop(tmp_path: Path, mo
         bad_unlock = client.patch("/api/quant/config", json={"active_env": "live", "unlock_confirm_phrase": "我要开实盘"})
         assert bad_unlock.status_code == 400
 
-        ok_unlock = client.patch("/api/quant/config", json={"active_env": "live", "unlock_confirm_phrase": "确认实盘"})
+        ok_unlock = client.patch("/api/quant/config", json={"active_env": "live", "unlock_confirm_phrase": "本番確認"})
         assert ok_unlock.status_code == 200
         assert ok_unlock.json()["live_unlocked"] is True
 
-        # 3. 实盘创建两台机器人：第一台 8U 成功启动，第二台 8U（合计 16U > 余额 12U）被拒绝启动
+        # 3. 本番で2台作成：1台目 8U 成功、2台目 8U（合計 16U > 残高 12U）は拒否
         b1 = client.post("/api/quant/bots", json={
-            "name": "实盘1号", "env": "live", "strategy_type": "trend_breakout",
+            "name": "本番1号", "env": "live", "strategy_type": "trend_breakout",
             "instrument_mode": "swap", "symbols": ["NVDA-USDT-SWAP"], "interval": "15m",
             "budget_usdt": 8.0, "auto_start": True,
         })
@@ -421,13 +421,13 @@ def test_rest_api_live_unlock_budget_guard_and_emergency_stop(tmp_path: Path, mo
         assert b1.json()["status"] == "running"
 
         b2 = client.post("/api/quant/bots", json={
-            "name": "实盘2号", "env": "live", "strategy_type": "trend_breakout",
+            "name": "本番2号", "env": "live", "strategy_type": "trend_breakout",
             "instrument_mode": "swap", "symbols": ["SOL-USDT-SWAP"], "interval": "15m",
             "budget_usdt": 8.0, "auto_start": False,
         }).json()
         r_b2_start = client.post(f"/api/quant/bots/{b2['id']}/start")
         assert r_b2_start.status_code == 400
-        assert "超过账户可用余额" in r_b2_start.json()["detail"]
+        assert "口座利用可能残高" in r_b2_start.json()["detail"]
 
         # 4. 同环境同标的冲突拦截（模拟盘跑同一个标的）
         client.post("/api/quant/credentials", json={"env": "simulated", "api_key": "sim-key-11112222", "secret_key": "sim-s", "passphrase": "sim-p"})
@@ -445,7 +445,7 @@ def test_rest_api_live_unlock_budget_guard_and_emergency_stop(tmp_path: Path, mo
         }).json()
         r_conflict = client.post(f"/api/quant/bots/{s2['id']}/start")
         assert r_conflict.status_code == 400
-        assert "避免仓位打架" in r_conflict.json()["detail"]
+        assert "ポジション競合" in r_conflict.json()["detail"]
 
         # 5. 回测接口实测
         r_bt = client.post("/api/quant/backtest", json={
@@ -597,7 +597,7 @@ async def test_telegram_notification_sender_and_sanitization(monkeypatch):
         "123456:BAD/TOKEN", "-100998877", "hi"
     )
     assert ok_bad is False
-    assert "无效" in err_bad
+    assert "不正です" in err_bad
 
     # Telegram 接口错误及网络异常时严禁泄露 bot_token
     class _FailClient:
@@ -700,7 +700,35 @@ async def test_quant_telegram_config_test_and_dual_channel_dispatch(tmp_path: Pa
         }))
         await engine._maybe_send_daily_report()
         assert len(sent_tg) == 3
-        assert "每日战报汇总" in sent_tg[2][2]
+        assert "日次パフォーマンスレポート" in sent_tg[2][2]
+
+        # Slack / Discord テスト送信およびディスパッチ確認
+        sent_slack: list[dict[str, Any]] = []
+        sent_discord: list[dict[str, Any]] = []
+
+        async def _fake_slack(url: str, payload: dict[str, Any]):
+            sent_slack.append(payload)
+            return True, "Slack 通知の送信に成功しました"
+
+        async def _fake_discord(url: str, payload: dict[str, Any]):
+            sent_discord.append(payload)
+            return True, "Discord 通知の送信に成功しました"
+
+        monkeypatch.setattr(qe_mod, "send_slack_notification", _fake_slack)
+        monkeypatch.setattr(qe_mod, "send_discord_notification", _fake_discord)
+
+        r_sd = client.patch("/api/quant/config", json={
+            "slack_enabled": True,
+            "slack_webhook_url": "https://hooks.slack.com/services/T/B/X",
+            "discord_enabled": True,
+            "discord_webhook_url": "https://discord.com/api/webhooks/1/abc",
+        })
+        assert r_sd.status_code == 200
+        assert r_sd.json()["slack_enabled"] is True
+        assert r_sd.json()["discord_enabled"] is True
+        assert client.post("/api/quant/config/test-slack").status_code == 200
+        assert client.post("/api/quant/config/test-discord").status_code == 200
+        assert len(sent_slack) == 1 and len(sent_discord) == 1
 
         # 清除电报 Token
         r_clear = client.patch("/api/quant/config", json={"telegram_bot_token": ""})

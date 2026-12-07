@@ -1,10 +1,10 @@
-"""美股 24/5（Blue Ocean ATS）夜盘历史 K 线回补适配器。
+"""米国株 24/5（Blue Ocean ATS）夜間取引の過去ローソク足バックフィルアダプター。
 
-双源互补设计：
-1. 主高精度 1m 源：TradingView 公开 `BOATS:<SYMBOL>` WebSocket 历史序列，
-   提供过去数个夜盘（20:00–03:59 ET）严格的 1 分钟真实 OHLCV，无 1 小时长度限制；
-2. 中长周期与降级源：Robinhood `bounds=24_5` 公开 REST 接口，提供 7 天 `5m/10m`、
-   30 天 `30m`、90 天 `1h` 真实夜盘历史，并在 BOATS 不可用时提供 `15s -> 1m` 降级。
+デュアルソース補完設計：
+1. メイン高精度 1m ソース：TradingView 公開 `BOATS:<SYMBOL>` WebSocket ヒストリカル系列。
+   過去複数日の夜間取引（20:00–03:59 ET）における厳密な 1 分足の実 OHLCV を提供（1 時間長制限なし）。
+2. 中長期足およびフォールバックソース：Robinhood `bounds=24_5` 公開 REST API。7 日間の `5m/10m`、
+   30 日間の `30m`、90 日間の `1h` の実夜間取引履歴を提供し、BOATS 障害時は `15s -> 1m` フォールバックを担う。
 """
 
 from __future__ import annotations
@@ -58,12 +58,12 @@ _BOATS_CACHE: TTLCache[tuple[str, int], list[BarModel]] = TTLCache(maxsize=512, 
 
 
 def to_robinhood_symbol(symbol: str) -> str:
-    """将 Yahoo/OpenView 标的代码转为 Robinhood/BOATS 点号格式（例如 BRK-B -> BRK.B）。"""
+    """Yahoo/OpenView 銘柄コードを Robinhood/BOATS のドット区切り形式へ変換する（例: BRK-B -> BRK.B）。"""
     return symbol.strip().upper().replace("-", ".")
 
 
 def overnight_trade_date(ts_utc: int) -> str:
-    """计算夜盘所属的美东交易日（20:00 ET 及之后归属次日）。"""
+    """夜間取引が属する米国東部時間の取引日を算出する（20:00 ET 以降は翌日扱い）。"""
     dt_et = datetime.fromtimestamp(ts_utc, tz=timezone.utc).astimezone(ET_TZ)
     if dt_et.time() >= time(20, 0):
         return (dt_et.date() + timedelta(days=1)).isoformat()
@@ -76,7 +76,7 @@ def _pack_tv_msg(func: str, args: list[Any]) -> str:
 
 
 def parse_tv_frames(raw: str) -> list[dict[str, Any]]:
-    """按 TradingView Socket 帧格式拆解多段 JSON 载荷，跳过心跳或非 JSON 帧。"""
+    """TradingView Socket フレーム形式に従い複数 JSON ペイロードを分解する（ハートビート・非 JSON フレームはスキップ）。"""
     out: list[dict[str, Any]] = []
     idx = 0
     total_len = len(raw)
@@ -104,7 +104,7 @@ def parse_tv_frames(raw: str) -> list[dict[str, Any]]:
 
 
 def parse_boats_series_bars(raw_points: list[Any]) -> list[BarModel]:
-    """解析 BOATS:SYM 1m K 线点列表，仅保留整分钟对齐且属于美股 20:00–03:59 ET 夜盘柱。"""
+    """BOATS:SYM の 1m ローソク足リストを解析し、正分揃いかつ米国株 20:00–03:59 ET の夜間取引バーのみ抽出する。"""
     if not raw_points:
         return []
     by_ts: dict[int, BarModel] = {}
@@ -144,7 +144,7 @@ def parse_robinhood_overnight_bars(
     raw_items: list[dict[str, Any]],
     align_step: int | None = None,
 ) -> list[BarModel]:
-    """解析 Robinhood historicals 列表，仅保留真实成交的夜盘（overnight）K 线。"""
+    """Robinhood historicals リストを解析し、実約定のある夜間取引（overnight）ローソク足のみ抽出する。"""
     if not raw_items:
         return []
     by_ts: dict[int, BarModel] = {}
@@ -187,7 +187,7 @@ def aggregate_overnight_bars(
     bucket_sec: int,
     offset: int = 0,
 ) -> list[BarModel]:
-    """将细粒度真实夜盘柱聚合成目标周期夜盘柱，保留 session='overnight'。"""
+    """細かい時間足の実夜間取引バーを目標時間足の夜間取引バーへ集計する（session='overnight' を保持）。"""
     if not bars:
         return []
     ordered = sorted(bars, key=lambda b: b.ts)
@@ -214,7 +214,7 @@ def aggregate_overnight_bars(
 
 
 def merge_bars_with_overnight(primary_bars: list[BarModel], overnight_bars: list[BarModel]) -> list[BarModel]:
-    """将夜盘历史补入主 K 线序列；相同时间戳优先保留主数据源。"""
+    """夜間取引履歴をメインのローソク足系列にマージする。同一タイムスタンプはメインソースを優先する。"""
     if not overnight_bars:
         return primary_bars
     if not primary_bars:
@@ -280,7 +280,7 @@ async def _fetch_boats_chunk(chunk: list[str], count: int, sem: asyncio.Semaphor
                     if bars is not None:
                         results[orig_sym] = bars
         except Exception as exc:
-            logger.debug("BOATS WS 批次拉取异常 (%s): %s", chunk[:3], exc)
+            logger.debug("BOATS WS バッチ取得エラー (%s): %s", chunk[:3], exc)
     return results
 
 
@@ -290,7 +290,7 @@ async def fetch_boats_overnight_batch(
     chunk_size: int = 8,
     concurrency: int = 4,
 ) -> dict[str, list[BarModel]]:
-    """通过 TradingView BOATS:SYM 并发分片获取美股原生 1m 夜盘历史（含断线重试 1 次）。"""
+    """TradingView BOATS:SYM 経由で米国株のネイティブ 1m 夜間取引履歴を並列チャンク取得する（切断時 1 回リトライ）。"""
     clean_syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s and is_us_equity_symbol(s)))
     if not clean_syms:
         return {}
@@ -320,7 +320,7 @@ async def fetch_overnight_batch_raw(
     span: str,
     chunk_size: int = 35,
 ) -> dict[str, list[BarModel]]:
-    """分片批量拉取美股标的的 Robinhood 夜盘原始柱，单片失败不影响其余批次。"""
+    """米国株銘柄の Robinhood 夜間取引生バーをチャンク一括取得する（単一チャンクの失敗は他チャンクに影響しない）。"""
     clean_syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s and is_us_equity_symbol(s)))
     if not clean_syms:
         return {}
@@ -352,7 +352,7 @@ async def fetch_overnight_batch_raw(
                 timeout=12.0,
             )
             if resp.status_code != 200:
-                logger.debug("夜盘批量拉取非 200 (%s/%s): HTTP %s", rh_interval, span, resp.status_code)
+                logger.debug("夜間取引バッチ取得が HTTP 200 以外 (%s/%s): HTTP %s", rh_interval, span, resp.status_code)
                 continue
             payload = resp.json()
             results = payload.get("results") if isinstance(payload, dict) else None
@@ -369,7 +369,7 @@ async def fetch_overnight_batch_raw(
                 out[orig_sym] = bars
                 _RAW_CACHE.set((orig_sym, rh_interval, span), bars)
         except Exception as exc:
-            logger.debug("夜盘批量拉取异常 (%s/%s): %s", rh_interval, span, exc)
+            logger.debug("夜間取引バッチ取得エラー (%s/%s): %s", rh_interval, span, exc)
     return out
 
 
@@ -379,7 +379,7 @@ async def fetch_symbol_overnight_bars(
     deep: bool = False,
     align_offset: int = 0,
 ) -> list[BarModel]:
-    """拉取单个美股标的在指定周期下的历史夜盘 K 线（1m/2m/3m 优先 BOATS 原生 1m 源）。"""
+    """単一米国株銘柄の指定時間足における夜間取引過去ローソク足を取得する（1m/2m/3m は BOATS ネイティブ 1m ソース優先）。"""
     sym = symbol.strip().upper()
     if not is_us_equity_symbol(sym):
         return []
@@ -418,7 +418,7 @@ async def fetch_watchlist_overnight_entries(
     symbols: list[str],
     full_history: bool = False,
 ) -> list[tuple[str, str, BarModel]]:
-    """批量拉取美股自选全量夜盘历史：BOATS 补齐近期多日原生 1m，Robinhood 互补 7–30 天周期。"""
+    """米国株ウォッチリスト全銘柄の夜間取引履歴を一括取得する：BOATS で直近複数日のネイティブ 1m を補完し、Robinhood で 7–30 日周期を補完。"""
     us_syms = list(dict.fromkeys(s.strip().upper() for s in symbols if s and is_us_equity_symbol(s)))
     if not us_syms:
         return []

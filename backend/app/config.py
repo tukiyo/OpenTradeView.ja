@@ -1,4 +1,4 @@
-"""应用配置模块。"""
+"""アプリケーション設定モジュール。"""
 
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -7,7 +7,7 @@ DEFAULT_DB_PATH = str(Path(__file__).resolve().parents[2] / "data" / "openview.d
 
 
 class Settings(BaseSettings):
-    """OpenView 后端配置，支持通过环境变量或 .env 覆盖。"""
+    """OpenTradeView バックエンド設定（環境変数または .env で上書き可能）。"""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     openview_cors_origins: str = "*"
     feishu_webhook_url: str = ""
     feishu_webhook_secret: str = ""
+    slack_webhook_url: str = ""
+    discord_webhook_url: str = ""
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     telegram_api_base: str = "https://api.telegram.org"

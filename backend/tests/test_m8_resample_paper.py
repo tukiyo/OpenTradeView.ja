@@ -149,7 +149,7 @@ def test_paper_trading_lifecycle_market_limit_sl_tp_close_reset(tmp_path: Path, 
         snap = r_eval.json()
         assert snap["positions"] == []
         assert snap["account"]["cash"] == 100420.0
-        assert any("止盈平多" in msg for msg in snap["triggered_events"])
+        assert any("ロング利確" in msg for msg in snap["triggered_events"])
 
         # 6. 挂限价卖空 5 股 NVDA @ 150 -> 先撤单，再重新挂并用 evaluate 触发成交后一键平仓
         r_lim = client.post(

@@ -1,4 +1,4 @@
-"""多市场组合数据路由器：加密货币统一分流至 OKX，其余资产走 Yahoo Finance。"""
+"""マルチマーケット統合データルーター：暗号資産は OKX、その他の資産は Yahoo Finance へ振り分ける。"""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ _CRYPTO_HINT_TOKENS = {
 
 
 class CompositeMarketDataProvider(MarketDataProvider):
-    """按资产类别路由请求：crypto -> OkxProvider，stocks/ETFs/futures/forex -> YahooProvider。"""
+    """資産クラス別にリクエストをルーティングする：crypto -> OkxProvider、stocks/ETFs/futures/forex -> YahooProvider。"""
 
     def __init__(self, yahoo: YahooProvider | None = None, okx: OkxProvider | None = None) -> None:
         self.yahoo = yahoo or YahooProvider()

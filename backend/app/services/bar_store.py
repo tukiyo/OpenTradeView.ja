@@ -1,4 +1,4 @@
-"""SQLite 本地 K 线持久化缓存、O(1) 元数据表、热页缓存与保留期清理服务。"""
+"""SQLite ローカルローソク足永続化キャッシュ、O(1) メタデータテーブル、ホットページキャッシュおよび保持期間クリーンアップサービス。"""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ def _is_us_rth_filterable(symbol: str, interval: str) -> bool:
 
 
 class BarStoreService:
-    """负责本地 SQLite K 线读写、单标的并发锁防重、历史分页与热页缓存。"""
+    """ローカル SQLite ローソク足の読み書き、単一銘柄並行ロックによる重複取得防止、履歴ページングおよびホットページキャッシュを担当。"""
 
     def __init__(self, provider: MarketDataProvider, db_path: str | None = None) -> None:
         self.provider = provider
@@ -95,7 +95,7 @@ class BarStoreService:
         return len(rows)
 
     def save_live_bars_batch(self, entries: list[tuple[str, str, BarModel]]) -> int:
-        """批量增量持久化实时合成 K 线，保留既有 open 与区间极值且不覆写 bar_sync_meta。"""
+        """リアルタイム合成ローソク足をバッチ増分永続化する（既存の始値と高値・安値レンジを保持し、bar_sync_meta は上書きしない）。"""
         return self._upsert_bars_batch(
             entries,
             on_conflict_sql=(
@@ -106,7 +106,7 @@ class BarStoreService:
         )
 
     def save_overnight_bars_batch(self, entries: list[tuple[str, str, BarModel]]) -> int:
-        """批量写入夜盘回补 K 线；已存在实时柱保留原 open/close 并补齐高低极值与成交量。"""
+        """夜間取引バックフィル用ローソク足をバッチ保存する（既存のリアルタイムバーは始値・終値を保持しつつ高値・安値・出来高を補完）。"""
         return self._upsert_bars_batch(
             entries,
             on_conflict_sql=(

@@ -1,4 +1,4 @@
-"""Yahoo Finance 数据适配器（有界缓存 + HTTP连接池 + 独立轻量新闻 + 前复权日线）。"""
+"""Yahoo Finance データアダプター（有界キャッシュ + HTTP コネクションプール + 軽量ニュース取得 + 調整済み日足）。"""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def _parse_news_items(raw_news: list[dict[str, Any]]) -> list[NewsItemModel]:
 
 
 class YahooProvider(MarketDataProvider):
-    """基于 yfinance 与 Yahoo Search REST API 的免费数据适配器。"""
+    """yfinance と Yahoo Search REST API ベースの無料データアダプター。"""
 
     def __init__(self, max_concurrency: int = 4, enable_overnight_backfill: bool | None = None) -> None:
         self._sem = asyncio.Semaphore(max_concurrency)
@@ -268,7 +268,7 @@ class YahooProvider(MarketDataProvider):
                         for ts_pd, val in series.tail(tail_n).items():
                             if (v := clean_float(val)) is not None and v > 0:
                                 dt = to_utc(ts_pd)
-                                events.append(MarketEventModel(ts=int(dt.timestamp()), date=dt.strftime("%Y-%m-%d"), event_type=ev_type, title=f"分红 ${v:.3f}" if ev_type == "D" else f"拆股 {v:g}:1", detail=f"每股现金分红 ${v:.4f}" if ev_type == "D" else f"股票拆分比例 {v:g}:1", value=v))
+                                events.append(MarketEventModel(ts=int(dt.timestamp()), date=dt.strftime("%Y-%m-%d"), event_type=ev_type, title=f"配当 ${v:.3f}" if ev_type == "D" else f"株式分割 {v:g}:1", detail=f"1株あたり現金配当 ${v:.4f}" if ev_type == "D" else f"株式分割比率 {v:g}:1", value=v))
                 except Exception:
                     pass
             try:
@@ -276,8 +276,8 @@ class YahooProvider(MarketDataProvider):
                     for ts_pd, row in earn.head(16).iterrows():
                         dt = to_utc(ts_pd)
                         eps_est, eps_rep, surp = clean_float(row.get("EPS Estimate")), clean_float(row.get("Reported EPS")), clean_float(row.get("Surprise(%)"))
-                        parts = [p for p in (f"预期 EPS: {eps_est:.2f}" if eps_est is not None else "", f"实际 EPS: {eps_rep:.2f}" if eps_rep is not None else "", f"超预期: {surp:+.2f}%" if surp is not None else "") if p]
-                        events.append(MarketEventModel(ts=int(dt.timestamp()), date=dt.strftime("%Y-%m-%d"), event_type="E", title=f"财报 EPS {eps_rep:.2f}" if eps_rep is not None else "财报发布", detail=" | ".join(parts) if parts else "季度财务报告", value=eps_rep if eps_rep is not None else eps_est))
+                        parts = [p for p in (f"予想 EPS: {eps_est:.2f}" if eps_est is not None else "", f"実績 EPS: {eps_rep:.2f}" if eps_rep is not None else "", f"サプライズ: {surp:+.2f}%" if surp is not None else "") if p]
+                        events.append(MarketEventModel(ts=int(dt.timestamp()), date=dt.strftime("%Y-%m-%d"), event_type="E", title=f"決算 EPS {eps_rep:.2f}" if eps_rep is not None else "決算発表", detail=" | ".join(parts) if parts else "四半期決算報告", value=eps_rep if eps_rep is not None else eps_est))
             except Exception:
                 pass
             events.sort(key=lambda e: e.ts)

@@ -59,7 +59,7 @@ def test_python_sandbox_blocks_rce_chains_and_infinite_loop_timeout():
         run_python_backtest(bars, "AAPL", "1d", code=loop_code, timeout_sec=1.0)
         raise AssertionError("死循环策略应当超时被强制终止")
     except ValueError as exc:
-        assert "超时" in str(exc)
+        assert "タイムアウト" in str(exc)
 
 
 def test_cors_does_not_reflect_arbitrary_origin_and_ssrf_blocked(tmp_path: Path, monkeypatch):
@@ -74,7 +74,7 @@ def test_cors_does_not_reflect_arbitrary_origin_and_ssrf_blocked(tmp_path: Path,
         # 飞书内网 SSRF 拦截
         ok, detail = asyncio.run(send_feishu_notification("http://127.0.0.1:8088/api/health", "", {"msg_type": "text"}))
         assert ok is False
-        assert "不安全" in detail
+        assert "安全ではありません" in detail
 
         # 脚本导入内网 IP / 非法协议拦截
         r_ssrf = client.post("/api/scripts/import-url", json={"url": "http://169.254.169.254/latest/meta-data"})

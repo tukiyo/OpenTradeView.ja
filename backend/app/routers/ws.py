@@ -1,4 +1,4 @@
-"""WebSocket 实时行情订阅路由。"""
+"""WebSocket リアルタイム相場配信ルーター。"""
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 

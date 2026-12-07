@@ -1,4 +1,4 @@
-"""OpenView FastAPI 应用入口。"""
+"""OpenView FastAPI アプリケーションエントリーポイント。"""
 
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -127,7 +127,7 @@ def create_app(
         path = request.url.path
         if path.startswith("/api") and path not in PUBLIC_API_PATHS:
             if not is_request_authenticated(request):
-                return JSONResponse(status_code=401, content={"detail": "需要访问密码验证"})
+                return JSONResponse(status_code=401, content={"detail": "アクセスパスワードによる認証が必要です"})
         return await call_next(request)
 
     @app.get("/api/health")

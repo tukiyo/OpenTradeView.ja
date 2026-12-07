@@ -1,4 +1,4 @@
-"""行情检索、K 线、报价、基本面与缓存状态路由。"""
+"""銘柄検索、ローソク足、気配値、ファンダメンタルズおよびキャッシュ状態ルーター。"""
 
 from typing import Literal
 
@@ -32,7 +32,7 @@ async def get_bars(
             limit=limit, before_ts=before_ts, refresh=refresh,
         )
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"获取 {symbol} K线数据失败: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"{symbol} のローソク足データの取得に失敗しました: {exc}") from exc
 
     if before_ts is None and (streamer := getattr(request.app.state, "streamer", None)) is not None:
         sym = resp.symbol
@@ -55,7 +55,7 @@ async def get_quote(request: Request, symbol: str = Query(..., min_length=1, max
     try:
         return await request.app.state.provider.fetch_quote(symbol)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"获取 {symbol} 实时报价失败: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"{symbol} のリアルタイム気配値の取得に失敗しました: {exc}") from exc
 
 
 @router.get("/summary/{symbol}")
@@ -63,7 +63,7 @@ async def get_summary(request: Request, symbol: str):
     try:
         return await request.app.state.provider.fetch_summary(symbol)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"获取 {symbol} 基本面摘要失败: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"{symbol} のファンダメンタルズ概要の取得に失敗しました: {exc}") from exc
 
 
 @router.get("/events/{symbol}", response_model=list[MarketEventModel])
@@ -71,7 +71,7 @@ async def get_events(request: Request, symbol: str):
     try:
         return await request.app.state.provider.fetch_events(symbol)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"获取 {symbol} 公司事件失败: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"{symbol} のコーポレートイベントの取得に失敗しました: {exc}") from exc
 
 
 @router.get("/fundamentals/{symbol}", response_model=FundamentalsResponse)
@@ -81,7 +81,7 @@ async def get_fundamentals(
     try:
         return await request.app.state.provider.fetch_fundamentals(symbol, period_type=period_type)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"获取 {symbol} 财务数据失败: {exc}") from exc
+        raise HTTPException(status_code=502, detail=f"{symbol} の財務データの取得に失敗しました: {exc}") from exc
 
 
 @router.get("/cache/status")
