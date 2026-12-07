@@ -1,5 +1,5 @@
 /**
- * 使用浏览器原生 Web Audio API 播放清脆双音告警提示音，无需外部音频文件。
+ * ブラウザ標準の Web Audio API を使用し、外部音声ファイルなしでクリアな2音アラート通知音を再生します。
  */
 export function playAlertSound(): void {
   try {
@@ -31,6 +31,6 @@ export function playAlertSound(): void {
       ctx.close().catch(() => undefined);
     }, 600);
   } catch {
-    // 浏览器未获得自动播放交互授权时静默忽略
+    // ブラウザの自動再生許可がない場合は静かに無視
   }
 }

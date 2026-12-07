@@ -5,17 +5,17 @@ import { useAppStore } from "../store/useAppStore";
 import { DRAWING_TOOL_LABELS } from "../utils/drawingMath";
 
 const SHORT_LABELS: Record<string, string> = {
-  trend_line: "趋势线", ray: "射线", info_line: "信息线", extended_line: "扩展线",
-  horizontal_line: "水平线", horizontal_ray: "水平射", vertical_line: "垂直线", parallel_channel: "平行通",
-  pitchfork: "干草叉", fib_retracement: "斐波回", fib_extension: "斐波扩", fib_channel: "斐波通",
-  fib_time_zone: "斐波时", fib_speed_fan: "斐波扇", fib_trend_time: "趋势时", fib_circles: "斐波圈",
-  fib_spiral: "斐波螺", fib_speed_arcs: "斐波弧", fib_wedge: "斐波楔", pitchfan: "倾斜扇",
-  gann_box: "江恩箱", gann_square_fixed: "定正方", gann_square: "江恩方", gann_fan: "江恩扇",
-  brush: "画笔", highlighter: "荧光笔", rectangle: "矩形", ellipse: "椭圆", triangle: "三角",
-  path: "折线", arrow_line: "箭头线", arrow_up: "上箭头", arrow_down: "下箭头", text_note: "文字",
-  price_label: "价签", callout: "气泡", long_position: "做多", short_position: "做空",
-  price_range: "价差", date_range: "时间", date_price_range: "价时框", frvp: "FRVP",
-  anchored_vwap: "VWAP", elliott_wave: "波浪", harmonic_xabcd: "谐波", head_shoulders: "头肩", abcd_pattern: "ABCD",
+  trend_line: "トレンド線", ray: "レイ", info_line: "情報線", extended_line: "延長線",
+  horizontal_line: "水平線", horizontal_ray: "水平レイ", vertical_line: "垂直線", parallel_channel: "平行CH",
+  pitchfork: "フォーク", fib_retracement: "Fib戻し", fib_extension: "Fib拡張", fib_channel: "FibCH",
+  fib_time_zone: "Fib時間", fib_speed_fan: "Fibファン", fib_trend_time: "トレンド時間", fib_circles: "Fib円",
+  fib_spiral: "Fib螺旋", fib_speed_arcs: "Fibアーク", fib_wedge: "Fib楔", pitchfan: "ピッチファン",
+  gann_box: "ギャン箱", gann_square_fixed: "固定ギャン", gann_square: "ギャン正方", gann_fan: "ギャン扇",
+  brush: "ブラシ", highlighter: "蛍光ペン", rectangle: "長方形", ellipse: "楕円", triangle: "三角",
+  path: "パス", arrow_line: "矢印線", arrow_up: "上矢印", arrow_down: "下矢印", text_note: "テキスト",
+  price_label: "価格ラベル", callout: "吹き出し", long_position: "ロング", short_position: "ショート",
+  price_range: "値幅", date_range: "期間", date_price_range: "値幅/期間", frvp: "FRVP",
+  anchored_vwap: "VWAP", elliott_wave: "波動", harmonic_xabcd: "XABCD", head_shoulders: "三尊", abcd_pattern: "ABCD",
 };
 
 export function FloatingFavoritesBar() {
@@ -43,7 +43,7 @@ export function FloatingFavoritesBar() {
           setPos({ x: Math.max(48, Math.min(window.innerWidth - 260, d.ox + (e.clientX - d.sx))), y: Math.max(44, Math.min(window.innerHeight - 80, d.oy + (e.clientY - d.sy))) });
         }}
         onPointerUp={(e) => { if (dragRef.current?.pid === e.pointerId) dragRef.current = null; }}
-        title="拖动悬浮画线栏"
+        title="お気に入り描画ツールバーをドラッグ移動"
         className="flex items-center px-0.5 py-1 text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-grab active:cursor-grabbing"
       >
         <GripVertical className="w-3.5 h-3.5" /><Star className="w-3 h-3 text-[#f59e0b] fill-current ml-0.5" />
@@ -55,7 +55,7 @@ export function FloatingFavoritesBar() {
           </button>
         ))}
       </div>
-      <button type="button" onClick={toggleFavoritesBar} title="隐藏收藏快捷条" aria-label="隐藏收藏快捷条" className="p-1 text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"><X className="w-3 h-3" /></button>
+      <button type="button" onClick={toggleFavoritesBar} title="お気に入りツールバーを非表示" aria-label="お気に入りツールバーを非表示" className="p-1 text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] cursor-pointer"><X className="w-3 h-3" /></button>
     </div>
   );
 }

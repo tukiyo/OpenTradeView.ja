@@ -36,49 +36,49 @@ const STRATEGY_CARDS: Array<{
 }> = [
   {
     id: "trend_breakout",
-    title: "顺势突破 + 移动止盈止损",
-    subtitle: "多空双向趋势追踪 · 支持 1~50x 逐仓动态杠杆",
-    badge: "进取波段",
-    desc: "均线多空排列且放量突破近期高低点时顺势建仓，开仓同时在欧易挂载服务端硬止损，盈利后自动移动止损锁住利润。",
+    title: "トレンドブレイクアウト + トレーリングSL/TP",
+    subtitle: "ロング・ショート両方向対応 · 1〜50x 分離マージン動的レバレッジ",
+    badge: "トレンド追随",
+    desc: "移動平均のパーフェクトオーダーと出来高を伴うブレイクアウトで順張りエントリー。OKX サーバー側ハード損切りを設定し、含み益拡大に合わせて自動トレーリングします。",
     defaultInterval: "15m",
     defaultMode: "swap",
   },
   {
     id: "spot_grid",
-    title: "震荡区间自动网格",
-    subtitle: "7×24 自动低买高卖收差价 · 无爆仓风险",
-    badge: "稳健套利",
-    desc: "在上下价格区间内等分网格，每跌一格自动买、涨回一格自动卖，适合横盘震荡或科技股长期波段高抛低吸。",
+    title: "レンジ相場・自動グリッド取引",
+    subtitle: "24/7 自動押し目買い＆利確売り · 強制ロスカットなし",
+    badge: "安定レンジ",
+    desc: "指定した上限・下限価格帯を等間隔グリッドに分割し、下落で買い・上昇で売りを自動で繰り返します。レンジ相場やテック株の波動取りに適しています。",
     defaultInterval: "15m",
     defaultMode: "spot",
   },
   {
     id: "momentum_rotation",
-    title: "美股 + 币圈强弱轮动",
-    subtitle: "同台对比美股与加密动量 · 全跌自动空仓避险",
-    badge: "省心低频",
-    desc: "定期对篮子内美股与加密货币评分，只持有处于均线之上的最强品种；市场全盘转弱时自动卖出空仓持有 USDT 躲避暴跌。",
+    title: "米国株 + 暗号資産モメンタム・ローテーション",
+    subtitle: "マルチアセット強弱比較 · 全面安時は自動で現金退避",
+    badge: "低頻度・分散",
+    desc: "バスケット内の米国株と暗号資産のモメンタムを定期評価し、移動平均より上の最強銘柄のみを保有。全体が弱気転換した場合は自動で USDT に退避します。",
     defaultInterval: "1h",
     defaultMode: "spot",
   },
 ];
 
 const STRATEGY_LABEL: Record<QuantStrategyType, string> = {
-  trend_breakout: "顺势突破",
-  spot_grid: "自动网格",
-  momentum_rotation: "强弱轮动",
+  trend_breakout: "トレンドブレイク",
+  spot_grid: "自動グリッド",
+  momentum_rotation: "モメンタム入替",
 };
 
 const ACTION_LABEL: Record<string, string> = {
-  open_long: "开多/买入",
-  open_short: "开空",
-  close: "平仓/卖出",
-  update_sl: "移止损",
+  open_long: "ロング/買い",
+  open_short: "ショート",
+  close: "決済/売り",
+  update_sl: "SL更新",
 };
 
 function MiniEquitySparkline({ points, base }: { points: Array<QuantEquityPoint | BacktestEquityPoint>; base: number }) {
   if (!points || points.length < 2) {
-    return <div className="h-14 flex items-center justify-center text-[11px] text-[var(--tv-text-muted)]">等待净值采样...</div>;
+    return <div className="h-14 flex items-center justify-center text-[11px] text-[var(--tv-text-muted)]">評価額サンプリング待機中...</div>;
   }
   const vals = points.map((p) => ("equity_usdt" in p ? p.equity_usdt : p.equity));
   const minV = Math.min(base, ...vals);
@@ -116,12 +116,12 @@ export function QuantConsoleView() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
-  // 实盘二次解锁弹框
+  // 本番モード解除確認モーダル
   const [unlockModalOpen, setUnlockModalOpen] = useState(false);
   const [unlockPhrase, setUnlockPhrase] = useState("");
 
-  // 策略工坊状态
-  const [botName, setBotName] = useState("10美金-顺势突破1号");
+  // 戦略ワークショップ状態
+  const [botName, setBotName] = useState("10USDT-トレンドブレイク1号");
   const [botEnv, setBotEnv] = useState<QuantEnv>("simulated");
   const [strategyType, setStrategyType] = useState<QuantStrategyType>("trend_breakout");
   const [instMode, setInstMode] = useState<QuantInstrumentMode>("swap");
@@ -143,12 +143,16 @@ export function QuantConsoleView() {
   const [backtestRes, setBacktestRes] = useState<QuantBacktestResponse | null>(null);
   const [backtestLoading, setBacktestLoading] = useState(false);
 
-  // 密钥与飞书/电报设置表单
+  // API キー & Webhook 通知設定フォーム
   const [simKey, setSimKey] = useState({ apiKey: "", secretKey: "", passphrase: "" });
   const [liveKey, setLiveKey] = useState({ apiKey: "", secretKey: "", passphrase: "" });
   const [feishuEnabled, setFeishuEnabled] = useState(true);
   const [feishuUrl, setFeishuUrl] = useState("");
   const [feishuSecret, setFeishuSecret] = useState("");
+  const [slackEnabled, setSlackEnabled] = useState(false);
+  const [slackUrl, setSlackUrl] = useState("");
+  const [discordEnabled, setDiscordEnabled] = useState(false);
+  const [discordUrl, setDiscordUrl] = useState("");
   const [telegramEnabled, setTelegramEnabled] = useState(false);
   const [telegramToken, setTelegramToken] = useState("");
   const [telegramChatId, setTelegramChatId] = useState("");
@@ -164,6 +168,10 @@ export function QuantConsoleView() {
       setQuantRunningCount(data.bots.filter((b) => b.status === "running").length);
       setFeishuEnabled(data.global_config.feishu_enabled);
       setFeishuUrl(data.global_config.feishu_webhook_url);
+      setSlackEnabled(data.global_config.slack_enabled);
+      setSlackUrl(data.global_config.slack_webhook_url);
+      setDiscordEnabled(data.global_config.discord_enabled);
+      setDiscordUrl(data.global_config.discord_webhook_url);
       setTelegramEnabled(data.global_config.telegram_enabled);
       setTelegramChatId(data.global_config.telegram_chat_id);
       setTelegramApiBase(data.global_config.telegram_api_base);
@@ -171,7 +179,7 @@ export function QuantConsoleView() {
       setMaxSpreadBps(String(data.global_config.max_spread_bps));
       setErrMsg(null);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "加载量化控制台数据失败");
+      setErrMsg(err instanceof Error ? err.message : "クオンツコンソールデータの読み込みに失敗しました");
     } finally {
       if (!silent) setLoading(false);
     }
@@ -238,7 +246,7 @@ export function QuantConsoleView() {
     setStrategyType(card.id);
     setInstMode(card.defaultMode);
     setInterval(card.defaultInterval);
-    setBotName(`10美金-${card.title.slice(0, 4)}`);
+    setBotName(`10USDT-${STRATEGY_LABEL[card.id]}`);
     if (card.id === "spot_grid") {
       setSelectedSymbols(card.defaultMode === "spot" ? ["SOL-USDT"] : ["SOL-USDT-SWAP"]);
     } else {
@@ -263,9 +271,9 @@ export function QuantConsoleView() {
       const rec = await api.recommendQuantGrid({ symbol: sym, interval, grid_count: Number(gridCount) || 8 });
       setGridLower(String(rec.lower_price));
       setGridUpper(String(rec.upper_price));
-      showToast(`已按 ${sym} 近期波动推荐区间 ${rec.lower_price} ~ ${rec.upper_price}（每格约赚 ${rec.profit_per_grid_pct}%）`);
+      showToast(`${sym} の直近ボラティリティから推奨レンジ ${rec.lower_price} 〜 ${rec.upper_price} を算出（1グリッド約 ${rec.profit_per_grid_pct}%）`);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "智能推荐网格区间失败");
+      setErrMsg(err instanceof Error ? err.message : "グリッド推奨レンジの算出に失敗しました");
     } finally {
       setBusyAction(null);
     }
@@ -299,7 +307,7 @@ export function QuantConsoleView() {
       });
       setBacktestRes(res);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "回测执行失败");
+      setErrMsg(err instanceof Error ? err.message : "バックテストの実行に失敗しました");
     } finally {
       setBacktestLoading(false);
     }
@@ -310,7 +318,7 @@ export function QuantConsoleView() {
     setErrMsg(null);
     try {
       await api.createQuantBot({
-        name: botName.trim() || "欧易量化机器人",
+        name: botName.trim() || "OKX クオンツ Bot",
         env: botEnv,
         strategy_type: strategyType,
         instrument_mode: instMode,
@@ -328,17 +336,17 @@ export function QuantConsoleView() {
       });
       await loadDashboard(true);
       setTab("bots");
-      showToast(autoStartOnCreate ? "机器人已创建并启动" : "机器人已保存到看板");
+      showToast(autoStartOnCreate ? "Bot を作成して起動しました" : "Bot をダッシュボードに保存しました");
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "创建机器人失败");
+      setErrMsg(err instanceof Error ? err.message : "Bot の作成に失敗しました");
     } finally {
       setBusyAction(null);
     }
   };
 
   const handleBotAction = async (bot: QuantBot, act: "start" | "pause" | "close" | "delete") => {
-    if (act === "close" && !window.confirm(`确认立即市价平掉「${bot.name}」的全部持仓？`)) return;
-    if (act === "delete" && !window.confirm(`确认删除机器人「${bot.name}」及其本地记录？`)) return;
+    if (act === "close" && !window.confirm(`「${bot.name}」の全ポジションを今すぐ成行決済しますか？`)) return;
+    if (act === "delete" && !window.confirm(`Bot「${bot.name}」とそのローカル履歴を削除しますか？`)) return;
     setBusyAction(`${act}:${bot.id}`);
     setErrMsg(null);
     try {
@@ -348,22 +356,22 @@ export function QuantConsoleView() {
       else await api.deleteQuantBot(bot.id);
       await loadDashboard(true);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "操作失败");
+      setErrMsg(err instanceof Error ? err.message : "操作に失敗しました");
     } finally {
       setBusyAction(null);
     }
   };
 
   const handleEmergencyStop = async () => {
-    if (!window.confirm("⚠️ 紧急确认：将立即市价平掉所有运行中机器人的持仓、停机锁死全部策略，并锁定实盘开关！确认执行？")) return;
+    if (!window.confirm("⚠️ 緊急確認：稼働中の全 Bot のポジションを即時成行決済し、全戦略を停止して本番ロックを再施錠します。実行しますか？")) return;
     setBusyAction("emergency_stop");
     setErrMsg(null);
     try {
       const res = await api.emergencyStopQuant();
       await loadDashboard(true);
-      showToast(`已紧急停机，共处理 ${res.stopped_count} 台机器人`);
+      showToast(`緊急停止完了：合計 ${res.stopped_count} 台の Bot を停止・処理しました`);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "紧急停机失败");
+      setErrMsg(err instanceof Error ? err.message : "緊急停止に失敗しました");
     } finally {
       setBusyAction(null);
     }
@@ -379,9 +387,9 @@ export function QuantConsoleView() {
     try {
       await api.patchQuantConfig(target === "simulated" ? { lock_live: true } : { active_env: "live" });
       await loadDashboard(true);
-      showToast(target === "simulated" ? "已切回模拟盘并锁定实盘安全锁" : "已切换为实盘展示环境");
+      showToast(target === "simulated" ? "デモ口座へ切り替え、本番安全ロックを施錠しました" : "本番口座表示へ切り替えました");
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "切换环境失败");
+      setErrMsg(err instanceof Error ? err.message : "環境の切り替えに失敗しました");
     } finally {
       setBusyAction(null);
     }
@@ -395,9 +403,9 @@ export function QuantConsoleView() {
       setUnlockModalOpen(false);
       setBotEnv("live");
       await loadDashboard(true);
-      showToast("实盘安全锁已解锁，请谨慎核对预算与风控红线");
+      showToast("本番安全ロックを解除しました。予算とリスク制限を必ずご確認ください");
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "解锁失败");
+      setErrMsg(err instanceof Error ? err.message : "ロック解除に失敗しました");
     } finally {
       setBusyAction(null);
     }
@@ -420,9 +428,9 @@ export function QuantConsoleView() {
       if (env === "simulated") setSimKey({ apiKey: "", secretKey: "", passphrase: "" });
       else setLiveKey({ apiKey: "", secretKey: "", passphrase: "" });
       await loadDashboard(true);
-      showToast(`${env === "simulated" ? "模拟盘" : "实盘"}连通测试成功，可用余额 ${status.last_balance_usdt ?? 0} USDT`);
+      showToast(`${env === "simulated" ? "デモ口座" : "本番口座"}の疎通確認に成功しました（利用可能残高 ${status.last_balance_usdt ?? 0} USDT）`);
     } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : "密钥保存或连通测试失败");
+      setErrMsg(err instanceof Error ? err.message : "API キーの保存または疎通確認に失敗しました");
     } finally {
       setBusyAction(null);
     }
@@ -442,7 +450,7 @@ export function QuantConsoleView() {
       }))
       .sort((a, b) => a.time - b.time);
     jumpToChartWithMarkers(targetSym, bot.interval as Interval, {
-      name: `量化成交标记 (${bot.name})`,
+      name: `クオンツ約定マーカー (${bot.name})`,
       visible: true,
       plots: [],
       markers,
@@ -459,7 +467,7 @@ export function QuantConsoleView() {
         position: tr.side === "long" ? "belowBar" : "aboveBar",
         shape: tr.side === "long" ? "arrowUp" : "arrowDown",
         color: tr.side === "long" ? "#26a69a" : "#ef5350",
-        text: tr.side === "long" ? `多 ${tr.leverage}x` : `空 ${tr.leverage}x`,
+        text: tr.side === "long" ? `買 ${tr.leverage}x` : `売 ${tr.leverage}x`,
       });
       markers.push({
         time: tr.exit_time,
@@ -471,7 +479,7 @@ export function QuantConsoleView() {
     }
     markers.sort((a, b) => a.time - b.time);
     jumpToChartWithMarkers(sym, backtestRes.interval as Interval, {
-      name: `量化回测 (${STRATEGY_LABEL[backtestRes.strategy_type]})`,
+      name: `クオンツバックテスト (${STRATEGY_LABEL[backtestRes.strategy_type]})`,
       visible: true,
       plots: [],
       markers,
@@ -482,7 +490,7 @@ export function QuantConsoleView() {
 
   return (
     <div className="fixed inset-0 z-50 bg-[var(--tv-bg)] text-[var(--tv-text)] flex flex-col overflow-hidden select-none">
-      {/* 顶部安全状态栏 */}
+      {/* ヘッダー安全ステータスバー */}
       <header className="shrink-0 border-b border-[var(--tv-border)] bg-[var(--tv-panel)] px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <button
@@ -491,13 +499,13 @@ export function QuantConsoleView() {
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--tv-border)] hover:bg-[var(--tv-panel-hover)] text-xs cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>返回看盘</span>
+            <span>チャートに戻る</span>
           </button>
           <div className="flex items-center gap-2">
             <Bot className="w-5 h-5 text-[var(--tv-accent)]" />
             <div>
-              <div className="text-sm font-bold leading-tight">欧易全自动量化控制台</div>
-              <div className="text-[10px] text-[var(--tv-text-muted)]">美股现货/永续 + 加密货币 · 7×24 自动巡检风控</div>
+              <div className="text-sm font-bold leading-tight">OKX 自動クオンツコンソール</div>
+              <div className="text-[10px] text-[var(--tv-text-muted)]">米国株現物/無期限先物 + 暗号資産 · 24/7 自動監視＆リスク管理</div>
             </div>
           </div>
 
@@ -510,7 +518,7 @@ export function QuantConsoleView() {
               }`}
             >
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>模拟盘演练（安全）</span>
+              <span>デモ口座（安全）</span>
             </button>
             <button
               type="button"
@@ -522,7 +530,7 @@ export function QuantConsoleView() {
               }`}
             >
               {cfg?.live_unlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-              <span>{cfg?.live_unlocked ? "实盘真金（已解锁）" : "切换到实盘"}</span>
+              <span>{cfg?.live_unlocked ? "本番口座（解除済）" : "本番口座に切替"}</span>
             </button>
           </div>
         </div>
@@ -531,14 +539,14 @@ export function QuantConsoleView() {
           <div className="hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-lg bg-[var(--tv-bg)] border border-[var(--tv-border)]">
             <span className="flex items-center gap-1 text-[var(--tv-text-muted)]">
               <Wallet className="w-3.5 h-3.5 text-[var(--tv-accent)]" />
-              <span>欧易可用:</span>
+              <span>OKX 利用可能:</span>
               <strong className="font-mono text-[var(--tv-text)]">
-                {activeBalance !== null ? `${activeBalance.toFixed(2)} USDT` : "未测连通"}
+                {activeBalance !== null ? `${activeBalance.toFixed(2)} USDT` : "未接続"}
               </strong>
             </span>
             <span className="h-3.5 w-px bg-[var(--tv-border)]" />
             <span className="text-[var(--tv-text-muted)]">
-              机器人总净值:
+              Bot 総評価額:
               <strong className="ml-1 font-mono text-[var(--tv-text)]">{totalBotSummary.equity.toFixed(2)}</strong>
               <span className={`ml-1 font-mono ${totalBotSummary.pnl >= 0 ? "text-[#26a69a]" : "text-[#ef5350]"}`}>
                 ({totalBotSummary.pct >= 0 ? "+" : ""}{totalBotSummary.pct.toFixed(2)}%)
@@ -550,7 +558,7 @@ export function QuantConsoleView() {
             type="button"
             onClick={() => void loadDashboard(false)}
             className="p-2 rounded-lg border border-[var(--tv-border)] hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] cursor-pointer"
-            title="刷新最新状态"
+            title="最新状態に更新"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin text-[var(--tv-accent)]" : ""}`} />
           </button>
@@ -562,18 +570,18 @@ export function QuantConsoleView() {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#ef5350] hover:bg-[#e53935] text-white font-semibold shadow-sm cursor-pointer disabled:opacity-60"
           >
             <OctagonAlert className="w-4 h-4" />
-            <span>一键全平 / 紧急停机</span>
+            <span>全決済 / 緊急停止</span>
           </button>
         </div>
       </header>
 
-      {/* 二级分页栏 */}
+      {/* サブナビゲーション */}
       <nav className="shrink-0 border-b border-[var(--tv-border)] bg-[var(--tv-panel)]/70 px-3 sm:px-5 flex items-center gap-1 overflow-x-auto no-scrollbar text-xs">
         {([
-          { id: "bots", icon: TrendingUp, label: `机器人看板 (${bots.length})` },
-          { id: "workshop", icon: Wrench, label: "策略工坊 · 新建与回测" },
-          { id: "orders", icon: Activity, label: `成交与风控日志 (${orders.length})` },
-          { id: "settings", icon: KeyRound, label: "密钥与通知设置" },
+          { id: "bots", icon: TrendingUp, label: `Bot ダッシュボード (${bots.length})` },
+          { id: "workshop", icon: Wrench, label: "戦略ワークショップ · 新規作成＆検証" },
+          { id: "orders", icon: Activity, label: `約定・リスクログ (${orders.length})` },
+          { id: "settings", icon: KeyRound, label: "API キー・通知設定" },
         ] as const).map((item) => (
           <button
             key={item.id}
@@ -591,7 +599,7 @@ export function QuantConsoleView() {
         ))}
       </nav>
 
-      {/* 错误提示横条 */}
+      {/* エラーバナー */}
       {errMsg && (
         <div className="shrink-0 mx-4 mt-3 px-3.5 py-2 rounded-lg border border-[#ef5350]/40 bg-[#ef5350]/12 text-[#ef5350] text-xs flex items-center justify-between gap-2">
           <span className="flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" /><span>{errMsg}</span></span>
@@ -599,9 +607,9 @@ export function QuantConsoleView() {
         </div>
       )}
 
-      {/* 主体滚动区 */}
+      {/* メインスクロール領域 */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-5 select-text">
-        {/* ==================== TAB 1: 机器人看板 ==================== */}
+        {/* ==================== TAB 1: Bot ダッシュボード ==================== */}
         {tab === "bots" && (
           <div className="max-w-7xl mx-auto space-y-4">
             {!hasAnyVerified && (
@@ -609,11 +617,11 @@ export function QuantConsoleView() {
                 <div className="space-y-1">
                   <div className="text-sm font-semibold text-[var(--tv-text)] flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-[var(--tv-accent)]" />
-                    <span>新手三步极速上手（先跑模拟盘，零风险练手）</span>
+                    <span>3ステップで始める（まずはデモ口座でノーリスク検証）</span>
                   </div>
                   <div className="text-xs text-[var(--tv-text-muted)] leading-relaxed">
-                    ① 在欧易网页切换到「模拟交易」申请一组模拟盘 API Key（仅勾「读取+交易」，千万别勾提币） →
-                    ② 点右侧按钮填好并测试连通 → ③ 去「策略工坊」用 10 美金跑一遍历史回测，再同时启动三套策略 PK！
+                    ① OKX 画面で「デモ取引」へ切り替え、デモ用 API キーを発行（「読取・取引」のみ許可し、出金権限は絶対に無効） →
+                    ② 右のボタンからキーを保存＆疎通テスト → ③「戦略ワークショップ」で過去データ検証後、Bot を起動！
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -622,14 +630,14 @@ export function QuantConsoleView() {
                     onClick={() => setTab("settings")}
                     className="px-3 py-1.5 rounded-lg bg-[var(--tv-accent)] text-white text-xs font-medium cursor-pointer"
                   >
-                    去填模拟盘密钥
+                    デモ API キー設定へ
                   </button>
                   <button
                     type="button"
                     onClick={() => setTab("workshop")}
                     className="px-3 py-1.5 rounded-lg border border-[var(--tv-border)] bg-[var(--tv-panel)] text-xs cursor-pointer"
                   >
-                    先试历史回测
+                    先にバックテストを試す
                   </button>
                 </div>
               </div>
@@ -638,16 +646,16 @@ export function QuantConsoleView() {
             {bots.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[var(--tv-border)] bg-[var(--tv-panel)]/50 p-10 text-center space-y-3">
                 <Bot className="w-10 h-10 text-[var(--tv-text-muted)] mx-auto opacity-60" />
-                <div className="text-sm font-medium">还没有创建量化机器人</div>
+                <div className="text-sm font-medium">クオンツ Bot がまだ作成されていません</div>
                 <div className="text-xs text-[var(--tv-text-muted)]">
-                  你可以去「策略工坊」选择顺势突破、自动网格或强弱轮动模板，给每台机器人配 10 USDT 预算同时对比效果。
+                  「戦略ワークショップ」からトレンドブレイク・自動グリッド・モメンタム入替テンプレートを選び、少額予算で複数戦略を並行比較できます。
                 </div>
                 <button
                   type="button"
                   onClick={() => setTab("workshop")}
                   className="px-4 py-2 rounded-lg bg-[var(--tv-accent)] text-white text-xs font-medium cursor-pointer"
                 >
-                  进入策略工坊创建第一台机器人
+                  戦略ワークショップで最初の Bot を作成
                 </button>
               </div>
             ) : (
@@ -660,10 +668,10 @@ export function QuantConsoleView() {
                   const gridCountHolding = Object.keys((bot.state?.grid_lots as Record<string, unknown>) || {}).length;
                   const statusBadge =
                     bot.status === "running"
-                      ? { txt: "运行中", cls: "bg-[#26a69a]/20 text-[#26a69a]" }
+                      ? { txt: "稼働中", cls: "bg-[#26a69a]/20 text-[#26a69a]" }
                       : bot.status === "halted"
-                        ? { txt: "风控熔断", cls: "bg-[#ef5350]/20 text-[#ef5350]" }
-                        : { txt: "已暂停", cls: "bg-[var(--tv-bg)] text-[var(--tv-text-muted)]" };
+                        ? { txt: "リスク停止", cls: "bg-[#ef5350]/20 text-[#ef5350]" }
+                        : { txt: "一時停止", cls: "bg-[var(--tv-bg)] text-[var(--tv-text-muted)]" };
 
                   return (
                     <div key={bot.id} className="rounded-xl border border-[var(--tv-border)] bg-[var(--tv-panel)] p-4 flex flex-col gap-3">
@@ -671,7 +679,7 @@ export function QuantConsoleView() {
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${bot.env === "live" ? "bg-[#ef5350]/20 text-[#ef5350]" : "bg-[#26a69a]/20 text-[#26a69a]"}`}>
-                              {bot.env === "live" ? "实盘" : "模拟盘"}
+                              {bot.env === "live" ? "本番" : "デモ"}
                             </span>
                             <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${statusBadge.cls}`}>
                               {statusBadge.txt}
@@ -682,7 +690,7 @@ export function QuantConsoleView() {
                           </div>
                           <h3 className="mt-1.5 text-sm font-bold truncate">{bot.name}</h3>
                           <div className="text-[11px] text-[var(--tv-text-muted)] truncate">
-                            {bot.interval} · {bot.instrument_mode === "swap" ? `永续逐仓(≤${bot.max_leverage}x)` : "现货零杠杆"} · {bot.symbols.join(", ")}
+                            {bot.interval} · {bot.instrument_mode === "swap" ? `無期限分離(≤${bot.max_leverage}x)` : "現物レバレッジなし"} · {bot.symbols.join(", ")}
                           </div>
                         </div>
                         <div className="text-right shrink-0">
@@ -699,29 +707,29 @@ export function QuantConsoleView() {
 
                       <div className="text-[11px] space-y-1">
                         <div className="flex justify-between text-[var(--tv-text-muted)]">
-                          <span>预算本金: {bot.budget_usdt.toFixed(2)} USDT</span>
-                          <span>风控: 日亏{bot.max_daily_loss_pct}% / 回撤{bot.max_drawdown_pct}%</span>
+                          <span>割当予算: {bot.budget_usdt.toFixed(2)} USDT</span>
+                          <span>リスク制限: 日次{bot.max_daily_loss_pct}% / DD{bot.max_drawdown_pct}%</span>
                         </div>
                         {positions.length > 0 ? (
                           <div className="space-y-1 pt-1">
                             {positions.map(([sym, pos]) => (
                               <div key={sym} className="px-2 py-1 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] flex items-center justify-between text-[11px]">
                                 <span className="font-mono font-medium">
-                                  {sym} <span className={pos.side === "long" ? "text-[#26a69a]" : "text-[#ef5350]"}>{pos.side === "long" ? "多" : "空"} {String(pos.leverage ?? 1)}x</span>
+                                  {sym} <span className={pos.side === "long" ? "text-[#26a69a]" : "text-[#ef5350]"}>{pos.side === "long" ? "買" : "売"} {String(pos.leverage ?? 1)}x</span>
                                 </span>
                                 <span className="font-mono text-[var(--tv-text-muted)]">
-                                  均价 {formatPrice(Number(pos.entry_px ?? 0))} · 止损 {pos.stop_loss ? formatPrice(Number(pos.stop_loss)) : "--"}
+                                  平均 {formatPrice(Number(pos.entry_px ?? 0))} · SL {pos.stop_loss ? formatPrice(Number(pos.stop_loss)) : "--"}
                                 </span>
                               </div>
                             ))}
                           </div>
                         ) : gridCountHolding > 0 ? (
                           <div className="px-2 py-1 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] text-[11px] text-[var(--tv-text-muted)]">
-                            当前网格已低吸持有 <strong className="text-[var(--tv-text)]">{gridCountHolding}</strong> 格现货筹码，等待涨破格线止盈
+                            現在グリッドで <strong className="text-[var(--tv-text)]">{gridCountHolding}</strong> 段分の現物を保有中（上位ライン到達で利確待機）
                           </div>
                         ) : (
                           <div className="text-[var(--tv-text-muted)] truncate">
-                            状态备注：{bot.halt_reason || String(bot.state?.last_note || "空仓待机中")}
+                            ステータス：{bot.halt_reason || String(bot.state?.last_note || "ノーポジション待機中")}
                           </div>
                         )}
                       </div>
@@ -735,7 +743,7 @@ export function QuantConsoleView() {
                               onClick={() => void handleBotAction(bot, "pause")}
                               className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#f59e0b]/18 text-[#f59e0b] hover:bg-[#f59e0b]/28 cursor-pointer"
                             >
-                              <Pause className="w-3.5 h-3.5" /><span>暂停</span>
+                              <Pause className="w-3.5 h-3.5" /><span>一時停止</span>
                             </button>
                           ) : (
                             <button
@@ -744,7 +752,7 @@ export function QuantConsoleView() {
                               onClick={() => void handleBotAction(bot, "start")}
                               className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#26a69a] text-white hover:opacity-90 cursor-pointer"
                             >
-                              <Play className="w-3.5 h-3.5" /><span>启动</span>
+                              <Play className="w-3.5 h-3.5" /><span>起動</span>
                             </button>
                           )}
                           <button
@@ -753,7 +761,7 @@ export function QuantConsoleView() {
                             onClick={() => void handleBotAction(bot, "close")}
                             className="px-2.5 py-1 rounded border border-[#ef5350]/40 text-[#ef5350] hover:bg-[#ef5350]/12 cursor-pointer"
                           >
-                            平仓
+                            全決済
                           </button>
                         </div>
 
@@ -762,9 +770,9 @@ export function QuantConsoleView() {
                             type="button"
                             onClick={() => handleJumpBotToChart(bot)}
                             className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--tv-border)] hover:border-[var(--tv-accent)] text-[11px] cursor-pointer"
-                            title="跳到 K 线图查看实时走势与买卖点"
+                            title="チャートへ移動してリアルタイム推移と売買ポイントを表示"
                           >
-                            <ExternalLink className="w-3 h-3" /><span>看 K 线</span>
+                            <ExternalLink className="w-3 h-3" /><span>チャート表示</span>
                           </button>
                           {bot.status !== "running" && (
                             <button
@@ -772,7 +780,7 @@ export function QuantConsoleView() {
                               disabled={busyAction === `delete:${bot.id}`}
                               onClick={() => void handleBotAction(bot, "delete")}
                               className="p-1.5 rounded text-[var(--tv-text-muted)] hover:text-[#ef5350] cursor-pointer"
-                              title="删除机器人"
+                              title="Bot を削除"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -787,12 +795,12 @@ export function QuantConsoleView() {
           </div>
         )}
 
-        {/* ==================== TAB 2: 策略工坊 ==================== */}
+        {/* ==================== TAB 2: 戦略ワークショップ ==================== */}
         {tab === "workshop" && (
           <div className="max-w-7xl mx-auto space-y-5">
-            {/* Step 1: 选策略卡片 */}
+            {/* Step 1: 戦略テンプレート選択 */}
             <section className="space-y-2">
-              <div className="text-xs font-semibold text-[var(--tv-text-muted)]">第一步：选择免代码策略模板（可分别建机器人同时运行 PK）</div>
+              <div className="text-xs font-semibold text-[var(--tv-text-muted)]">ステップ 1：ノーコード戦略テンプレートを選択（複数 Bot を作成して同時比較可能）</div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {STRATEGY_CARDS.map((card) => {
                   const active = strategyType === card.id;
@@ -821,15 +829,15 @@ export function QuantConsoleView() {
               </div>
             </section>
 
-            {/* Step 2 & 3: 参数与标的包配置 */}
+            {/* Step 2 & 3: パラメータと銘柄バスケット設定 */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              {/* 左侧：参数设置 */}
+              {/* 左側：パラメータ設定 */}
               <div className="lg:col-span-5 rounded-xl border border-[var(--tv-border)] bg-[var(--tv-panel)] p-4 space-y-3.5 text-xs">
-                <div className="font-bold text-sm">第二步：设置资金、动态杠杆与风控红线</div>
+                <div className="font-bold text-sm">ステップ 2：予算・動的レバレッジ・リスク制限の設定</div>
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="text-[11px] text-[var(--tv-text-muted)]">机器人名称</label>
+                    <label className="text-[11px] text-[var(--tv-text-muted)]">Bot 名</label>
                     <input
                       value={botName}
                       onChange={(e) => setBotName(e.target.value)}
@@ -837,14 +845,14 @@ export function QuantConsoleView() {
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] text-[var(--tv-text-muted)]">运行环境</label>
+                    <label className="text-[11px] text-[var(--tv-text-muted)]">実行環境</label>
                     <div className="mt-1 grid grid-cols-2 gap-1 p-0.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)]">
                       <button
                         type="button"
                         onClick={() => setBotEnv("simulated")}
                         className={`py-1 rounded cursor-pointer ${botEnv === "simulated" ? "bg-[#26a69a] text-white font-medium" : "text-[var(--tv-text-muted)]"}`}
                       >
-                        模拟盘
+                        デモ口座
                       </button>
                       <button
                         type="button"
@@ -858,7 +866,7 @@ export function QuantConsoleView() {
                         }}
                         className={`py-1 rounded cursor-pointer ${botEnv === "live" ? "bg-[#ef5350] text-white font-medium" : "text-[var(--tv-text-muted)]"}`}
                       >
-                        实盘
+                        本番口座
                       </button>
                     </div>
                   </div>
@@ -866,7 +874,7 @@ export function QuantConsoleView() {
 
                 <div className="grid grid-cols-3 gap-2.5">
                   <div>
-                    <label className="text-[11px] text-[var(--tv-text-muted)]">分配预算 (USDT)</label>
+                    <label className="text-[11px] text-[var(--tv-text-muted)]">割当予算 (USDT)</label>
                     <input
                       type="number"
                       min="1"
@@ -877,7 +885,7 @@ export function QuantConsoleView() {
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] text-[var(--tv-text-muted)]">交易品种类型</label>
+                    <label className="text-[11px] text-[var(--tv-text-muted)]">商品タイプ</label>
                     <select
                       value={instMode}
                       onChange={(e) => {
@@ -887,22 +895,22 @@ export function QuantConsoleView() {
                       }}
                       className="mt-1 w-full px-2 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] outline-none"
                     >
-                      <option value="swap">永续合约 (可做空)</option>
-                      <option value="spot">现货 (零杠杆不爆仓)</option>
+                      <option value="swap">無期限先物 (ショート可)</option>
+                      <option value="spot">現物 (レバレッジなし)</option>
                     </select>
                   </div>
                   <div>
-                    <label className="text-[11px] text-[var(--tv-text-muted)]">K 线周期</label>
+                    <label className="text-[11px] text-[var(--tv-text-muted)]">時間足</label>
                     <select
                       value={interval}
                       onChange={(e) => setInterval(e.target.value as Interval)}
                       className="mt-1 w-full px-2 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] outline-none"
                     >
-                      <option value="5m">5 分钟</option>
-                      <option value="15m">15 分钟 (推荐)</option>
-                      <option value="1h">1 小时 (推荐)</option>
-                      <option value="4h">4 小时</option>
-                      <option value="1d">日线</option>
+                      <option value="5m">5分足</option>
+                      <option value="15m">15分足 (推奨)</option>
+                      <option value="1h">1時間足 (推奨)</option>
+                      <option value="4h">4時間足</option>
+                      <option value="1d">日足</option>
                     </select>
                   </div>
                 </div>
@@ -910,8 +918,8 @@ export function QuantConsoleView() {
                 {instMode === "swap" && (
                   <div className="rounded-lg border border-[var(--tv-border)] bg-[var(--tv-bg)]/60 p-3 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold">动态杠杆模式（强制逐仓）</span>
-                      <span className="font-mono text-[var(--tv-accent)] font-bold">最高允许 {maxLeverage}x</span>
+                      <span className="font-semibold">動的レバレッジ方式（分離マージン強制）</span>
+                      <span className="font-mono text-[var(--tv-accent)] font-bold">最大 {maxLeverage}x</span>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
@@ -921,8 +929,8 @@ export function QuantConsoleView() {
                           leverageMode === "volatility_target" ? "border-[var(--tv-accent)] bg-[#2962ff]/12" : "border-[var(--tv-border)]"
                         }`}
                       >
-                        <div className="font-semibold">波动率稳健反推 (默认)</div>
-                        <div className="text-[10px] text-[var(--tv-text-muted)]">窄止损自动配高倍，震荡大自动降倍保本金</div>
+                        <div className="font-semibold">ボラティリティ逆算 (推奨)</div>
+                        <div className="text-[10px] text-[var(--tv-text-muted)]">損切り幅が狭ければ高倍率、変動大なら自動で倍率低下</div>
                       </button>
                       <button
                         type="button"
@@ -931,8 +939,8 @@ export function QuantConsoleView() {
                           leverageMode === "signal_strength" ? "border-[var(--tv-accent)] bg-[#2962ff]/12" : "border-[var(--tv-border)]"
                         }`}
                       >
-                        <div className="font-semibold">强信号激进放大</div>
-                        <div className="text-[10px] text-[var(--tv-text-muted)]">均线与量能强共振突破时自动拉高杠杆猛攻</div>
+                        <div className="font-semibold">シグナル強度連動</div>
+                        <div className="text-[10px] text-[var(--tv-text-muted)]">トレンドと出来高が強く一致したブレイク時に倍率拡大</div>
                       </button>
                     </div>
                     <input
@@ -944,10 +952,10 @@ export function QuantConsoleView() {
                       className="w-full accent-[#2962ff]"
                     />
                     <div className="flex justify-between text-[10px] text-[var(--tv-text-muted)]">
-                      <span>1x 保守</span>
+                      <span>1x 保守的</span>
                       <span>10x</span>
                       <span>25x</span>
-                      <span>50x 极速（自动按欧易单品种封顶）</span>
+                      <span>50x 最大（OKX 銘柄上限に自動制限）</span>
                     </div>
                   </div>
                 )}
@@ -955,27 +963,27 @@ export function QuantConsoleView() {
                 {strategyType === "spot_grid" && (
                   <div className="rounded-lg border border-[var(--tv-border)] bg-[var(--tv-bg)]/60 p-3 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold">自动网格区间设置（留空自动算）</span>
+                      <span className="font-semibold">自動グリッド価格帯（空欄で自動計算）</span>
                       <button
                         type="button"
                         disabled={busyAction === "grid_rec"}
                         onClick={() => void handleRecommendGrid()}
                         className="px-2 py-1 rounded bg-[var(--tv-accent)]/20 text-[var(--tv-accent)] hover:bg-[var(--tv-accent)]/30 text-[11px] cursor-pointer"
                       >
-                        {busyAction === "grid_rec" ? "计算中..." : "一键智能推荐区间"}
+                        {busyAction === "grid_rec" ? "算出中..." : "AI 推奨レンジを算出"}
                       </button>
                     </div>
                     <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <label className="text-[10px] text-[var(--tv-text-muted)]">下限价格</label>
-                        <input value={gridLower} onChange={(e) => setGridLower(e.target.value)} placeholder="自动" className="mt-0.5 w-full px-2 py-1 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] font-mono" />
+                        <label className="text-[10px] text-[var(--tv-text-muted)]">下限価格</label>
+                        <input value={gridLower} onChange={(e) => setGridLower(e.target.value)} placeholder="自動" className="mt-0.5 w-full px-2 py-1 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] font-mono" />
                       </div>
                       <div>
-                        <label className="text-[10px] text-[var(--tv-text-muted)]">上限价格</label>
-                        <input value={gridUpper} onChange={(e) => setGridUpper(e.target.value)} placeholder="自动" className="mt-0.5 w-full px-2 py-1 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] font-mono" />
+                        <label className="text-[10px] text-[var(--tv-text-muted)]">上限価格</label>
+                        <input value={gridUpper} onChange={(e) => setGridUpper(e.target.value)} placeholder="自動" className="mt-0.5 w-full px-2 py-1 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] font-mono" />
                       </div>
                       <div>
-                        <label className="text-[10px] text-[var(--tv-text-muted)]">网格数量</label>
+                        <label className="text-[10px] text-[var(--tv-text-muted)]">グリッド数</label>
                         <input type="number" min={3} max={30} value={gridCount} onChange={(e) => setGridCount(e.target.value)} className="mt-0.5 w-full px-2 py-1 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] font-mono" />
                       </div>
                     </div>
@@ -984,27 +992,27 @@ export function QuantConsoleView() {
 
                 <div className="grid grid-cols-3 gap-2">
                   <div>
-                    <label className="text-[10px] text-[var(--tv-text-muted)]">单笔风险 (%)</label>
+                    <label className="text-[10px] text-[var(--tv-text-muted)]">1取引リスク (%)</label>
                     <input type="number" step="0.5" value={riskPerTradePct} onChange={(e) => setRiskPerTradePct(e.target.value)} className="mt-0.5 w-full px-2 py-1 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono" />
                   </div>
                   <div>
-                    <label className="text-[10px] text-[var(--tv-text-muted)]">单日亏损红线 (%)</label>
+                    <label className="text-[10px] text-[var(--tv-text-muted)]">日次損失上限 (%)</label>
                     <input type="number" step="1" value={maxDailyLossPct} onChange={(e) => setMaxDailyLossPct(e.target.value)} className="mt-0.5 w-full px-2 py-1 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono" />
                   </div>
                   <div>
-                    <label className="text-[10px] text-[var(--tv-text-muted)]">最大回撤熔断 (%)</label>
+                    <label className="text-[10px] text-[var(--tv-text-muted)]">最大DD遮断 (%)</label>
                     <input type="number" step="1" value={maxDrawdownPct} onChange={(e) => setMaxDrawdownPct(e.target.value)} className="mt-0.5 w-full px-2 py-1 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono" />
                   </div>
                 </div>
 
                 <div className="text-[11px] text-[var(--tv-text-muted)] bg-[var(--tv-bg)]/50 px-2.5 py-2 rounded border border-[var(--tv-border)]/70">
-                  风控保护说明：{instMode === "swap" ? "永续合约触及亏损红线将立即自动全平并停机防爆仓。" : "无杠杆现货触及亏损红线将只停新买单、保留已有现货绝不割地板价。"}
+                  リスク保護ルール：{instMode === "swap" ? "無期限先物が損失上限に到達すると、ロスカット防止のため即時全決済＆自動停止します。" : "現物が損失上限に到達すると、新規買い注文のみ停止し保有現物は底値投げ売りせず保持します。"}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <label className="flex items-center gap-1.5 text-[11px] cursor-pointer">
                     <input type="checkbox" checked={autoStartOnCreate} onChange={(e) => setAutoStartOnCreate(e.target.checked)} />
-                    <span>创建后立即启动运行</span>
+                    <span>作成後すぐに起動する</span>
                   </label>
                   <div className="flex items-center gap-2">
                     <button
@@ -1014,7 +1022,7 @@ export function QuantConsoleView() {
                       className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--tv-accent)] text-[var(--tv-accent)] hover:bg-[#2962ff]/10 font-medium cursor-pointer disabled:opacity-50"
                     >
                       <FlaskConical className="w-3.5 h-3.5" />
-                      <span>{backtestLoading ? "正在跑历史 K 线..." : `先用 ${budgetUsdt || 10} 美金回测`}</span>
+                      <span>{backtestLoading ? "過去データ検証中..." : `${budgetUsdt || 10} USDT で検証`}</span>
                     </button>
                     <button
                       type="button"
@@ -1023,18 +1031,18 @@ export function QuantConsoleView() {
                       className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[var(--tv-accent)] text-white font-semibold hover:opacity-90 cursor-pointer disabled:opacity-50"
                     >
                       <Coins className="w-3.5 h-3.5" />
-                      <span>保存并创建机器人</span>
+                      <span>保存して Bot を作成</span>
                     </button>
                   </div>
                 </div>
               </div>
 
-              {/* 右侧：一键标的包 + 实时门槛勾选器 */}
+              {/* 右側：プリセットバスケット＆銘柄ピッカー */}
               <div className="lg:col-span-7 rounded-xl border border-[var(--tv-border)] bg-[var(--tv-panel)] p-4 flex flex-col gap-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-bold text-sm">第三步：一键套用标的包或自由增删（已选 {selectedSymbols.length} 个）</div>
+                  <div className="font-bold text-sm">ステップ 3：銘柄バスケットを選択または個別編集（選択中 {selectedSymbols.length} 銘柄）</div>
                   <span className="text-[11px] text-[var(--tv-text-muted)]">
-                    {instLoading ? "正在同步欧易实时门槛..." : `已显示${botEnv === "simulated" ? "模拟盘" : "实盘"}可交易${instMode === "swap" ? "永续" : "现货"}清单`}
+                    {instLoading ? "OKX 最小注文条件を同期中..." : `${botEnv === "simulated" ? "デモ口座" : "本番口座"}の取引可能${instMode === "swap" ? "無期限先物" : "現物"}一覧`}
                   </span>
                 </div>
 
@@ -1086,7 +1094,7 @@ export function QuantConsoleView() {
                         <div className="flex items-center justify-between mt-1 text-[10px] font-mono">
                           <span>{rule.last_price ? `$${formatPrice(rule.last_price)}` : "--"}</span>
                           <span className={overBudget ? "text-[#f59e0b]" : "text-[#26a69a]"}>
-                            门槛 {rule.min_notional_usdt !== null ? `${rule.min_notional_usdt.toFixed(2)}U` : "--"}
+                            最小 {rule.min_notional_usdt !== null ? `${rule.min_notional_usdt.toFixed(2)}U` : "--"}
                           </span>
                         </div>
                       </button>
@@ -1096,12 +1104,12 @@ export function QuantConsoleView() {
               </div>
             </div>
 
-            {/* 回测结果面板 */}
+            {/* バックテスト結果パネル */}
             {backtestRes && (
               <div className="rounded-xl border border-[var(--tv-border)] bg-[var(--tv-panel)] p-4 space-y-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold text-sm">
-                    真实历史 K 线回测成绩单 · {STRATEGY_LABEL[backtestRes.strategy_type]}（初始本金 {backtestRes.budget_usdt} USDT · 含真实手续费与滑点）
+                    過去データ・バックテスト結果 · {STRATEGY_LABEL[backtestRes.strategy_type]}（初期資金 {backtestRes.budget_usdt} USDT · 手数料・スリッページ考慮）
                   </div>
                   <button
                     type="button"
@@ -1109,7 +1117,7 @@ export function QuantConsoleView() {
                     className="flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--tv-accent)] text-[var(--tv-accent)] hover:bg-[#2962ff]/10 cursor-pointer"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>把买卖点画到 K 线图上查看</span>
+                    <span>売買ポイントをチャートで表示</span>
                   </button>
                 </div>
 
@@ -1123,14 +1131,14 @@ export function QuantConsoleView() {
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
                   {[
-                    { k: "总收益率", v: `${backtestRes.metrics.total_return_pct >= 0 ? "+" : ""}${backtestRes.metrics.total_return_pct.toFixed(2)}%`, cls: backtestRes.metrics.total_return_pct >= 0 ? "text-[#26a69a]" : "text-[#ef5350]" },
-                    { k: "期末净值", v: `${backtestRes.metrics.final_equity.toFixed(2)} U`, cls: "text-[var(--tv-accent)]" },
-                    { k: "胜率", v: `${backtestRes.metrics.win_rate_pct.toFixed(1)}%`, cls: "" },
-                    { k: "盈亏比", v: backtestRes.metrics.profit_factor.toFixed(2), cls: "" },
-                    { k: "最大回撤", v: `-${backtestRes.metrics.max_drawdown_pct.toFixed(2)}%`, cls: "text-[#ef5350]" },
-                    { k: "夏普比率", v: backtestRes.metrics.sharpe_ratio.toFixed(2), cls: "" },
-                    { k: "年化参考", v: `${backtestRes.metrics.annual_return_pct.toFixed(1)}%`, cls: "" },
-                    { k: "成交笔数", v: String(backtestRes.metrics.total_trades), cls: "" },
+                    { k: "総リターン", v: `${backtestRes.metrics.total_return_pct >= 0 ? "+" : ""}${backtestRes.metrics.total_return_pct.toFixed(2)}%`, cls: backtestRes.metrics.total_return_pct >= 0 ? "text-[#26a69a]" : "text-[#ef5350]" },
+                    { k: "最終評価額", v: `${backtestRes.metrics.final_equity.toFixed(2)} U`, cls: "text-[var(--tv-accent)]" },
+                    { k: "勝率", v: `${backtestRes.metrics.win_rate_pct.toFixed(1)}%`, cls: "" },
+                    { k: "PF (損益比)", v: backtestRes.metrics.profit_factor.toFixed(2), cls: "" },
+                    { k: "最大DD", v: `-${backtestRes.metrics.max_drawdown_pct.toFixed(2)}%`, cls: "text-[#ef5350]" },
+                    { k: "シャープレシオ", v: backtestRes.metrics.sharpe_ratio.toFixed(2), cls: "" },
+                    { k: "年率換算", v: `${backtestRes.metrics.annual_return_pct.toFixed(1)}%`, cls: "" },
+                    { k: "取引回数", v: String(backtestRes.metrics.total_trades), cls: "" },
                   ].map((item) => (
                     <div key={item.k} className="p-2 rounded-lg bg-[var(--tv-bg)] border border-[var(--tv-border)]">
                       <div className="text-[10px] text-[var(--tv-text-muted)]">{item.k}</div>
@@ -1148,20 +1156,20 @@ export function QuantConsoleView() {
                     <table className="w-full text-left border-collapse text-[11px]">
                       <thead className="bg-[var(--tv-bg)] text-[var(--tv-text-muted)] sticky top-0">
                         <tr>
-                          <th className="p-2">标的</th>
-                          <th className="p-2">方向/杠杆</th>
-                          <th className="p-2">开仓价</th>
-                          <th className="p-2">平仓价</th>
-                          <th className="p-2">手续费</th>
-                          <th className="p-2">净盈亏</th>
-                          <th className="p-2">平仓原因</th>
+                          <th className="p-2">銘柄</th>
+                          <th className="p-2">方向/倍率</th>
+                          <th className="p-2">参入価格</th>
+                          <th className="p-2">決済価格</th>
+                          <th className="p-2">手数料</th>
+                          <th className="p-2">純損益</th>
+                          <th className="p-2">決済理由</th>
                         </tr>
                       </thead>
                       <tbody>
                         {backtestRes.trades.slice(-20).reverse().map((tr, i) => (
                           <tr key={i} className="border-t border-[var(--tv-border)]/60">
                             <td className="p-2 font-mono font-medium">{tr.symbol}</td>
-                            <td className={`p-2 ${tr.side === "long" ? "text-[#26a69a]" : "text-[#ef5350]"}`}>{tr.side === "long" ? "做多" : "做空"} {tr.leverage}x</td>
+                            <td className={`p-2 ${tr.side === "long" ? "text-[#26a69a]" : "text-[#ef5350]"}`}>{tr.side === "long" ? "ロング" : "ショート"} {tr.leverage}x</td>
                             <td className="p-2 font-mono">{formatPrice(tr.entry_price)}</td>
                             <td className="p-2 font-mono">{formatPrice(tr.exit_price)}</td>
                             <td className="p-2 font-mono text-[var(--tv-text-muted)]">{tr.fee_usdt.toFixed(4)}</td>
@@ -1180,32 +1188,32 @@ export function QuantConsoleView() {
           </div>
         )}
 
-        {/* ==================== TAB 3: 成交与风控日志 ==================== */}
+        {/* ==================== TAB 3: 約定・リスクログ ==================== */}
         {tab === "orders" && (
           <div className="max-w-7xl mx-auto rounded-xl border border-[var(--tv-border)] bg-[var(--tv-panel)] overflow-hidden text-xs">
             {orders.length === 0 ? (
-              <div className="p-10 text-center text-[var(--tv-text-muted)]">暂无自动交易委托记录</div>
+              <div className="p-10 text-center text-[var(--tv-text-muted)]">自動取引の注文履歴はまだありません</div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-[11px]">
                   <thead className="bg-[var(--tv-bg)] text-[var(--tv-text-muted)]">
                     <tr>
-                      <th className="p-2.5">时间</th>
-                      <th className="p-2.5">环境</th>
-                      <th className="p-2.5">标的</th>
-                      <th className="p-2.5">动作</th>
-                      <th className="p-2.5">数量 / 杠杆</th>
-                      <th className="p-2.5">成交均价</th>
-                      <th className="p-2.5">盈亏 (USDT)</th>
-                      <th className="p-2.5">欧易单号</th>
-                      <th className="p-2.5">状态 / 详情</th>
+                      <th className="p-2.5">時刻</th>
+                      <th className="p-2.5">環境</th>
+                      <th className="p-2.5">銘柄</th>
+                      <th className="p-2.5">アクション</th>
+                      <th className="p-2.5">数量 / 倍率</th>
+                      <th className="p-2.5">平均約定価格</th>
+                      <th className="p-2.5">損益 (USDT)</th>
+                      <th className="p-2.5">OKX 注文ID</th>
+                      <th className="p-2.5">状態 / 詳細</th>
                     </tr>
                   </thead>
                   <tbody>
                     {orders.map((o) => (
                       <tr key={o.id} className="border-t border-[var(--tv-border)]/60 hover:bg-[var(--tv-panel-hover)]/40">
                         <td className="p-2.5 font-mono text-[var(--tv-text-muted)] whitespace-nowrap">{formatUnixTime(o.created_at, timezone)}</td>
-                        <td className="p-2.5">{o.env === "live" ? <span className="text-[#ef5350] font-medium">实盘</span> : <span className="text-[#26a69a]">模拟</span>}</td>
+                        <td className="p-2.5">{o.env === "live" ? <span className="text-[#ef5350] font-medium">本番</span> : <span className="text-[#26a69a]">デモ</span>}</td>
                         <td className="p-2.5 font-mono font-medium">{o.symbol}</td>
                         <td className="p-2.5">{ACTION_LABEL[o.action] || o.action}</td>
                         <td className="p-2.5 font-mono">{o.sz} ({o.leverage}x)</td>
@@ -1215,7 +1223,7 @@ export function QuantConsoleView() {
                         </td>
                         <td className="p-2.5 font-mono text-[var(--tv-text-muted)]">{o.okx_ord_id || "--"}</td>
                         <td className="p-2.5 max-w-xs truncate" title={o.error_msg || o.reason}>
-                          {o.status === "error" ? <span className="text-[#ef5350]">{o.error_msg || "失败"}</span> : <span className="text-[var(--tv-text-muted)]">{o.reason}</span>}
+                          {o.status === "error" ? <span className="text-[#ef5350]">{o.error_msg || "失敗"}</span> : <span className="text-[var(--tv-text-muted)]">{o.reason}</span>}
                         </td>
                       </tr>
                     ))}
@@ -1226,20 +1234,20 @@ export function QuantConsoleView() {
           </div>
         )}
 
-        {/* ==================== TAB 4: 密钥与通知设置 ==================== */}
+        {/* ==================== TAB 4: API キー・通知設定 ==================== */}
         {tab === "settings" && (
           <div className="max-w-5xl mx-auto space-y-5 text-xs">
             <div className="rounded-xl border border-[#f59e0b]/40 bg-[#f59e0b]/8 p-3.5 text-[#f59e0b] flex items-start gap-2.5">
               <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
               <div className="leading-relaxed">
-                <strong>欧易 API 申请安全提醒：</strong>① 欧易的「模拟盘密钥」和「实盘密钥」是分开申请的，不能混用；② 申请时权限<strong>只勾选「读取」和「交易」</strong>，<strong>绝对不要勾选「提币」</strong>；③ 实盘密钥建议绑定你家宽带的固定 IP；④ 本系统会在后台数据库加密保存密钥，网页端永远不会明文回显。
+                <strong>OKX API キー発行時のセキュリティ注意：</strong>① OKX の「デモ口座用キー」と「本番口座用キー」は別々に発行する必要があり、混用できません；② 権限は<strong>「読取」と「取引」のみ</strong>を有効にし、<strong>「出金」権限は絶対に無効</strong>にしてください；③ 本番キーには固定 IP 制限を推奨します；④ キーはローカル DB に暗号化保存され、ブラウザへ平文返却されません。
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {([
-                { env: "simulated" as const, title: "模拟盘 API 密钥（零资金风险练手）", form: simKey, setForm: setSimKey },
-                { env: "live" as const, title: "实盘 API 密钥（真金白银交易）", form: liveKey, setForm: setLiveKey },
+                { env: "simulated" as const, title: "デモ口座 API キー（ノーリスク検証用）", form: simKey, setForm: setSimKey },
+                { env: "live" as const, title: "本番口座 API キー（実資金トレード）", form: liveKey, setForm: setLiveKey },
               ]).map(({ env, title, form, setForm }) => {
                 const st = creds?.[env];
                 return (
@@ -1248,19 +1256,19 @@ export function QuantConsoleView() {
                       <span className="font-bold text-sm">{title}</span>
                       {st?.verified ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#26a69a]/20 text-[#26a69a] text-[10px] font-medium">
-                          <CheckCircle2 className="w-3 h-3" /><span>已连通</span>
+                          <CheckCircle2 className="w-3 h-3" /><span>接続確認済</span>
                         </span>
                       ) : st?.has_credentials ? (
-                        <span className="px-2 py-0.5 rounded-full bg-[#f59e0b]/20 text-[#f59e0b] text-[10px]">待测连通</span>
+                        <span className="px-2 py-0.5 rounded-full bg-[#f59e0b]/20 text-[#f59e0b] text-[10px]">未検証</span>
                       ) : (
-                        <span className="px-2 py-0.5 rounded-full bg-[var(--tv-bg)] text-[var(--tv-text-muted)] text-[10px]">未配置</span>
+                        <span className="px-2 py-0.5 rounded-full bg-[var(--tv-bg)] text-[var(--tv-text-muted)] text-[10px]">未設定</span>
                       )}
                     </div>
 
                     {st?.has_credentials && (
                       <div className="px-2.5 py-2 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] flex items-center justify-between text-[11px]">
-                        <span>已保存 Key: <strong className="font-mono">{st.api_key_mask}</strong></span>
-                        <span>余额: <strong className="font-mono">{st.last_balance_usdt !== null ? `${st.last_balance_usdt.toFixed(2)} USDT` : "--"}</strong></span>
+                        <span>保存済 Key: <strong className="font-mono">{st.api_key_mask}</strong></span>
+                        <span>残高: <strong className="font-mono">{st.last_balance_usdt !== null ? `${st.last_balance_usdt.toFixed(2)} USDT` : "--"}</strong></span>
                       </div>
                     )}
 
@@ -1268,21 +1276,21 @@ export function QuantConsoleView() {
                       <input
                         value={form.apiKey}
                         onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
-                        placeholder={st?.has_credentials ? "如需更换，输入新的 API Key（留空则直接测试已存密钥）" : "粘贴欧易 API Key"}
+                        placeholder={st?.has_credentials ? "新しい API Key（空欄なら保存済キーで疎通テスト）" : "OKX API Key を貼り付け"}
                         className="w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
                       />
                       <input
                         type="password"
                         value={form.secretKey}
                         onChange={(e) => setForm({ ...form, secretKey: e.target.value })}
-                        placeholder="粘贴 Secret Key"
+                        placeholder="Secret Key を貼り付け"
                         className="w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
                       />
                       <input
                         type="password"
                         value={form.passphrase}
                         onChange={(e) => setForm({ ...form, passphrase: e.target.value })}
-                        placeholder="输入申请时自定义的 Passphrase（口令）"
+                        placeholder="発行時に設定した Passphrase を入力"
                         className="w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
                       />
                     </div>
@@ -1294,19 +1302,19 @@ export function QuantConsoleView() {
                         onClick={() => void handleSaveAndVerifyCred(env)}
                         className="px-3 py-1.5 rounded-lg bg-[var(--tv-accent)] text-white font-medium hover:opacity-90 cursor-pointer disabled:opacity-50"
                       >
-                        {busyAction === `cred:${env}` ? "正在连接欧易..." : "保存并测试连通"}
+                        {busyAction === `cred:${env}` ? "OKX へ接続中..." : "保存して疎通テスト"}
                       </button>
                       {st?.has_credentials && (
                         <button
                           type="button"
                           onClick={async () => {
-                            if (!window.confirm(`确认删除${env === "simulated" ? "模拟盘" : "实盘"}密钥？`)) return;
+                            if (!window.confirm(`${env === "simulated" ? "デモ口座" : "本番口座"}の API キーを削除しますか？`)) return;
                             await api.deleteQuantCredentials(env);
                             await loadDashboard(true);
                           }}
                           className="px-2.5 py-1.5 rounded border border-[#ef5350]/40 text-[#ef5350] hover:bg-[#ef5350]/10 cursor-pointer"
                         >
-                          清除密钥
+                          キーを削除
                         </button>
                       )}
                     </div>
@@ -1315,26 +1323,140 @@ export function QuantConsoleView() {
               })}
             </div>
 
-            {/* 飞书与防滑点保护 */}
+            {/* Slack / Discord Webhook 通知設定 */}
             <div className="rounded-xl border border-[var(--tv-border)] bg-[var(--tv-panel)] p-4 space-y-3">
-              <div className="font-bold text-sm">飞书机器人战报推送与盘口防滑点保护</div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-sm">Slack / Discord Webhook 通知（日本環境向け推奨）</div>
+                <div className="flex items-center gap-1.5 text-[10px]">
+                  <span className={`px-2 py-0.5 rounded-full font-medium ${cfg?.slack_enabled ? "bg-[#26a69a]/15 text-[#26a69a]" : "bg-white/5 text-[var(--tv-text-muted)]"}`}>
+                    Slack: {cfg?.slack_enabled ? "有効" : "無効"}
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-full font-medium ${cfg?.discord_enabled ? "bg-[#26a69a]/15 text-[#26a69a]" : "bg-white/5 text-[var(--tv-text-muted)]"}`}>
+                    Discord: {cfg?.discord_enabled ? "有効" : "無効"}
+                  </span>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] text-[var(--tv-text-muted)]">Slack Incoming Webhook URL（空欄時はサーバー側の SLACK_WEBHOOK_URL を使用）</label>
+                  <input
+                    value={slackUrl}
+                    onChange={(e) => setSlackUrl(e.target.value)}
+                    placeholder="https://hooks.slack.com/services/..."
+                    className="w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
+                  />
+                  <label className="flex items-center gap-1.5 cursor-pointer pt-0.5">
+                    <input type="checkbox" checked={slackEnabled} onChange={(e) => setSlackEnabled(e.target.checked)} />
+                    <span>約定・リスク停止・日次レポートを Slack に通知</span>
+                  </label>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-[11px] text-[var(--tv-text-muted)]">Discord Webhook URL（空欄時はサーバー側の DISCORD_WEBHOOK_URL を使用）</label>
+                  <input
+                    value={discordUrl}
+                    onChange={(e) => setDiscordUrl(e.target.value)}
+                    placeholder="https://discord.com/api/webhooks/..."
+                    className="w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
+                  />
+                  <label className="flex items-center gap-1.5 cursor-pointer pt-0.5">
+                    <input type="checkbox" checked={discordEnabled} onChange={(e) => setDiscordEnabled(e.target.checked)} />
+                    <span>約定・リスク停止・日次レポートを Discord に通知</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={busyAction === "sd:save"}
+                  onClick={async () => {
+                    setBusyAction("sd:save");
+                    try {
+                      await api.patchQuantConfig({
+                        slack_enabled: slackEnabled,
+                        slack_webhook_url: slackUrl.trim(),
+                        discord_enabled: discordEnabled,
+                        discord_webhook_url: discordUrl.trim(),
+                      });
+                      await loadDashboard(true);
+                      showToast("Slack / Discord 通知設定を保存しました");
+                    } catch (err) {
+                      setErrMsg(err instanceof Error ? err.message : "Slack / Discord 設定の保存に失敗しました");
+                    } finally {
+                      setBusyAction(null);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-[var(--tv-accent)] text-white font-medium cursor-pointer disabled:opacity-50"
+                >
+                  {busyAction === "sd:save" ? "保存中..." : "Slack / Discord 設定を保存"}
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction === "sd:slack"}
+                  onClick={async () => {
+                    setBusyAction("sd:slack");
+                    try {
+                      if (slackUrl.trim() !== (cfg?.slack_webhook_url ?? "") || slackEnabled !== (cfg?.slack_enabled ?? false)) {
+                        await api.patchQuantConfig({ slack_enabled: slackEnabled, slack_webhook_url: slackUrl.trim() });
+                        await loadDashboard(true);
+                      }
+                      const r = await api.testQuantSlack();
+                      showToast(r.detail);
+                    } catch (err) {
+                      setErrMsg(err instanceof Error ? err.message : "Slack テスト送信に失敗しました");
+                    } finally {
+                      setBusyAction(null);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg border border-[var(--tv-border)] hover:bg-[var(--tv-panel-hover)] cursor-pointer disabled:opacity-50"
+                >
+                  Slack テスト送信
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction === "sd:discord"}
+                  onClick={async () => {
+                    setBusyAction("sd:discord");
+                    try {
+                      if (discordUrl.trim() !== (cfg?.discord_webhook_url ?? "") || discordEnabled !== (cfg?.discord_enabled ?? false)) {
+                        await api.patchQuantConfig({ discord_enabled: discordEnabled, discord_webhook_url: discordUrl.trim() });
+                        await loadDashboard(true);
+                      }
+                      const r = await api.testQuantDiscord();
+                      showToast(r.detail);
+                    } catch (err) {
+                      setErrMsg(err instanceof Error ? err.message : "Discord テスト送信に失敗しました");
+                    } finally {
+                      setBusyAction(null);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg border border-[var(--tv-border)] hover:bg-[var(--tv-panel-hover)] cursor-pointer disabled:opacity-50"
+                >
+                  Discord テスト送信
+                </button>
+              </div>
+            </div>
+
+            {/* Lark/Feishu 通知 & スリッページ保護設定 */}
+            <div className="rounded-xl border border-[var(--tv-border)] bg-[var(--tv-panel)] p-4 space-y-3">
+              <div className="font-bold text-sm">Lark / Feishu 通知・日次レポート・スプレッド保護設定</div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] text-[var(--tv-text-muted)]">飞书自定义机器人 Webhook 地址（留空沿用系统默认配置）</label>
+                  <label className="text-[11px] text-[var(--tv-text-muted)]">Lark/Feishu カスタム Bot Webhook URL（空欄時はサーバー設定を使用）</label>
                   <input
                     value={feishuUrl}
                     onChange={(e) => setFeishuUrl(e.target.value)}
-                    placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                    placeholder="https://open.larksuite.com/open-apis/bot/v2/hook/..."
                     className="mt-1 w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] text-[var(--tv-text-muted)]">飞书签名密钥 Secret（{cfg?.has_feishu_secret ? "已加密保存，留空不修改" : "可选"}）</label>
+                  <label className="text-[11px] text-[var(--tv-text-muted)]">署名シークレット Secret（{cfg?.has_feishu_secret ? "暗号化保存済・空欄で維持" : "任意"}）</label>
                   <input
                     type="password"
                     value={feishuSecret}
                     onChange={(e) => setFeishuSecret(e.target.value)}
-                    placeholder="飞书安全设置里的签名秘钥"
+                    placeholder="Lark/Feishu セキュリティ設定の署名シークレット"
                     className="mt-1 w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
                   />
                 </div>
@@ -1343,14 +1465,14 @@ export function QuantConsoleView() {
               <div className="flex flex-wrap items-center gap-5 pt-1">
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input type="checkbox" checked={feishuEnabled} onChange={(e) => setFeishuEnabled(e.target.checked)} />
-                  <span>开启开平仓与风控熔断飞书推送</span>
+                  <span>約定・リスク停止を Lark/Feishu へ通知</span>
                 </label>
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input type="checkbox" checked={dailyReportEnabled} onChange={(e) => setDailyReportEnabled(e.target.checked)} />
-                  <span>每日早 08:00 自动推送昨日盈亏战报</span>
+                  <span>毎朝 09:00 JST に日次損益レポートを自動配信</span>
                 </label>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[var(--tv-text-muted)]">点差防滑点保护线 (bps):</span>
+                  <span className="text-[var(--tv-text-muted)]">最大許容スプレッド保護 (bps):</span>
                   <input
                     type="number"
                     min={1}
@@ -1376,14 +1498,14 @@ export function QuantConsoleView() {
                       });
                       setFeishuSecret("");
                       await loadDashboard(true);
-                      showToast("通知与风控配置已保存");
+                      showToast("通知およびリスク保護設定を保存しました");
                     } catch (err) {
-                      setErrMsg(err instanceof Error ? err.message : "保存失败");
+                      setErrMsg(err instanceof Error ? err.message : "保存に失敗しました");
                     }
                   }}
                   className="px-3.5 py-1.5 rounded-lg bg-[var(--tv-accent)] text-white font-medium cursor-pointer"
                 >
-                  保存推送与风控配置
+                  通知・リスク設定を保存
                 </button>
                 <button
                   type="button"
@@ -1392,20 +1514,20 @@ export function QuantConsoleView() {
                       const r = await api.testQuantFeishu();
                       showToast(r.detail);
                     } catch (err) {
-                      setErrMsg(err instanceof Error ? err.message : "飞书测试失败");
+                      setErrMsg(err instanceof Error ? err.message : "Lark/Feishu テスト送信に失敗しました");
                     }
                   }}
                   className="px-3.5 py-1.5 rounded-lg border border-[var(--tv-border)] hover:bg-[var(--tv-panel-hover)] cursor-pointer"
                 >
-                  发送测试卡片到飞书
+                  Lark/Feishu テスト送信
                 </button>
               </div>
             </div>
 
-            {/* 电报 (Telegram) 机器人推送 */}
+            {/* Telegram Bot 通知設定 */}
             <div className="rounded-xl border border-[var(--tv-border)] bg-[var(--tv-panel)] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-bold text-sm">电报 (Telegram) 机器人战报推送</div>
+                <div className="font-bold text-sm">Telegram Bot レポート通知</div>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
                     cfg?.has_telegram_token && cfg?.telegram_chat_id
@@ -1417,39 +1539,39 @@ export function QuantConsoleView() {
                 >
                   {cfg?.has_telegram_token && cfg?.telegram_chat_id
                     ? cfg.telegram_enabled
-                      ? "已配置并开启推送"
-                      : "已配置（未开启推送开关）"
-                    : "未配置"}
+                      ? "設定済・通知有効"
+                      : "設定済（通知オフ）"
+                    : "未設定"}
                 </span>
               </div>
               <p className="text-[11px] text-[var(--tv-text-muted)] leading-relaxed">
-                在 Telegram 中向 <span className="font-mono text-[var(--tv-text)]">@BotFather</span> 发送 <span className="font-mono text-[var(--tv-text)]">/newbot</span> 创建机器人获取 Bot Token；再给自己的机器人发送一次 <span className="font-mono text-[var(--tv-text)]">/start</span>，并通过 <span className="font-mono text-[var(--tv-text)]">@userinfobot</span>（个人）或群聊工具获取 Chat ID（群组一般为 <span className="font-mono text-[var(--tv-text)]">-100...</span>）。
+                Telegram で <span className="font-mono text-[var(--tv-text)]">@BotFather</span> に <span className="font-mono text-[var(--tv-text)]">/newbot</span> を送信して Bot Token を取得し、作成した Bot へ <span className="font-mono text-[var(--tv-text)]">/start</span> を送った後、<span className="font-mono text-[var(--tv-text)]">@userinfobot</span> 等から Chat ID（グループは通常 <span className="font-mono text-[var(--tv-text)]">-100...</span>）を取得して入力してください。
               </p>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
                   <label className="text-[11px] text-[var(--tv-text-muted)]">
-                    Bot Token（{cfg?.has_telegram_token ? "已加密保存，留空不修改" : "必填"}）
+                    Bot Token（{cfg?.has_telegram_token ? "暗号化保存済・空欄で維持" : "必須"}）
                   </label>
                   <input
                     type="password"
                     value={telegramToken}
                     onChange={(e) => setTelegramToken(e.target.value)}
-                    placeholder={cfg?.has_telegram_token ? "留空保持原 Token，或输入新 Token" : "例如 1234567890:AAH..."}
+                    placeholder={cfg?.has_telegram_token ? "空欄で現在の Token を維持" : "例: 1234567890:AAH..."}
                     className="mt-1 w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] text-[var(--tv-text-muted)]">Chat ID（个人或群组会话 ID）</label>
+                  <label className="text-[11px] text-[var(--tv-text-muted)]">Chat ID（個人またはグループ ID）</label>
                   <input
                     value={telegramChatId}
                     onChange={(e) => setTelegramChatId(e.target.value)}
-                    placeholder="个人如 123456789 或群组如 -1001234567890"
+                    placeholder="個人: 123456789 / グループ: -1001234567890"
                     className="mt-1 w-full px-2.5 py-1.5 rounded bg-[var(--tv-bg)] border border-[var(--tv-border)] font-mono outline-none focus:border-[var(--tv-accent)]"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] text-[var(--tv-text-muted)]">自定义 API 代理地址（可选，默认官方直连）</label>
+                  <label className="text-[11px] text-[var(--tv-text-muted)]">カスタム API プロキシ URL（任意・既定は公式）</label>
                   <input
                     value={telegramApiBase}
                     onChange={(e) => setTelegramApiBase(e.target.value)}
@@ -1466,7 +1588,7 @@ export function QuantConsoleView() {
                     checked={telegramEnabled}
                     onChange={(e) => setTelegramEnabled(e.target.checked)}
                   />
-                  <span>开启开平仓、风控熔断与每日战报电报推送</span>
+                  <span>約定・リスク停止・日次レポートを Telegram に通知</span>
                 </label>
               </div>
 
@@ -1485,16 +1607,16 @@ export function QuantConsoleView() {
                       });
                       setTelegramToken("");
                       await loadDashboard(true);
-                      showToast("电报推送配置已保存");
+                      showToast("Telegram 通知設定を保存しました");
                     } catch (err) {
-                      setErrMsg(err instanceof Error ? err.message : "保存电报配置失败");
+                      setErrMsg(err instanceof Error ? err.message : "Telegram 設定の保存に失敗しました");
                     } finally {
                       setBusyAction(null);
                     }
                   }}
                   className="px-3.5 py-1.5 rounded-lg bg-[var(--tv-accent)] text-white font-medium cursor-pointer disabled:opacity-50"
                 >
-                  {busyAction === "tg:save" ? "保存中..." : "保存电报配置"}
+                  {busyAction === "tg:save" ? "保存中..." : "Telegram 設定を保存"}
                 </button>
                 <button
                   type="button"
@@ -1520,36 +1642,36 @@ export function QuantConsoleView() {
                       const r = await api.testQuantTelegram();
                       showToast(r.detail);
                     } catch (err) {
-                      setErrMsg(err instanceof Error ? err.message : "电报测试发送失败");
+                      setErrMsg(err instanceof Error ? err.message : "Telegram テスト送信に失敗しました");
                     } finally {
                       setBusyAction(null);
                     }
                   }}
                   className="px-3.5 py-1.5 rounded-lg border border-[var(--tv-border)] hover:bg-[var(--tv-panel-hover)] cursor-pointer disabled:opacity-50"
                 >
-                  {busyAction === "tg:test" ? "正在发送测试..." : "发送测试消息到电报"}
+                  {busyAction === "tg:test" ? "送信テスト中..." : "Telegram テスト送信"}
                 </button>
                 {cfg?.has_telegram_token && (
                   <button
                     type="button"
                     disabled={busyAction === "tg:clear"}
                     onClick={async () => {
-                      if (!window.confirm("确认清除已保存的电报 Bot Token？")) return;
+                      if (!window.confirm("保存済みの Telegram Bot Token を削除しますか？")) return;
                       setBusyAction("tg:clear");
                       try {
                         await api.patchQuantConfig({ telegram_bot_token: "" });
                         setTelegramToken("");
                         await loadDashboard(true);
-                        showToast("已清除电报 Bot Token");
+                        showToast("Telegram Bot Token を削除しました");
                       } catch (err) {
-                        setErrMsg(err instanceof Error ? err.message : "清除失败");
+                        setErrMsg(err instanceof Error ? err.message : "削除に失敗しました");
                       } finally {
                         setBusyAction(null);
                       }
                     }}
                     className="px-2.5 py-1.5 rounded-lg border border-[#ef5350]/40 text-[#ef5350] hover:bg-[#ef5350]/10 cursor-pointer disabled:opacity-50"
                   >
-                    清除 Token
+                    Token 削除
                   </button>
                 )}
               </div>
@@ -1558,35 +1680,35 @@ export function QuantConsoleView() {
         )}
       </div>
 
-      {/* 实盘解锁二次确认弹窗 */}
+      {/* 本番モード解除確認モーダル */}
       {unlockModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[1px] flex items-center justify-center p-4" onClick={() => setUnlockModalOpen(false)}>
           <div className="w-full max-w-md rounded-xl border border-[#ef5350]/50 bg-[var(--tv-panel)] p-5 space-y-3.5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center gap-2 text-[#ef5350] font-bold text-sm">
               <ShieldAlert className="w-5 h-5" />
-              <span>解锁实盘交易模式（真金白银确认）</span>
+              <span>本番トレードモードのロック解除（実資金確認）</span>
             </div>
             <p className="text-xs text-[var(--tv-text-muted)] leading-relaxed">
-              解锁后，你在实盘环境创建的机器人将使用真实欧易资金自动下单。建议先在模拟盘观察 1~2 周，并用 10 USDT 小资金起步。
+              ロックを解除すると、本番環境で作成された Bot が実際の OKX 資金を使用して自動発注を行います。まずはデモ口座で十分に検証し、少額から開始することを推奨します。
             </p>
             <div>
-              <label className="text-[11px] text-[var(--tv-text-muted)]">请输入 <strong className="text-[var(--tv-text)]">确认实盘</strong> 四个字以继续：</label>
+              <label className="text-[11px] text-[var(--tv-text-muted)]">続行するには <strong className="text-[var(--tv-text)]">本番確認</strong> と入力してください：</label>
               <input
                 value={unlockPhrase}
                 onChange={(e) => setUnlockPhrase(e.target.value)}
-                placeholder="输入：确认实盘"
+                placeholder="入力：本番確認"
                 className="mt-1.5 w-full px-3 py-2 rounded-lg bg-[var(--tv-bg)] border border-[var(--tv-border)] text-xs outline-none focus:border-[#ef5350]"
               />
             </div>
             <div className="flex justify-end gap-2 pt-1 text-xs">
-              <button type="button" onClick={() => setUnlockModalOpen(false)} className="px-3 py-1.5 rounded-lg border border-[var(--tv-border)] cursor-pointer">取消</button>
+              <button type="button" onClick={() => setUnlockModalOpen(false)} className="px-3 py-1.5 rounded-lg border border-[var(--tv-border)] cursor-pointer">キャンセル</button>
               <button
                 type="button"
                 disabled={busyAction === "unlock_live"}
                 onClick={() => void handleConfirmLiveUnlock()}
                 className="px-3.5 py-1.5 rounded-lg bg-[#ef5350] text-white font-semibold cursor-pointer disabled:opacity-50"
               >
-                确认解锁实盘
+                本番ロックを解除
               </button>
             </div>
           </div>

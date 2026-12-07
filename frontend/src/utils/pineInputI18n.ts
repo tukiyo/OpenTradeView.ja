@@ -5,102 +5,112 @@ interface LocalizedInputEntry {
   tooltip: string;
 }
 
-const SCRIPT_TITLE_ZH_MAP: Record<string, string> = {
-  "apex signal matrix pro": "ASM Pro 交易信号矩阵",
-  "asm pro": "ASM Pro 交易信号矩阵",
+const SCRIPT_TITLE_JA_MAP: Record<string, string> = {
+  "apex signal matrix pro": "ASM Pro トレードシグナルマトリクス",
+  "asm pro": "ASM Pro トレードシグナルマトリクス",
 };
 
-const GROUP_ZH_MAP: Record<string, string> = {
-  engine: "核心引擎（基础周期）",
-  "signal thresholds": "信号门槛（打分开关）",
-  filters: "过滤条件（防假信号）",
-  "risk model": "风控与止盈止损",
-  "scoring weights": "打分权重（5大维度）",
-  zones: "支撑与压力区",
-  visual: "图表画面显示",
-  dashboard: "仪表盘面板",
-  alerts: "消息提醒",
+const GROUP_JA_MAP: Record<string, string> = {
+  engine: "コアエンジン（基本期間）",
+  "signal thresholds": "シグナル閾値（スコア判定）",
+  filters: "フィルター条件（ダマシ回避）",
+  "risk model": "リスク管理・利確/損切り",
+  "scoring weights": "スコア配点（5大指標）",
+  zones: "サポート・レジスタンス帯",
+  visual: "チャート表示設定",
+  dashboard: "ダッシュボードパネル",
+  alerts: "アラート通知",
 };
 
-// [normalizedTitleKey, varId, 中文标签, 中文说明]
+// [normalizedTitleKey, varId, 日本語ラベル, 日本語説明]
 const INPUT_DEFS: Array<[string, string, string, string]> = [
-  ["core lookback", "inputLookback", "核心回看根数", "打分时往回参考多少根 K 线。数值越大打分越稳、反应越慢；数值越小反应越灵敏。"],
-  ["swing confirmation length", "inputSwingLen", "高低点确认根数", "左右各数几根 K 线来确认一个波峰或波谷。数值越大，只认更明显的大拐点。"],
-  ["atr length", "inputATRLen", "波动幅度统计周期", "计算最近多少根 K 线的平均涨跌振幅，用来自动决定止损线该放多宽、提示牌该离 K 线多远。"],
-  ["fast ema", "inputEMAFast", "短期均线（快线）", "蓝色快线使用的 K 线根数，紧贴当前价格变化，用来判断短期是不是刚转强或转弱。"],
-  ["mid ema", "inputEMAMid", "中期均线（中线）", "橙色中线使用的 K 线根数，用来和快线组成彩带，判断波段整体走势。"],
-  ["slow ema", "inputEMASlow", "长期均线（慢线）", "灰色慢线使用的 K 线根数（牛熊分界线），价格在它上面说明大趋势偏多，在下面偏空。"],
-  ["adx length", "inputADXLen", "趋势强弱统计周期", "用来分辨现在是“单边猛涨/猛跌”还是“原地来回晃荡”的统计周期，默认 14 即可。"],
-  ["score smoothing", "inputSmooth", "打分平滑系数", "把打分曲线磨平一点，减少分数一惊一乍来回跳。1 表示完全不平滑，数值越大越稳。"],
-  ["entry threshold", "inputEntryThreshold", "普通买卖门槛分", "多空得分达到多少分（0-100）才弹出买入/卖出信号。调高会变保守、少出手；调低提示更频繁。"],
-  ["strong entry threshold", "inputStrongThreshold", "强信号门槛分", "得分高于这个分数会显示加号强信号（BUY+ / SELL+），表示多个条件同时站在一边。"],
-  ["exit threshold", "inputExitThreshold", "平仓离场门槛分", "持仓方向得分跌破这个分数时，系统提示该考虑落袋或撤退（EXIT）。"],
-  ["bias edge", "inputBiasEdge", "多空领先分差", "看涨分与看跌分至少拉开多少分，面板才算“明确偏多”或“明确偏空”，分差太小就显示观望。"],
-  ["signal cooldown (bars)", "inputCooldown", "信号冷却间隔（K 线数）", "刚弹出一次买卖提示后，至少隔几根 K 线才允许再提示下一次，避免同一波行情反复弹牌子。"],
-  ["use higher-timeframe alignment", "inputUseHTF", "顺大周期方向才提示", "开启后，会先看更大时间周期是不是同方向，不逆着大趋势发信号，减少被洗盘。"],
-  ["higher-timeframe", "inputHTF", "参考的大周期", "上方开关开启时，用来判断大方向的周期（默认 240 表示 4 小时图）。"],
-  ["avoid choppy regime", "inputAvoidChop", "横盘震荡时不出信号", "开启后，行情上下拉锯没方向时主动按住不提示，避免来回挨打。"],
-  ["use session filter", "inputUseSessionFilter", "只看指定交易时段", "开启后，只在下面填写的时间窗口内才触发买卖信号，冷清时段自动屏蔽。"],
-  ["allowed session", "inputSession", "允许提示的时间段", "填写允许发信号的时间区间（格式如 0700-1700），仅在开启时段过滤时生效。"],
-  ["minimum r:r", "inputMinRR", "最低盈亏比要求", "潜在赚的钱至少是潜在亏的钱的几倍才肯出手。默认 1.2 表示起码“亏 1 块有机会赚 1.2 块”。"],
-  ["base stop atr", "inputStopATR", "基础止损宽容度", "止损线设在多远位置（按平均波动幅度的倍数算）。数值大不容易被正常抖动扫掉，但单笔风险也更大。"],
-  ["trail atr", "inputTrailATR", "移动保本止损距离", "价格往赚钱方向走后，黄色跟踪止损线离价格有多远。设太近容易过早平仓，设太远回吐利润多。"],
-  ["trail lookback", "inputTrailLookback", "移动止损参考根数", "黄色跟踪止损线参考最近几根 K 线的高低点来上移或下移，跟着行情保护利润。"],
-  ["tp1 r multiple", "inputRR1", "第一目标止盈倍数", "第一条绿色止盈线设在多少倍止损距离处（默认 1 倍：冒 1 块风险先看赚 1 块）。"],
-  ["tp2 r multiple", "inputRR2", "第二目标止盈倍数", "第二条绿色主要止盈线设在多少倍止损距离处（默认 2 倍：赚够 2 倍风险）。"],
-  ["tp3 r multiple", "inputRR3", "第三目标止盈倍数", "第三条绿色远期止盈线设在多少倍止损距离处（默认 3 倍：大行情博取 3 倍收益）。"],
-  ["clear trade map on exit", "inputResetPlanOnExit", "平仓后自动清除旧交易线", "强烈建议开启：老单子结束后立即擦掉入场/止损/止盈横线，避免旧价格把当前 K 线压扁。"],
-  ["trend", "inputWeightTrend", "趋势方向权重", "均线排列和趋势强度在总打分里占多大比重（0 到 1 之间，5 项合计通常约等于 1）。"],
-  ["momentum", "inputWeightMomentum", "涨跌冲劲权重", "价格上涨/下跌加速度和动能指标在总打分里占多大比重。"],
-  ["structure", "inputWeightStructure", "价格形态结构权重", "波峰波谷突破与支撑压力结构在总打分里占多大比重。"],
-  ["participation", "inputWeightParticipation", "成交量活跃度权重", "成交量是否放大配合在总打分里占多大比重。"],
-  ["risk/reward", "inputWeightRisk", "盈亏比划算度权重", "当前位置出手赚赔比划不划算在总打分里占多大比重。"],
-  ["show demand/supply zones", "inputShowZones", "显示支撑区与压力区", "在图上画出下方绿色支撑带（容易止跌反弹）和上方红色压力带（容易遇阻回落）。"],
-  ["zone memory", "inputZoneDepth", "支撑压力记忆数量", "最多记住历史上多少个高低拐点来凑出支撑区和压力区。"],
-  ["zone width (atr)", "inputZoneWidthATR", "支撑压力区厚度", "绿带/红带上下有多厚（按平均波动幅度算），画出来方便看清大概区间。"],
-  ["show liquidity sweep marks", "inputShowSweepMarks", "显示假突破扫损圆点", "价格瞬间刺破高低点又迅速拉回时，在 K 线上下方标出一个橙色“S”小圆点提醒。"],
-  ["show ema ribbon", "inputShowRibbon", "显示均线彩带", "是否在 K 线上叠加快线、中线、慢线及中间半透明多空彩带。"],
-  ["show trade map", "inputShowTradeMap", "显示交易计划线", "是否在图上画出蓝线入场价、红线止损价、绿线止盈目标和黄色移动保护线。"],
-  ["color candles by bias", "inputShowBarColor", "按多空偏向给 K 线上色", "开启后，市场偏多时 K 线染青绿、偏空时染粉红；关闭则恢复普通红绿 K 线。"],
-  ["show bias background", "inputShowBackground", "显示多空背景底色", "是否在图背景铺上一层淡淡的绿/红底色表示当前整体氛围，觉得太花可以关掉。"],
-  ["show marker shapes", "inputShowSignalMarkers", "显示简洁信号箭头", "在信号 K 线旁边画上箭头、叉号等简洁小图形。"],
-  ["show detailed signal tags", "inputShowSignalTags", "显示详细买卖文字气泡", "在 K 线旁边挂出写着买入/卖出概率和盈亏比的文字气泡，觉得画面太乱可以关掉。"],
-  ["show dashboard", "inputShowDashboard", "显示状态仪表盘", "总开关：控制右上角体检表和图上浮动小黑盒要不要显示。"],
-  ["dashboard mode", "inputDashMode", "仪表盘显示方式", "选择只显示固定角落表格、只显示跟随 K 线的浮动小盒，还是两者一起显示。"],
-  ["position", "inputDashPosition", "仪表盘停靠位置", "固定体检表停靠在图表的哪个角落（如右上角、左上角、右下角等）。"],
-  ["text size", "inputDashSize", "仪表盘文字大小", "调整仪表盘表格和浮动小盒里的字体大小。"],
-  ["hud bar offset", "inputHudBarsOffset", "浮动标签右移距离", "跟随最后一根 K 线的浮动小黑盒向右多挪几根空位，避免挡住最新价格。"],
-  ["entry alerts", "inputAlertEntries", "普通买卖信号提醒", "达到普通买卖门槛时是否允许触发 TradingView 风格提醒条件。"],
-  ["strong signal alerts", "inputAlertStrong", "强信号提醒", "达到加号强信号（BUY+ / SELL+）时是否允许触发提醒条件。"],
-  ["exit alerts", "inputAlertExits", "平仓离场提醒", "出现平仓离场提示（EXIT）时是否允许触发提醒条件。"],
-  ["sweep alerts", "inputAlertSweeps", "假突破扫损提醒", "出现“S”扫损圆点时是否允许触发提醒条件。"],
+  ["core lookback", "inputLookback", "コア参照本数", "スコア算出時に遡って参照するローソク足の本数。大きいほど安定し反応は緩やかになり、小さいほど機敏に反応します。"],
+  ["swing confirmation length", "inputSwingLen", "高値・安値確定本数", "スイングハイ・スイングローを確定するために左右で確認する足の本数。大きいほど大きな転換点のみを認識します。"],
+  ["atr length", "inputATRLen", "ボラティリティ期間 (ATR)", "直近の平均値幅 (ATR) を計算する期間。損切り幅やシグナル表示位置の自動調整に使用します。"],
+  ["fast ema", "inputEMAFast", "短期 EMA（ファスト）", "青い短期移動平均線の期間。現在価格に素早く追従し、短期的な強弱転換を捉えます。"],
+  ["mid ema", "inputEMAMid", "中期 EMA（ミドル）", "オレンジの中期移動平均線の期間。短期線とリボンを形成し、スイング全体の流れを判断します。"],
+  ["slow ema", "inputEMASlow", "長期 EMA（スロー）", "グレーの長期移動平均線の期間（強弱の分水嶺）。価格が上なら上昇基調、下なら下落基調を示します。"],
+  ["adx length", "inputADXLen", "トレンド強度期間 (ADX)", "強いトレンド相場かレンジ相場かを判別する統計期間。通常はデフォルトの 14 で問題ありません。"],
+  ["score smoothing", "inputSmooth", "スコア平滑化係数", "スコア推移を滑らかにして急激な上下振れを抑えます。1 は平滑化なし、大きいほど安定します。"],
+  ["entry threshold", "inputEntryThreshold", "通常エントリー閾値", "買い・売りシグナルを表示するスコア基準（0〜100）。高くすると厳選され、低くすると頻度が増えます。"],
+  ["strong entry threshold", "inputStrongThreshold", "強シグナル閾値", "このスコアを超えると強シグナル（BUY+ / SELL+）を表示し、複数条件の強い一致を示します。"],
+  ["exit threshold", "inputExitThreshold", "決済・撤退閾値", "保有方向のスコアがこの値を下回った際に、利確または撤退シグナル（EXIT）を表示します。"],
+  ["bias edge", "inputBiasEdge", "強弱スコア差の基準", "買いスコアと売りスコアにこの値以上の差がある場合に明確な強気/弱気と判定し、差が小さければ様子見とします。"],
+  ["signal cooldown (bars)", "inputCooldown", "シグナル間隔（足本数）", "一度シグナルを表示した後、次のシグナルを許可するまでの最小ローソク足本数。連続点灯を防ぎます。"],
+  ["use higher-timeframe alignment", "inputUseHTF", "上位足トレンド整合フィルター", "有効にすると上位時間足の方向と一致する場合のみシグナルを出し、逆張りによるダマシを減らします。"],
+  ["higher-timeframe", "inputHTF", "参照する上位時間足", "上位足フィルター有効時に大局判断へ使用する時間足（デフォルト 240 は 4時間足）。"],
+  ["avoid choppy regime", "inputAvoidChop", "レンジ相場ではシグナル抑制", "方向感のない持ち合い相場を検知した際、自動的にシグナル出力を抑えて往復ビンタを防ぎます。"],
+  ["use session filter", "inputUseSessionFilter", "指定時間帯のみ有効化", "有効にすると下記の許可時間帯内でのみシグナルを発生させ、閑散時間帯を除外します。"],
+  ["allowed session", "inputSession", "シグナル許可時間帯", "シグナルを許可する時間範囲（例: 0700-1700）。時間帯フィルター有効時のみ適用されます。"],
+  ["minimum r:r", "inputMinRR", "最小リスクリワード比", "想定利益が想定損失の何倍以上ある場合のみエントリーするかを設定します（デフォルト 1.2 倍）。"],
+  ["base stop atr", "inputStopATR", "基本損切り幅 (ATR倍率)", "損切りラインまでの距離（ATR 倍率）。大きいほどノイズで刈られにくい反面、1回のリスクが増えます。"],
+  ["trail atr", "inputTrailATR", "トレーリング損切り距離", "含み益方向に動いた際の黄色トレーリングストップの追従距離。狭すぎると早すぎる決済になります。"],
+  ["trail lookback", "inputTrailLookback", "トレーリング参照本数", "黄色トレーリングストップの引き上げ・引き下げに参照する直近高値・安値の足本数。"],
+  ["tp1 r multiple", "inputRR1", "第1利確目標倍率 (TP1)", "第1緑色利確ラインのリスクリワード倍率（デフォルト 1倍：リスク1に対しリターン1）。"],
+  ["tp2 r multiple", "inputRR2", "第2利確目標倍率 (TP2)", "第2緑色主要利確ラインの倍率（デフォルト 2倍）。"],
+  ["tp3 r multiple", "inputRR3", "第3利確目標倍率 (TP3)", "第3緑色トレンド延長利確ラインの倍率（デフォルト 3倍）。"],
+  ["clear trade map on exit", "inputResetPlanOnExit", "決済後に旧トレードラインを自動消去", "有効推奨：トレード終了時に古いエントリー/損切り/利確ラインを消し、チャート縦軸の圧縮を防ぎます。"],
+  ["trend", "inputWeightTrend", "トレンド方向ウェイト", "移動平均線の並びとトレンド強度が総合スコアに占める比率（0〜1、5項目合計が約1）。"],
+  ["momentum", "inputWeightMomentum", "モメンタム勢いウェイト", "価格の勢い・加速度指標が総合スコアに占める比率。"],
+  ["structure", "inputWeightStructure", "価格構造ウェイト", "高値・安値ブレイクやサポレジ構造が総合スコアに占める比率。"],
+  ["participation", "inputWeightParticipation", "出来高参加度ウェイト", "出来高の伴う動きかどうかが総合スコアに占める比率。"],
+  ["risk/reward", "inputWeightRisk", "リスクリワード優位性ウェイト", "現在位置の損益比率の良さが総合スコアに占める比率。"],
+  ["show demand/supply zones", "inputShowZones", "需給（サポレジ）ゾーン表示", "下方の緑色サポート帯（反発しやすい価格帯）と上方の赤色レジスタンス帯（反落しやすい価格帯）を描画します。"],
+  ["zone memory", "inputZoneDepth", "サポレジ記憶数", "ゾーン形成のために記憶する過去の転換点の最大数。"],
+  ["zone width (atr)", "inputZoneWidthATR", "サポレジ帯の厚み (ATR)", "サポート帯・レジスタンス帯の上下幅を ATR 倍率で指定します。"],
+  ["show liquidity sweep marks", "inputShowSweepMarks", "ダマシ（スイープ）マーク表示", "高値・安値を瞬間的に抜けてすぐ戻された際に、オレンジの「S」マークで流動性スイープを通知します。"],
+  ["show ema ribbon", "inputShowRibbon", "EMA リボン表示", "短期・中期・長期移動平均線と半透明トレンドリボンをチャート上に重ねて表示します。"],
+  ["show trade map", "inputShowTradeMap", "トレード計画ライン表示", "エントリー（青）・損切り（赤）・利確目標（緑）・トレーリング（黄）の水平ラインを表示します。"],
+  ["color candles by bias", "inputShowBarColor", "強弱バイアスでローソク足を着色", "有効にすると強気時はシアン緑、弱気時はピンク赤で着色し、オフで通常の陽線・陰線色に戻ります。"],
+  ["show bias background", "inputShowBackground", "バイアス背景色を表示", "相場全体の強弱をチャート背景の淡い緑・赤で表示します。見づらい場合はオフにしてください。"],
+  ["show marker shapes", "inputShowSignalMarkers", "シンプル矢印マーカー表示", "シグナル発生足の上下に矢印やクロスなどのシンプルな図形を表示します。"],
+  ["show detailed signal tags", "inputShowSignalTags", "詳細シグナルラベル表示", "シグナル足の横に確度やリスクリワード比を記載した詳細ラベルを表示します。"],
+  ["show dashboard", "inputShowDashboard", "ステータスダッシュボード表示", "右上テーブルおよびチャート追従 HUD ボックスの表示マスタースイッチ。"],
+  ["dashboard mode", "inputDashMode", "ダッシュボード表示形式", "固定コーナーテーブルのみ・ローソク足追従ボックスのみ・両方同時表示から選択します。"],
+  ["position", "inputDashPosition", "ダッシュボード配置位置", "固定テーブルをチャートのどの角に表示するかを選択します（右上・左上・右下など）。"],
+  ["text size", "inputDashSize", "ダッシュボード文字サイズ", "ダッシュボードテーブルおよび追従 HUD ボックス内の文字サイズを調整します。"],
+  ["hud bar offset", "inputHudBarsOffset", "追従 HUD 右オフセット", "最新足に追従する HUD ボックスを右へ何本分ずらすかを指定し、最新価格との重なりを防ぎます。"],
+  ["entry alerts", "inputAlertEntries", "通常エントリーアラート", "通常シグナル閾値に到達した際にアラート条件を発火させます。"],
+  ["strong signal alerts", "inputAlertStrong", "強シグナルアラート", "強シグナル（BUY+ / SELL+）発生時にアラート条件を発火させます。"],
+  ["exit alerts", "inputAlertExits", "決済・撤退アラート", "決済シグナル（EXIT）発生時にアラート条件を発火させます。"],
+  ["sweep alerts", "inputAlertSweeps", "スイープ検知アラート", "流動性スイープ「S」マーク発生時にアラート条件を発火させます。"],
 ];
 
-const INPUT_ZH_BY_KEY: Record<string, LocalizedInputEntry> = {};
-const INPUT_ZH_BY_VAR_ID: Record<string, LocalizedInputEntry> = {};
+const INPUT_JA_BY_KEY: Record<string, LocalizedInputEntry> = {};
+const INPUT_JA_BY_VAR_ID: Record<string, LocalizedInputEntry> = {};
 for (const [key, varId, label, tooltip] of INPUT_DEFS) {
   const entry = { label, tooltip };
-  INPUT_ZH_BY_KEY[key] = entry;
-  INPUT_ZH_BY_VAR_ID[varId] = entry;
+  INPUT_JA_BY_KEY[key] = entry;
+  INPUT_JA_BY_VAR_ID[varId] = entry;
 }
 
-const OPTION_ZH_MAP: Record<string, string> = {
-  "chart anchored": "跟随 K 线浮动", "fixed table": "固定角落表格", both: "两者同时显示",
-  "top right": "右上角", "top left": "左上角", "bottom right": "右下角", "bottom left": "左下角",
-  "middle right": "右侧居中", "middle left": "左侧居中", tiny: "极小", small: "小", normal: "标准", large: "大",
+const OPTION_JA_MAP: Record<string, string> = {
+  "chart anchored": "ローソク足追従",
+  "fixed table": "固定コーナー表",
+  both: "両方同時表示",
+  "top right": "右上",
+  "top left": "左上",
+  "bottom right": "右下",
+  "bottom left": "左下",
+  "middle right": "右中央",
+  "middle left": "左中央",
+  tiny: "極小",
+  small: "小",
+  normal: "標準",
+  large: "大",
 };
 
 const normKey = (raw?: string) => String(raw || "").trim().replace(/\s+/g, " ").toLowerCase();
 
-export const localizePineScriptTitle = (title: string) => SCRIPT_TITLE_ZH_MAP[normKey(title)] ?? title;
-export const localizePineGroup = (group: string) => GROUP_ZH_MAP[normKey(group)] ?? group;
-export const localizePineOption = (option: string | number) => OPTION_ZH_MAP[normKey(String(option))] ?? String(option);
+export const localizePineScriptTitle = (title: string) => SCRIPT_TITLE_JA_MAP[normKey(title)] ?? title;
+export const localizePineGroup = (group: string) => GROUP_JA_MAP[normKey(group)] ?? group;
+export const localizePineOption = (option: string | number) => OPTION_JA_MAP[normKey(String(option))] ?? String(option);
 
 export function localizePineInput(meta: Pick<PineInputMeta, "title" | "name" | "varId" | "tooltip">): { label: string; tooltip?: string } {
   return (
-    INPUT_ZH_BY_KEY[normKey(meta.title)] ||
-    INPUT_ZH_BY_KEY[normKey(meta.name)] ||
-    (meta.varId ? INPUT_ZH_BY_VAR_ID[meta.varId] : undefined) || {
+    INPUT_JA_BY_KEY[normKey(meta.title)] ||
+    INPUT_JA_BY_KEY[normKey(meta.name)] ||
+    (meta.varId ? INPUT_JA_BY_VAR_ID[meta.varId] : undefined) || {
       label: meta.title || meta.name,
       tooltip: meta.tooltip,
     }

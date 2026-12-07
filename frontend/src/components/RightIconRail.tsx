@@ -7,16 +7,16 @@ import { useActivePane, useAppStore } from "../store/useAppStore";
 import type { RightPanelTab } from "../types/market";
 
 export const RIGHT_RAIL_ITEMS: Array<{ id: RightPanelTab; label: string; title: string; icon: typeof List }> = [
-  { id: "watchlist", label: "自选", title: "多分组自选列表与四色旗标", icon: List },
-  { id: "data_window", label: "数据", title: "数据窗口 (实时光标 OHLCV 与指标值)", icon: Database },
-  { id: "alerts", label: "警报", title: "24/7 告警监控中心抽屉", icon: Bell },
-  { id: "news", label: "新闻", title: "自选与当前标的聚合新闻流", icon: Newspaper },
-  { id: "calendar", label: "日历", title: "财报与除息日事件日历", icon: CalendarDays },
-  { id: "screener", label: "筛选", title: "市场筛选器与热门涨跌榜", icon: Filter },
-  { id: "notes", label: "笔记", title: "标的复盘交易笔记", icon: StickyNote },
-  { id: "heatmap", label: "云图", title: "大盘云图 (Treemap 矩形树图)", icon: LayoutGrid },
-  { id: "fundamentals", label: "财报", title: "财务三表与分析师评级", icon: BarChart3 },
-  { id: "objects", label: "对象", title: "画线与指标对象树", icon: Layers },
+  { id: "watchlist", label: "ウォッチリスト", title: "グループ別ウォッチリストと4色フラグ", icon: List },
+  { id: "data_window", label: "データウィンドウ", title: "データウィンドウ（リアルタイム OHLCV と指標値）", icon: Database },
+  { id: "alerts", label: "アラート", title: "24/7 アラート監視センター", icon: Bell },
+  { id: "news", label: "ニュース", title: "ウォッチリスト・現在銘柄の集約ニュース", icon: Newspaper },
+  { id: "calendar", label: "カレンダー", title: "決算・配当落ち・株式分割カレンダー", icon: CalendarDays },
+  { id: "screener", label: "スクリーナー", title: "マーケットスクリーナー・騰落ランキング", icon: Filter },
+  { id: "notes", label: "トレードノート", title: "銘柄別トレード振り返りノート", icon: StickyNote },
+  { id: "heatmap", label: "ヒートマップ", title: "マーケットヒートマップ（ツリーマップ）", icon: LayoutGrid },
+  { id: "fundamentals", label: "財務・業績", title: "財務三表・アナリスト評価・企業イベント", icon: BarChart3 },
+  { id: "objects", label: "オブジェクト", title: "描画オブジェクト・テクニカル指標ツリー", icon: Layers },
 ];
 
 export function RightIconRail() {
@@ -31,7 +31,7 @@ export function RightIconRail() {
   const drawingCount = pane.drawings.length;
 
   return (
-    <nav aria-label="右侧工具图标栏" className="hidden lg:flex w-[42px] shrink-0 flex-col items-center justify-between py-1.5 border-l border-[var(--tv-border)] bg-[var(--tv-panel)] select-none z-30">
+    <nav aria-label="右サイドツールバー" className="hidden lg:flex w-[42px] shrink-0 flex-col items-center justify-between py-1.5 border-l border-[var(--tv-border)] bg-[var(--tv-panel)] select-none z-30">
       <div className="flex flex-col items-center gap-1 w-full px-1">
         {RIGHT_RAIL_ITEMS.map((item) => {
           const active = rightDrawerOpen && rightPanelTab === item.id;
@@ -60,7 +60,7 @@ export function RightIconRail() {
       <div className="flex flex-col items-center gap-1 w-full px-1 pt-2 border-t border-[var(--tv-border)]/70">
         <button
           onClick={() => setHeatmapFullscreen(true)}
-          aria-label="全屏大盘云图"
+          aria-label="全画面ヒートマップ"
           className="group relative w-8 h-8 rounded flex items-center justify-center text-[#26a69a] hover:bg-[var(--tv-panel-hover)] cursor-pointer transition"
         >
           <Maximize2 className="w-4 h-4" />
@@ -68,13 +68,13 @@ export function RightIconRail() {
             role="tooltip"
             className="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 z-50 px-2.5 py-1.5 rounded-md border border-[var(--tv-border)] bg-[var(--tv-panel)]/95 text-[11px] text-[var(--tv-text)] shadow-xl whitespace-nowrap opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 transition-all duration-100"
           >
-            <strong className="font-semibold text-[#26a69a]">全屏云图</strong>
-            <span className="text-[var(--tv-text-muted)]"> · 打开全屏大盘云图工作区</span>
+            <strong className="font-semibold text-[#26a69a]">全画面ヒートマップ</strong>
+            <span className="text-[var(--tv-text-muted)]"> · 全画面マーケットヒートマップを開く</span>
           </span>
         </button>
         <button
           onClick={() => setRightDrawerOpen(!rightDrawerOpen)}
-          aria-label={rightDrawerOpen ? "收起右侧抽屉" : "展开右侧抽屉"}
+          aria-label={rightDrawerOpen ? "右サイドパネルを閉じる" : "右サイドパネルを開く"}
           data-testid="right-drawer-toggle"
           className="group relative w-8 h-8 rounded flex items-center justify-center text-[var(--tv-text-muted)] hover:text-[var(--tv-text)] hover:bg-[var(--tv-panel-hover)] cursor-pointer transition"
         >
@@ -83,8 +83,8 @@ export function RightIconRail() {
             role="tooltip"
             className="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 z-50 px-2.5 py-1.5 rounded-md border border-[var(--tv-border)] bg-[var(--tv-panel)]/95 text-[11px] text-[var(--tv-text)] shadow-xl whitespace-nowrap opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 transition-all duration-100"
           >
-            <strong className="font-semibold text-[var(--tv-text)]">{rightDrawerOpen ? "收起面板" : "展开面板"}</strong>
-            <span className="text-[var(--tv-text-muted)]"> · {rightDrawerOpen ? "收起右侧功能抽屉" : "展开右侧功能抽屉"}</span>
+            <strong className="font-semibold text-[var(--tv-text)]">{rightDrawerOpen ? "パネルを閉じる" : "パネルを開く"}</strong>
+            <span className="text-[var(--tv-text-muted)]"> · {rightDrawerOpen ? "右サイド機能パネルを折りたたむ" : "右サイド機能パネルを展開する"}</span>
           </span>
         </button>
       </div>

@@ -17,14 +17,14 @@ const toSec = (val: number) => (val > 1e12 ? Math.floor(val / 1000) : Math.floor
 function classifySignalText(rawText: string, rawTitle = ""): SignalKind | null {
   const cands = [String(rawText || "").split("\n")[0].trim(), String(rawTitle || "").trim()].filter(Boolean);
   for (const s of cands) {
-    if (/exit\s*(l|long)|close\s*long|平多/i.test(s)) return "exit_long";
-    if (/exit\s*(s|short)|close\s*short|平空/i.test(s)) return "exit_short";
-    if (/^(exit|close|平仓|平)$/i.test(s)) return "exit_any";
+    if (/exit\s*(l|long)|close\s*long|ロング決済|買い決済/i.test(s)) return "exit_long";
+    if (/exit\s*(s|short)|close\s*short|ショート決済|売り決済/i.test(s)) return "exit_short";
+    if (/^(exit|close|決済|クローズ)$/i.test(s)) return "exit_any";
   }
   for (const s of cands) {
-    if (/(exit|close|平)/i.test(s)) continue;
-    if (/^(buy\+?|long\+?)\b|long\s*entry|strong\s*long|买入|做多/i.test(s)) return "long_entry";
-    if (/^(sell\+?|short\+?)\b|short\s*entry|strong\s*short|卖出|做空/i.test(s)) return "short_entry";
+    if (/(exit|close|決済|クローズ)/i.test(s)) continue;
+    if (/^(buy\+?|long\+?)\b|long\s*entry|strong\s*long|買い|ロング/i.test(s)) return "long_entry";
+    if (/^(sell\+?|short\+?)\b|short\s*entry|strong\s*short|売り|ショート/i.test(s)) return "short_entry";
   }
   return null;
 }
@@ -84,7 +84,7 @@ export function simulateIndicatorSignalBacktest(params: SignalBacktestParams): S
       entry_price: Number(posEntryPrice.toFixed(4)), exit_price: Number(exitPrice.toFixed(4)),
       pnl: Number(netPnl.toFixed(2)), return_pct: Number(((netPnl / Math.max(1e-8, posEntryPrice * posQty)) * 100).toFixed(2)),
     });
-    markers.push({ time: exitTime, position: posSide === "long" ? "aboveBar" : "belowBar", shape: posSide === "long" ? "arrowDown" : "arrowUp", color: netPnl >= 0 ? "#26a69a" : "#f59e0b", text: "平" });
+    markers.push({ time: exitTime, position: posSide === "long" ? "aboveBar" : "belowBar", shape: posSide === "long" ? "arrowDown" : "arrowUp", color: netPnl >= 0 ? "#26a69a" : "#f59e0b", text: "決済" });
     posSide = null; posQty = 0; posEntryPrice = 0; posEntryTime = 0; posEntryFee = 0;
   };
 
@@ -93,7 +93,7 @@ export function simulateIndicatorSignalBacktest(params: SignalBacktestParams): S
     if (!(entryPrice > 0) || !(equity > 0)) return;
     const alloc = equity * 0.95, entryFee = alloc * comm;
     equity -= entryFee; posSide = side; posQty = alloc / entryPrice; posEntryPrice = entryPrice; posEntryTime = entryTime; posEntryFee = entryFee;
-    markers.push({ time: entryTime, position: side === "long" ? "belowBar" : "aboveBar", shape: side === "long" ? "arrowUp" : "arrowDown", color: side === "long" ? "#26a69a" : "#ef5350", text: side === "long" ? "买" : "空" });
+    markers.push({ time: entryTime, position: side === "long" ? "belowBar" : "aboveBar", shape: side === "long" ? "arrowUp" : "arrowDown", color: side === "long" ? "#26a69a" : "#ef5350", text: side === "long" ? "買" : "売" });
   };
 
   for (const b of bars) {

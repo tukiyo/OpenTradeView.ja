@@ -42,10 +42,10 @@ function getPineWorker(): Worker | null {
       if (!job) return;
       pendingRuns.delete(msg.id);
       if (msg.type === "done") job.resolve(msg.result);
-      else job.reject(new Error(msg.error || "Pine Worker 执行失败"));
+      else job.reject(new Error(msg.error || "Pine Worker の実行に失敗しました"));
     };
     w.onerror = () => {
-      for (const [, j] of pendingRuns) j.reject(new Error("Pine Worker 异常中止"));
+      for (const [, j] of pendingRuns) j.reject(new Error("Pine Worker が異常終了しました"));
       pendingRuns.clear();
       workerInst = null;
     };
@@ -57,7 +57,7 @@ function getPineWorker(): Worker | null {
 }
 
 /**
- * 浏览器环境自动在 Web Worker 中异步执行 PineTS（零主线程 UI 阻塞），Node/Vitest 无 Worker 时回退主线程。
+ * ブラウザ環境では Web Worker 上で PineTS を非同期実行し（メインスレッドのUIブロックなし）、Node/Vitest など Worker 非対応環境ではメインスレッドにフォールバックします。
  */
 export async function runPineScript(
   code: string,

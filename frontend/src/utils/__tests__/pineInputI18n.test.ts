@@ -88,39 +88,40 @@ const ASM_OPTIONS = [
 ];
 
 describe("pineInputI18n", () => {
-  it("将 ASM Pro 全部 9 个分组、50 个参数与 13 个选项翻译为通俗中文", () => {
-    expect(localizePineScriptTitle("Apex Signal Matrix Pro")).toMatch(/[\u4e00-\u9fa5]/);
+  it("ASM Pro の全9グループ・50パラメータ・13選択肢を自然な日本語へ翻訳する", () => {
+    const JA_RE = /[\u3040-\u30ff\u4e00-\u9fff]/;
+    expect(localizePineScriptTitle("Apex Signal Matrix Pro")).toMatch(JA_RE);
 
     for (const grp of ASM_GROUPS) {
-      const zh = localizePineGroup(grp);
-      expect(zh).not.toBe(grp);
-      expect(zh).toMatch(/[\u4e00-\u9fa5]/);
+      const ja = localizePineGroup(grp);
+      expect(ja).not.toBe(grp);
+      expect(ja).toMatch(JA_RE);
     }
 
     expect(ASM_INPUT_TITLES).toHaveLength(50);
     for (const title of ASM_INPUT_TITLES) {
       const res = localizePineInput({ title, name: title });
       expect(res.label).not.toBe(title);
-      expect(res.label).toMatch(/[\u4e00-\u9fa5]/);
+      expect(res.label).toMatch(JA_RE);
       expect(res.tooltip).toBeTruthy();
-      expect(res.tooltip).toMatch(/[\u4e00-\u9fa5]/);
+      expect(res.tooltip).toMatch(JA_RE);
     }
 
     expect(ASM_OPTIONS).toHaveLength(13);
     for (const opt of ASM_OPTIONS) {
-      const zh = localizePineOption(opt);
-      expect(zh).not.toBe(opt);
-      expect(zh).toMatch(/[\u4e00-\u9fa5]/);
+      const ja = localizePineOption(opt);
+      expect(ja).not.toBe(opt);
+      expect(ja).toMatch(JA_RE);
     }
   });
 
-  it("支持按 varId 回退翻译，未收录的自定义参数保持原样", () => {
+  it("varId によるフォールバック翻訳をサポートし、未登録のカスタム項目はそのまま維持する", () => {
     const byVarId = localizePineInput({
       title: "Custom Alias",
       name: "Custom Alias",
       varId: "inputResetPlanOnExit",
     });
-    expect(byVarId.label).toContain("清除旧交易线");
+    expect(byVarId.label).toContain("自動消去");
 
     const unknown = localizePineInput({
       title: "Custom Period",

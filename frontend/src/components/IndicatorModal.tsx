@@ -13,13 +13,13 @@ type NavSection = "scripts" | "technical" | "pattern" | "volume_fund" | "active"
 const FAV_KEY = "openview_fav_indicators_v1";
 
 const TAG_FILTERS: Array<{ id: "all" | IndicatorTag; label: string }> = [
-  { id: "all", label: "全部" },
-  { id: "indicator", label: "指标" },
-  { id: "trend", label: "趋势" },
-  { id: "oscillator", label: "震荡" },
-  { id: "volatility", label: "波动率" },
-  { id: "volume", label: "成交量" },
-  { id: "pattern", label: "形态" },
+  { id: "all", label: "すべて" },
+  { id: "indicator", label: "指標" },
+  { id: "trend", label: "トレンド" },
+  { id: "oscillator", label: "オシレーター" },
+  { id: "volatility", label: "ボラティリティ" },
+  { id: "volume", label: "出来高" },
+  { id: "pattern", label: "パターン" },
 ];
 
 export function IndicatorModal() {
@@ -79,31 +79,31 @@ export function IndicatorModal() {
 
   const navItems: Array<{ group: string; items: Array<{ id: NavSection; label: string; icon: typeof Activity; badge?: number }> }> = [
     {
-      group: "个人",
+      group: "個人",
       items: [
-        { id: "scripts", label: "我的脚本", icon: Code2, badge: scripts.length },
-        { id: "active", label: "当前已启用", icon: TrendingUp, badge: pane.indicators.length },
+        { id: "scripts", label: "マイスクリプト", icon: Code2, badge: scripts.length },
+        { id: "active", label: "有効な指標", icon: TrendingUp, badge: pane.indicators.length },
       ],
     },
     {
-      group: "内置",
+      group: "内蔵",
       items: [
-        { id: "technical", label: "技术指标", icon: Activity },
-        { id: "pattern", label: "自动形态与线", icon: Sparkles },
-        { id: "volume_fund", label: "成交量与资金流", icon: BarChart2 },
+        { id: "technical", label: "テクニカル指標", icon: Activity },
+        { id: "pattern", label: "自動パターン・ライン", icon: Sparkles },
+        { id: "volume_fund", label: "出来高・資金フロー", icon: BarChart2 },
       ],
     },
   ];
 
   return (
-    <ModalShell onClose={() => setIndicatorModalOpen(false)} maxWidth="max-w-4xl" title="指标、衡量标准和策略">
+    <ModalShell onClose={() => setIndicatorModalOpen(false)} maxWidth="max-w-4xl" title="インジケーター・指標・ストラテジー">
       <div className="px-4 py-2.5 border-b border-[var(--tv-border)] bg-[var(--tv-bg)]/40">
         <div className="relative">
           <Search className="w-4 h-4 text-[var(--tv-text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索内置指标、自动形态或我的脚本 (例如 RSI / ALMA / Supertrend / Ichimoku)..."
+            placeholder="内蔵インジケーター・自動パターン・マイスクリプトを検索 (例: RSI / ALMA / Supertrend / 一目均衡表)..."
             autoFocus
             className="w-full pl-9 pr-3 py-1.5 rounded-md bg-[var(--tv-bg)] border border-[var(--tv-border)] text-xs text-[var(--tv-text)] outline-none focus:border-[var(--tv-accent)]"
           />
@@ -146,24 +146,24 @@ export function IndicatorModal() {
                   {f.label}
                 </button>
               ))}
-              <span className="ml-auto text-[10px] text-[var(--tv-text-muted)] shrink-0">共 {filteredIndicators.length} 项</span>
+              <span className="ml-auto text-[10px] text-[var(--tv-text-muted)] shrink-0">計 {filteredIndicators.length} 件</span>
             </div>
           )}
 
           <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
             {section === "active" && (
               <>
-                {!pane.indicators.length && <div className="text-xs text-[var(--tv-text-muted)] py-12 text-center">当前图表暂未启用内置技术指标</div>}
+                {!pane.indicators.length && <div className="text-xs text-[var(--tv-text-muted)] py-12 text-center">現在のチャートに有効な内蔵インジケーターはありません</div>}
                 {pane.indicators.map((ind) => (
                   <div key={ind.id} className="p-2.5 rounded border border-[var(--tv-border)] bg-[var(--tv-bg)]/50 space-y-2">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-semibold text-[var(--tv-text)]">{ind.name}</span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] text-[var(--tv-text-muted)]">{ind.pane === "main" ? "主图" : "副图"}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--tv-panel)] border border-[var(--tv-border)] text-[var(--tv-text-muted)]">{ind.pane === "main" ? "メイン" : "サブ"}</span>
                       </div>
                       <div className="flex items-center gap-1">
-                        <button onClick={() => toggleIndicator(ind.id)} className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] cursor-pointer" title={ind.visible ? "隐藏" : "显示"}>{ind.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}</button>
-                        <button onClick={() => removeIndicator(ind.id)} className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[#ef5350] cursor-pointer" title="移除指标"><Trash2 className="w-3.5 h-3.5" /></button>
+                        <button onClick={() => toggleIndicator(ind.id)} className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[var(--tv-text-muted)] cursor-pointer" title={ind.visible ? "非表示" : "表示"}>{ind.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}</button>
+                        <button onClick={() => removeIndicator(ind.id)} className="p-1 rounded hover:bg-[var(--tv-panel-hover)] text-[#ef5350] cursor-pointer" title="インジケーターを削除"><Trash2 className="w-3.5 h-3.5" /></button>
                       </div>
                     </div>
                     {Object.keys(ind.params).length > 0 && (
@@ -194,13 +194,13 @@ export function IndicatorModal() {
             {section === "scripts" && (
               <>
                 <div className="flex items-center justify-between px-1 pb-2 border-b border-[var(--tv-border)]/60">
-                  <span className="text-[11px] text-[var(--tv-text-muted)]">已保存 Pine / Python 脚本 ({filteredScripts.length})</span>
+                  <span className="text-[11px] text-[var(--tv-text-muted)]">保存済み Pine / Python スクリプト ({filteredScripts.length})</span>
                   <div className="flex items-center gap-1.5">
-                    <button onClick={() => { setIndicatorModalOpen(false); setPineImportModalOpen(true); }} className="px-2 py-1 rounded border border-[var(--tv-border)] hover:bg-[var(--tv-panel-hover)] text-[11px] cursor-pointer">导入 .pine</button>
-                    <button onClick={() => { setIndicatorModalOpen(false); setBottomDrawer(true, "pine"); }} className="px-2 py-1 rounded bg-[var(--tv-accent)] text-white text-[11px] cursor-pointer">打开 Pine 编辑器</button>
+                    <button onClick={() => { setIndicatorModalOpen(false); setPineImportModalOpen(true); }} className="px-2 py-1 rounded border border-[var(--tv-border)] hover:bg-[var(--tv-panel-hover)] text-[11px] cursor-pointer">.pine 読込</button>
+                    <button onClick={() => { setIndicatorModalOpen(false); setBottomDrawer(true, "pine"); }} className="px-2 py-1 rounded bg-[var(--tv-accent)] text-white text-[11px] cursor-pointer">Pine エディタを開く</button>
                   </div>
                 </div>
-                {!filteredScripts.length && <div className="text-xs text-[var(--tv-text-muted)] py-10 text-center">暂无匹配脚本，可点击右上角导入或新建</div>}
+                {!filteredScripts.length && <div className="text-xs text-[var(--tv-text-muted)] py-10 text-center">該当するスクリプトがありません。右上からインポートまたは新規作成できます</div>}
                 {filteredScripts.map((sc) => {
                   const isMounted = mountedScriptIds.has(sc.id);
                   return (
@@ -217,10 +217,10 @@ export function IndicatorModal() {
                           onClick={() => { if (isMounted) void unmountScript(sc.id); else void mountScript(sc.id); }}
                           className={`px-2.5 py-1 rounded text-[11px] cursor-pointer shrink-0 ${isMounted ? "bg-[#26a69a]/20 text-[#26a69a] border border-[#26a69a]/40" : "bg-[var(--tv-accent)] text-white"}`}
                         >
-                          {isMounted ? "已挂载 (移除)" : "挂载到主图"}
+                          {isMounted ? "適用中 (解除)" : "チャートに追加"}
                         </button>
                       ) : (
-                        <button onClick={() => { setActiveScriptId(sc.id); setIndicatorModalOpen(false); setBottomDrawer(true, "backtest"); }} className="px-2.5 py-1 rounded border border-[var(--tv-border)] text-[11px] cursor-pointer">去回测</button>
+                        <button onClick={() => { setActiveScriptId(sc.id); setIndicatorModalOpen(false); setBottomDrawer(true, "backtest"); }} className="px-2.5 py-1 rounded border border-[var(--tv-border)] text-[11px] cursor-pointer">バックテストへ</button>
                       )}
                     </div>
                   );
@@ -230,27 +230,27 @@ export function IndicatorModal() {
 
             {section !== "active" && section !== "scripts" && (
               <>
-                {!filteredIndicators.length && <div className="text-xs text-[var(--tv-text-muted)] py-10 text-center">没有找到匹配的技术指标</div>}
+                {!filteredIndicators.length && <div className="text-xs text-[var(--tv-text-muted)] py-10 text-center">一致するテクニカル指標が見つかりません</div>}
                 {filteredIndicators.map((it) => {
                   const isAdded = enabledKinds.has(it.kind), isFav = favKinds.includes(it.kind);
                   const paramSummary = Object.values(it.params).join(", ");
                   return (
                     <div key={it.kind} className="group flex items-center justify-between gap-2 px-3 py-2 rounded hover:bg-[var(--tv-panel-hover)] transition">
                       <button
-                        onClick={() => { addIndicator(it.kind); showToast(`已添加到图表：${it.name}`); }}
+                        onClick={() => { addIndicator(it.kind); showToast(`チャートに追加しました：${it.name}`); }}
                         className="flex-1 min-w-0 text-left cursor-pointer"
                       >
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-medium text-[var(--tv-text)] truncate">{it.enName}</span>
                           <span className="text-[11px] text-[var(--tv-text-muted)] truncate">{it.name}</span>
                           {paramSummary && <span className="text-[10px] font-mono text-[var(--tv-text-muted)]/80">({paramSummary})</span>}
-                          <span className="text-[10px] px-1 rounded bg-[var(--tv-bg)] text-[var(--tv-text-muted)]">{it.pane === "main" ? "主图" : "副图"}</span>
+                          <span className="text-[10px] px-1 rounded bg-[var(--tv-bg)] text-[var(--tv-text-muted)]">{it.pane === "main" ? "メイン" : "サブ"}</span>
                         </div>
                         <div className="text-[11px] text-[var(--tv-text-muted)] truncate">{it.desc}</div>
                       </button>
                       <div className="flex items-center gap-1 shrink-0">
-                        <button onClick={() => toggleFav(it.kind)} aria-label={`收藏 ${it.name}`} title={isFav ? "取消收藏" : "置顶收藏"} className={`p-1 rounded cursor-pointer ${isFav ? "text-[#f59e0b]" : "opacity-40 group-hover:opacity-100 text-[var(--tv-text-muted)] hover:text-[#f59e0b]"}`}><Star className={`w-3.5 h-3.5 ${isFav ? "fill-current" : ""}`} /></button>
-                        <button onClick={() => { addIndicator(it.kind); showToast(`已添加到图表：${it.name}`); }} title={isAdded ? "已添加到图表" : "添加到图表"} className={`p-1 rounded cursor-pointer ${isAdded ? "text-[#26a69a] bg-[#26a69a]/15" : "text-[var(--tv-accent)] hover:bg-[#2962ff22]"}`}>{isAdded ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}</button>
+                        <button onClick={() => toggleFav(it.kind)} aria-label={`${it.name}をお気に入り`} title={isFav ? "お気に入りから削除" : "お気に入り登録"} className={`p-1 rounded cursor-pointer ${isFav ? "text-[#f59e0b]" : "opacity-40 group-hover:opacity-100 text-[var(--tv-text-muted)] hover:text-[#f59e0b]"}`}><Star className={`w-3.5 h-3.5 ${isFav ? "fill-current" : ""}`} /></button>
+                        <button onClick={() => { addIndicator(it.kind); showToast(`チャートに追加しました：${it.name}`); }} title={isAdded ? "チャートに追加済み" : "チャートに追加"} className={`p-1 rounded cursor-pointer ${isAdded ? "text-[#26a69a] bg-[#26a69a]/15" : "text-[var(--tv-accent)] hover:bg-[#2962ff22]"}`}>{isAdded ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}</button>
                       </div>
                     </div>
                   );

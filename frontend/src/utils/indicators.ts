@@ -155,7 +155,7 @@ export function toHeikinAshi(bars: Bar[]): Bar[] {
 }
 
 /**
- * 状态化 O(1) 增量指标引擎：初始化 O(N)，尾部 Tick 单步递推并与全量计算保持完全等价精度。
+ * ステートフル O(1) インクリメンタル指標エンジン：初期化 O(N)、末尾ティックを1ステップ更新し全量計算と完全に等価な精度を維持します。
  */
 export class IncrementalIndicatorSession {
   private bars: Bar[];

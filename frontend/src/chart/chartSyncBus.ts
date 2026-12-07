@@ -38,7 +38,7 @@ class ChartSyncBus {
             entry.chart.clearCrosshairPosition();
           }
         } catch {
-          // 忽略未就绪或无对应时间戳的分屏
+          // 未準備または該当タイムスタンプが存在しないペインを無視
         }
       }
     } finally {
@@ -55,7 +55,7 @@ class ChartSyncBus {
         try {
           entry.chart.timeScale().setVisibleRange(range);
         } catch {
-          // 目标分屏数据为空或时间范围不重叠时安全忽略
+          // 対象ペインのデータが空または時間範囲が重複しない場合は安全に無視
         }
       }
     } finally {

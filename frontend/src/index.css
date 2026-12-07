@@ -31,7 +31,7 @@ body {
 body {
   background-color: var(--tv-bg);
   color: var(--tv-text);
-  font-family: -apple-system, BlinkMacSystemFont, "Trebuchet MS", Roboto, Ubuntu, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", "Noto Sans JP", "Trebuchet MS", Roboto, Ubuntu, sans-serif;
 }
 
 button,
@@ -99,7 +99,7 @@ select,
   animation: tv-flash-down 650ms ease-out;
 }
 
-/* 细滚动条 */
+/* スリムスクロールバー */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

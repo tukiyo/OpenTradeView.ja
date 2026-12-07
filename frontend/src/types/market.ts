@@ -7,7 +7,7 @@ export type ChartStyle =
   | "columns" | "high_low"
   | "volume_footprint" | "tpo" | "session_vp"
   | "heikin_ashi" | "renko" | "line_break" | "kagi" | "point_figure" | "range_bars";
-export type TimezoneMode = "America/New_York" | "Asia/Shanghai" | "local";
+export type TimezoneMode = "Asia/Tokyo" | "America/New_York" | "Asia/Shanghai" | "local";
 export type ThemeMode = "dark" | "light";
 export type ColorScheme = "intl" | "cn";
 export type MagnetMode = "off" | "weak" | "strong";
@@ -81,7 +81,7 @@ export interface DrawingObject {
 
 export interface SerializedPaneConfig { id: string; symbol: string; interval: Interval; sessionMode: SessionMode; chartStyle: ChartStyle; indicators: IndicatorConfig[]; }
 export interface ChartPaneState extends SerializedPaneConfig {
-  bars: Bar[]; barsLoading: boolean; loadingOlderBars?: boolean; hasMoreHistory?: boolean;
+  bars: Bar[]; barsKey?: string; barsLoading: boolean; loadingOlderBars?: boolean; hasMoreHistory?: boolean;
   barsError: string | null; cacheHit: boolean; marketType: string; drawings: DrawingObject[];
 }
 export interface LayoutConfig { splitMode: SplitMode; syncOptions: SyncOptions; activePaneId: string; panes: SerializedPaneConfig[]; }
@@ -157,7 +157,12 @@ export interface MountedScriptOverlay {
 }
 
 export interface AlertCondition { kind: AlertConditionKind; value: number; drawing_id?: string | null; period: number; fast: number; slow: number; signal: number; once: boolean; cooldown_sec: number; note: string; }
-export interface AlertChannels { popup: boolean; sound: boolean; feishu: boolean; feishu_webhook_url?: string; feishu_webhook_secret?: string; }
+export interface AlertChannels {
+  popup: boolean; sound: boolean;
+  feishu: boolean; feishu_webhook_url?: string; feishu_webhook_secret?: string;
+  slack?: boolean; slack_webhook_url?: string;
+  discord?: boolean; discord_webhook_url?: string;
+}
 export interface AlertRule { id: string; symbol: string; interval: Interval | string; condition: AlertCondition; channels: AlertChannels; status: "active" | "paused" | "triggered"; last_triggered_at: number | null; created_at: number; }
 export interface AlertLogItem { id: string; alert_id: string; symbol: string; message: string; payload: Record<string, unknown>; triggered_at: number; }
 export interface AlertToastPayload { id: string; alert_id: string; symbol: string; interval: string; message: string; price?: number | null; sound?: boolean; triggered_at: number; new_status?: "active" | "paused" | "triggered"; }
@@ -214,6 +219,10 @@ export interface QuantGlobalConfig {
   feishu_enabled: boolean;
   feishu_webhook_url: string;
   has_feishu_secret: boolean;
+  slack_enabled: boolean;
+  slack_webhook_url: string;
+  discord_enabled: boolean;
+  discord_webhook_url: string;
   telegram_enabled: boolean;
   telegram_chat_id: string;
   has_telegram_token: boolean;

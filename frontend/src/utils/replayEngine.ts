@@ -105,7 +105,7 @@ export function openReplayPosition(
 }
 
 /**
- * 在回放步进到新 K 线时检查是否触及止损或止盈（保守原则：优先 SL，跳空穿仓按开盘价真实成交）。
+ * リプレイで新しいローソク足へ進める際に損切り・利確への到達を判定します（保守的原則：損切り優先、ギャップ発生時は始値で約定）。
  */
 export function evaluateBarStopTake(account: ReplayAccountState, bar: Bar): ReplayAccountState {
   const pos = account.position;

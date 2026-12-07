@@ -152,7 +152,7 @@ if barstate.islast and dashMode == "Both"
     const badCode = `//@version=5\nindicator("Err")\nx = unknown_fn(close`;
     const errInfo = formatPineError(new Error("Syntax error at line 3"), badCode);
     expect(errInfo.line).toBe(3);
-    expect(errInfo.message).toContain("第 3 行");
+    expect(errInfo.message).toContain("3行目のエラー");
     expect(errInfo.snippet).toContain("unknown_fn");
   });
 });
