@@ -91,7 +91,7 @@ describe("drawingMath algorithms", () => {
     expect(meas.priceDiff).toBeCloseTo(10, 4);
     expect(meas.pctChange).toBeCloseTo(10, 4);
     expect(meas.barCount).toBe(4);
-    expect(meas.durationLabel).toBe("15分钟");
+    expect(meas.durationLabel).toBe("15分");
   });
 
   it("M7: supports all 65 drawing labels, Fib time/spiral, ABCD ratios and InfoLine metrics", () => {

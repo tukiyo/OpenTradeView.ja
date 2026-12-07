@@ -53,7 +53,7 @@ export const api = {
   getCacheStatus: () => request<{ total_bars: number; symbols_cached: number; last_updated: number; last_archive_run_at: number }>("/api/cache/status"),
 
   getWatchlist: () => request<WatchlistItem[]>("/api/watchlist"),
-  addWatchlist: (symbol: string, name = "", category = "自选", group_id = "default") =>
+  addWatchlist: (symbol: string, name = "", category = "ウォッチリスト", group_id = "default") =>
     jsonReq<WatchlistItem>("/api/watchlist", "POST", { symbol, name, category, group_id }),
   patchWatchlistItem: (symbol: string, payload: { group_id?: string; flag_color?: WatchlistFlagColor | null }) =>
     jsonReq<WatchlistItem>(`/api/watchlist/${enc(symbol)}`, "PATCH", payload),
@@ -64,8 +64,10 @@ export const api = {
   updateWatchlistGroup: (id: string, name: string) => jsonReq<WatchlistGroup>(`/api/watchlist/groups/${enc(id)}`, "PUT", { name }),
   deleteWatchlistGroup: (id: string) => jsonReq<{ deleted: string }>(`/api/watchlist/groups/${enc(id)}`, "DELETE"),
 
-  getDrawings: (symbol: string, layoutId = "default", signal?: AbortSignal) =>
-    request<DrawingObject[]>(`/api/drawings?symbol=${enc(symbol)}&layout_id=${enc(layoutId)}`, signal ? { signal } : undefined),
+  getDrawings: (symbol: string, layoutId?: string, signal?: AbortSignal) => {
+    const qs = layoutId ? `symbol=${enc(symbol)}&layout_id=${enc(layoutId)}` : `symbol=${enc(symbol)}`;
+    return request<DrawingObject[]>(`/api/drawings?${qs}`, signal ? { signal } : undefined);
+  },
   createDrawing: (payload: {
     id?: string; symbol: string; layout_id?: string; tool_type: PersistableDrawingTool;
     points: DrawingPoint[]; style?: DrawingStyle; locked?: boolean; visible?: boolean;
@@ -73,8 +75,10 @@ export const api = {
   updateDrawing: (id: string, payload: { points?: DrawingPoint[]; style?: DrawingStyle; locked?: boolean; visible?: boolean }) =>
     jsonReq<DrawingObject>(`/api/drawings/${enc(id)}`, "PUT", payload),
   deleteDrawing: (id: string) => jsonReq<{ deleted: string }>(`/api/drawings/${enc(id)}`, "DELETE"),
-  clearDrawings: (symbol: string, layoutId = "default") =>
-    jsonReq<{ deleted_count: number }>(`/api/drawings?symbol=${enc(symbol)}&layout_id=${enc(layoutId)}`, "DELETE"),
+  clearDrawings: (symbol: string, layoutId?: string) => {
+    const qs = layoutId ? `symbol=${enc(symbol)}&layout_id=${enc(layoutId)}` : `symbol=${enc(symbol)}`;
+    return jsonReq<{ deleted_count: number }>(`/api/drawings?${qs}`, "DELETE");
+  },
 
   listLayouts: () => request<LayoutRecord[]>("/api/layouts"),
   getLayout: (id: string) => request<LayoutRecord>(`/api/layouts/${enc(id)}`),
@@ -110,6 +114,10 @@ export const api = {
   evaluateAlertNow: (id: string) => jsonReq<{ triggered: boolean; detail: string; log: AlertLogItem | null }>(`/api/alerts/${enc(id)}/evaluate`, "POST"),
   testFeishu: (payload: { webhook_url?: string; secret?: string; message?: string }) =>
     jsonReq<{ ok: boolean; detail: string }>("/api/alerts/test-feishu", "POST", payload),
+  testSlack: (payload: { webhook_url?: string; message?: string }) =>
+    jsonReq<{ ok: boolean; detail: string }>("/api/alerts/test-slack", "POST", payload),
+  testDiscord: (payload: { webhook_url?: string; message?: string }) =>
+    jsonReq<{ ok: boolean; detail: string }>("/api/alerts/test-discord", "POST", payload),
 
   listIndicatorTemplates: () => request<IndicatorTemplateRecord[]>("/api/indicator-templates"),
   createIndicatorTemplate: (name: string, indicators: IndicatorConfig[]) =>
@@ -146,7 +154,7 @@ export const api = {
   updateNote: (id: string, payload: { title?: string; content?: string }) => jsonReq<SymbolNote>(`/api/notes/${enc(id)}`, "PUT", payload),
   deleteNote: (id: string) => jsonReq<{ deleted: string }>(`/api/notes/${enc(id)}`, "DELETE"),
 
-  getMarketScreener: (params: { pool?: "sp_core" | "watchlist" | "all"; sort?: string; order?: "asc" | "desc"; q?: string; sector?: string; rsi_filter?: "all" | "overbought" | "oversold" }) => {
+  getMarketScreener: (params: { pool?: "jp_core" | "sp_core" | "watchlist" | "all"; sort?: string; order?: "asc" | "desc"; q?: string; sector?: string; rsi_filter?: "all" | "overbought" | "oversold" }) => {
     const sp = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => { if (v) sp.set(k, v); });
     return request<ScreenerResponse>(`/api/market/screener?${sp.toString()}`);
@@ -169,6 +177,10 @@ export const api = {
     feishu_enabled?: boolean;
     feishu_webhook_url?: string;
     feishu_webhook_secret?: string;
+    slack_enabled?: boolean;
+    slack_webhook_url?: string;
+    discord_enabled?: boolean;
+    discord_webhook_url?: string;
     telegram_enabled?: boolean;
     telegram_bot_token?: string;
     telegram_chat_id?: string;
@@ -177,6 +189,8 @@ export const api = {
     max_spread_bps?: number;
   }) => jsonReq<QuantGlobalConfig>("/api/quant/config", "PATCH", payload),
   testQuantFeishu: () => jsonReq<{ ok: boolean; detail: string }>("/api/quant/config/test-feishu", "POST", {}),
+  testQuantSlack: () => jsonReq<{ ok: boolean; detail: string }>("/api/quant/config/test-slack", "POST", {}),
+  testQuantDiscord: () => jsonReq<{ ok: boolean; detail: string }>("/api/quant/config/test-discord", "POST", {}),
   testQuantTelegram: () => jsonReq<{ ok: boolean; detail: string }>("/api/quant/config/test-telegram", "POST", {}),
   saveQuantCredentials: (payload: { env: QuantEnv; api_key: string; secret_key: string; passphrase: string }) =>
     jsonReq<QuantCredentialStatus>("/api/quant/credentials", "POST", payload),
@@ -273,7 +287,7 @@ export function createQuoteSocket(
     ws.onclose = (ev) => {
       clearTimers();
       onConnectionChange?.(false);
-      // 1008 鉴权拒绝不无限死循环重连
+      // 1008 認証拒否時は無限再接続ループしない
       if (!closedByUser && ev.code !== 1008) {
         const delay = Math.min(15_000, 1000 * Math.pow(2, Math.min(attempt++, 4)));
         reconnectTimer = window.setTimeout(connect, delay);

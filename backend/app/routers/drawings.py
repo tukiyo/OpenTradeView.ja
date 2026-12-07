@@ -1,4 +1,4 @@
-"""图表画线对象 CRUD 持久化路由。"""
+"""チャート描画オブジェクト CRUD 永続化ルーター。"""
 
 import time
 import uuid
@@ -10,7 +10,7 @@ from app.db import get_db
 from app.models import DrawingCreateRequest, DrawingModel, DrawingUpdateRequest
 
 router = APIRouter(prefix="/api/drawings", tags=["drawings"])
-_REPO = SqliteTableRepo("drawings", not_found_msg="画线对象不存在")
+_REPO = SqliteTableRepo("drawings", not_found_msg="描画オブジェクトが見つかりません")
 
 
 def _row_to_drawing(r) -> DrawingModel:
@@ -26,12 +26,19 @@ def _row_to_drawing(r) -> DrawingModel:
 def list_drawings(
     request: Request,
     symbol: str = Query(..., min_length=1, max_length=32),
-    layout_id: str = Query(default="default", max_length=64),
+    layout_id: str | None = Query(default=None, max_length=64),
 ):
+    sym = symbol.strip().upper()
+    if layout_id and layout_id != "*":
+        return _REPO.map_list(
+            request.app.state.db_path, _row_to_drawing,
+            where_sql="symbol = ? AND layout_id = ?", params=(sym, layout_id),
+            order_by="created_at ASC, rowid ASC",
+        )
     return _REPO.map_list(
         request.app.state.db_path, _row_to_drawing,
-        where_sql="symbol = ? AND layout_id = ?", params=(symbol.strip().upper(), layout_id),
-        order_by="created_at ASC",
+        where_sql="symbol = ?", params=(sym,),
+        order_by="created_at ASC, rowid ASC",
     )
 
 
@@ -55,7 +62,7 @@ def update_drawing(request: Request, drawing_id: str, payload: DrawingUpdateRequ
     with get_db(request.app.state.db_path, write=True) as conn:
         ex = conn.execute("SELECT * FROM drawings WHERE id = ?", (drawing_id,)).fetchone()
         if ex is None:
-            raise HTTPException(status_code=404, detail="画线对象不存在")
+            raise HTTPException(status_code=404, detail="描画オブジェクトが見つかりません")
         cur = _row_to_drawing(ex)
         pts = payload.points if payload.points is not None else cur.points
         style = payload.style if payload.style is not None else cur.style
@@ -73,10 +80,14 @@ def update_drawing(request: Request, drawing_id: str, payload: DrawingUpdateRequ
 def clear_drawings(
     request: Request,
     symbol: str = Query(..., min_length=1, max_length=32),
-    layout_id: str = Query(default="default", max_length=64),
+    layout_id: str | None = Query(default=None, max_length=64),
 ):
+    sym = symbol.strip().upper()
     with get_db(request.app.state.db_path, write=True) as conn:
-        cur = conn.execute("DELETE FROM drawings WHERE symbol = ? AND layout_id = ?", (symbol.strip().upper(), layout_id))
+        if layout_id and layout_id != "*":
+            cur = conn.execute("DELETE FROM drawings WHERE symbol = ? AND layout_id = ?", (sym, layout_id))
+        else:
+            cur = conn.execute("DELETE FROM drawings WHERE symbol = ?", (sym,))
     return {"deleted_count": int(cur.rowcount)}
 
 

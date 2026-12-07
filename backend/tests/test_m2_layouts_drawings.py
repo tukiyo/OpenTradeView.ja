@@ -92,6 +92,58 @@ def test_m2_all_drawing_tools_and_bulk_clear(tmp_path: Path, monkeypatch):
         assert client.get("/api/drawings?symbol=NVDA&layout_id=default").json() == []
 
 
+def test_horizontal_lines_persist_per_symbol_across_layouts(tmp_path: Path, monkeypatch):
+    db_file = str(tmp_path / "m2_hlines.db")
+    monkeypatch.setattr(settings, "openview_access_password", "")
+    app = create_app(db_path=db_file, provider=DummyM2Provider(), enable_background_tasks=False)
+
+    with TestClient(app) as client:
+        r1 = client.post(
+            "/api/drawings",
+            json={
+                "symbol": "GC=F",
+                "layout_id": "default",
+                "tool_type": "horizontal_line",
+                "points": [{"time": 1700000000, "price": 3780.5}],
+                "style": {"color": "#f59e0b", "lineWidth": 2},
+            },
+        )
+        assert r1.status_code == 200
+
+        r2 = client.post(
+            "/api/drawings",
+            json={
+                "symbol": "GC=F",
+                "layout_id": "custom-layout",
+                "tool_type": "horizontal_line",
+                "points": [{"time": 1700000300, "price": 3750.0}],
+                "style": {"color": "#2962ff", "lineWidth": 1},
+            },
+        )
+        assert r2.status_code == 200
+
+        r3 = client.post(
+            "/api/drawings",
+            json={
+                "symbol": "USDJPY=X",
+                "layout_id": "default",
+                "tool_type": "horizontal_line",
+                "points": [{"time": 1700000600, "price": 160.5}],
+                "style": {"color": "#26a69a", "lineWidth": 2},
+            },
+        )
+        assert r3.status_code == 200
+
+        # layout_id 未指定なら銘柄単位で全レイアウトの水平線を取得でき、他銘柄とは厳密分離される
+        gold_lines = client.get("/api/drawings?symbol=GC%3DF").json()
+        assert len(gold_lines) == 2
+        assert [d["points"][0]["price"] for d in gold_lines] == [3780.5, 3750.0]
+
+        usdjpy_lines = client.get("/api/drawings?symbol=USDJPY%3DX").json()
+        assert len(usdjpy_lines) == 1
+        assert usdjpy_lines[0]["points"][0]["price"] == 160.5
+
+
 def test_m2_layouts_crud(tmp_path: Path, monkeypatch):
     db_file = str(tmp_path / "m2_layouts.db")
     monkeypatch.setattr(settings, "openview_access_password", "")
