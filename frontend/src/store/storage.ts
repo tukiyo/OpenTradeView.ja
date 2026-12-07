@@ -2,11 +2,16 @@ import type { ChartAppearanceSettings, DrawingTool, Interval } from "../types/ma
 
 export const KEYS = {
   favoriteTools: "openview_favorite_tools",
-  favoriteIntervals: "openview_favorite_intervals",
+  favoriteIntervals: "openview_favorite_intervals_v2",
   chartSettings: "openview_chart_settings",
   rightDrawerOpen: "openview_right_drawer_open",
   rightDrawerWidth: "openview_right_drawer_width",
+  drawingsBySymbol: "openview_drawings_by_symbol_v1",
 } as const;
+
+/** MT5 風のデフォルトローソク足配色（陽線：オリーブグリーン、陰線：クリムゾンマゼンタ） */
+export const DEFAULT_CANDLE_UP_COLOR = "#7ea62e";
+export const DEFAULT_CANDLE_DOWN_COLOR = "#d4266f";
 
 export const DEFAULT_CHART_SETTINGS: ChartAppearanceSettings = {
   priceScaleMode: "normal",
@@ -22,7 +27,9 @@ export const DEFAULT_CHART_SETTINGS: ChartAppearanceSettings = {
 export const DEFAULT_FAVORITE_TOOLS: DrawingTool[] = [
   "trend_line", "horizontal_line", "fib_retracement", "rectangle", "brush",
 ];
-export const DEFAULT_FAVORITE_INTERVALS: Interval[] = ["3m", "5m", "15m", "1h", "1d"];
+export const DEFAULT_FAVORITE_INTERVALS: Interval[] = [
+  "1m", "5m", "15m", "30m", "1h", "4h", "1d", "1wk", "1mo",
+];
 
 export function lsGetJson<T>(key: string, fallback: T, validate?: (v: unknown) => boolean): T {
   try {
