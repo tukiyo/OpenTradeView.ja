@@ -5,6 +5,7 @@ services:
     container_name: openview-backend
     restart: unless-stopped
     environment:
+      TZ: "Asia/Tokyo"
       OPENVIEW_PORT: "8088"
       OPENVIEW_DB_PATH: "/app/data/openview.db"
       OPENVIEW_ACCESS_PASSWORD: "${OPENVIEW_ACCESS_PASSWORD:-}"
@@ -19,6 +20,8 @@ services:
       OPENVIEW_QUANT_SECRET: "${OPENVIEW_QUANT_SECRET:-}"
       OPENVIEW_ENABLE_BACKGROUND_TASKS: "${OPENVIEW_ENABLE_BACKGROUND_TASKS:-true}"
       OPENVIEW_CORS_ORIGINS: "${OPENVIEW_CORS_ORIGINS:-*}"
+      SLACK_WEBHOOK_URL: "${SLACK_WEBHOOK_URL:-}"
+      DISCORD_WEBHOOK_URL: "${DISCORD_WEBHOOK_URL:-}"
       FEISHU_WEBHOOK_URL: "${FEISHU_WEBHOOK_URL:-}"
       FEISHU_WEBHOOK_SECRET: "${FEISHU_WEBHOOK_SECRET:-}"
       TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"

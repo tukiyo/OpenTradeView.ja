@@ -1,11 +1,7 @@
-# OpenTradeView
+# OpenTradeView（日本語版）
 
 <p align="center">
-  <strong>Self-hosted, full-featured TradingView alternative for US equities (23×5 overnight), futures, FX &amp; OKX crypto spot/perpetual swaps.</strong>
-</p>
-
-<p align="center">
-  English | <a href="./README_ZH.md">简体中文</a>
+  <strong>日本株（東証・日経225）・米国株（23×5 夜間取引対応）・先物・FX・OKX 暗号資産に対応したセルフホスト型 TradingView 代替チャート＆クオンツ端末。</strong>
 </p>
 
 <p align="center">
@@ -19,64 +15,62 @@
 
 ---
 
-**OpenTradeView** is a self-hosted market charting, scripting, backtesting, and alerting terminal engineered for personal quant workflows and multi-asset monitoring — with **zero paid market-data API keys** required.
+**OpenTradeView（日本語版）** は、[wangw0922/OpenTradeView](https://github.com/wangw0922/OpenTradeView) を元に日本語環境向けに移植・拡張した、有料の市場データ API キー不要で動作する個人向けマルチアセット・チャート分析、Pine Script / Python バックテスト、24/7 アラート、ペーパートレード＆自動クオンツ端末です。
 
-> **Compatibility Note**: The GitHub repository and UI branding use **OpenTradeView**, while backend environment variable prefixes (`OPENVIEW_*`), container names (`openview-backend`, `openview-web`), and SQLite database defaults (`openview.db`) are intentionally preserved for seamless upgrades of existing deployments.
-
----
-
-## Key Features
-
-### 1. Multi-Market Real-Time Data & 23×5 Overnight Coverage
-- **US Equities & ETFs (23×5 Session Model)**: Powered by Yahoo Finance REST/WebSocket with full `America/New_York` DST-aware session classification and optional chart background shading — Overnight (`21:00–04:00 ET`), Pre-Market (`04:00–09:30 ET`), Regular (`09:30–16:00 ET`), Post-Market (`16:00–20:00 ET`), and daily maintenance gap filtering (`20:00–21:00 ET`).
-- **Overnight Historical Gap Backfill**: Automatically complements and heals overnight US equity bars via TradingView Blue Ocean ATS (`BOATS:<SYMBOL>`) 1m WebSocket feeds and Robinhood `24_5` overnight REST history.
-- **Futures, Commodities & FX**: Continuous tracking for indices, metals, energy, and currencies (e.g., `ES=F`, `NQ=F`, `GC=F`, `SI=F`, `CL=F`, `EURUSD=X`).
-- **OKX Crypto Spot & Perpetual Swaps**: Native **OKX v5 Public REST & WebSocket** integration supporting spot pairs (`BTC-USDT`, `ETH-USDT`, legacy `BTC-USD` alias mapping) and perpetual swaps (`BTC-USDT-SWAP`, `ETH-USDT-SWAP`, `SOL-USDT-SWAP`, etc.) with a dedicated right-panel summary card displaying **funding rate, next settlement countdown, mark price, open interest (USD), and 24h turnover**.
-
-### 2. Supercharts Engine & Built-in Technicals
-- **lightweight-charts v5 Multi-Pane Workspace**: Main price pane plus stacked oscillator/volume sub-panes with O(1) incremental tick updates.
-- **21 Chart Styles & Scales**: Grouped menu covering Bars, Candles, Hollow Candles, Volume Candles, Line, Line with Markers, Step Line, Area, HLC Area, Baseline, Columns, High-Low, Volume Footprint, Time Price Opportunity (TPO), Session Volume Profile, Heikin Ashi, Renko, Line Break, Kagi, Point & Figure, and Range Bars; Logarithmic, Percentage, and Inverted scales; live bar countdown timer.
-- **15 Timeframes + Custom Resampling**: `1m`, `2m`, `3m`, `5m`, `10m`, `15m`, `30m`, `1h`, `2h`, `4h`, `6h`, `12h`, `1d`, `1wk`, `1mo` with customizable favorite bar pinning.
-- **42 Built-in Indicators, TradingView-Style Modal & Reusable Templates**: Includes trend, oscillator, volatility, volume, and auto-pattern indicators (`MA`, `EMA`, `ALMA`, `WMA`, `HMA`, `DEMA`, `TEMA`, `VWMA`, `VWAP`, `BOLL`, `KC`, `DC`, `Supertrend`, `Parabolic SAR`, `Ichimoku`, `Pivot Points`, `Auto Fib`, `Auto Trendlines`, `ZigZag`, `VOL`, `24h Volume`, `A/D`, `OBV`, `CMF`, `MFI`, `MACD`, `RSI`, `KDJ`, `ATR`, `Aroon`, `ADX`, `AO`, `CCI`, `Stochastic`, `Stoch RSI`, `Williams %R`, `Momentum`, `ROC`, `Choppiness`, `TRIX`, `BBW`, `StdDev`), searchable category/tag/favorite modal, collapsible top-left real-time value legend, and save/apply/delete indicator templates (`indicator_templates` persisted in SQLite).
-- **Overlay & Export**: Multi-symbol price comparison (`+`), fullscreen viewing, and high-DPI PNG chart snapshot download/clipboard copy.
-
-### 3. Professional Drawing Suite & Multi-Chart Sync
-- **Full Left Drawing Toolbar (62 Persistable Tools)**: Trend lines, rays, extended lines, parallel channels, rectangles/circles/triangles, brush/highlighter/callouts, Pitchfork, Head & Shoulders, XABCD/Cypher/ABCD/Triangle/Three-Drives patterns, full Elliott Wave suite (Impulse 1-5, Correction ABC, Triangle ABCDE, Double Combo WXY, Triple Combo WXYXZ), Cyclic Lines / Time Cycles / Sine Line, 15 Fibonacci & Gann tools, Forecast / Bars Pattern / Ghost Feed / Projection, Anchored VWAP / Fixed Range Volume Profile (FRVP) / Anchored Volume Profile, Long/Short position R:R tools, price/date measurement rulers, and magnet snap.
-- **Workspace Productivity**: Drawing object tree, visibility/lock toggles, continuous drawing mode, Undo/Redo stack, `1 / 2H / 2V / 3 / 4 / 6 / 8` split-screen grid layouts, cross-pane symbol/interval/crosshair/time-range synchronization, and persistent workspace layouts.
-
-### 4. Dual-Engine Scripting & Strategy Backtesting
-- **Client-Side Pine Script v5/v6 (`LuxAlgo/PineTS`)**: Runs inside a dedicated ES Web Worker so the UI stays responsive. Supports local `.pine` upload/drag-drop, GitHub URL import, multi-script mounting, automatic `input.*` parameter forms, `request.security` multi-timeframe injection, silent live auto-recalculation on incoming ticks without viewport flicker, and rendering of `plot`, `plotshape`, `bgcolor`, `fill`, `hline`, `line`, `label`, `box`, and HUD `table` overlays.
-- **Server-Side Python Sandbox (`Backtesting.py`)**: Executes custom Python strategies inside a `spawn`-isolated worker with AST restrictions and read-only `pandas`/`numpy` proxies, commission/slippage modeling, equity curve rendering, and trade markers overlaid on the chart.
-
-### 5. Bar Replay, Paper Trading & Market Intelligence
-- **Zero-Lookahead Bar Replay**: Cut to any historical bar, step bar-by-bar or replay at configurable speeds, and place simulated replay orders with full PnL/win-rate/max-drawdown analytics.
-- **Real-Time Paper Trading**: Live simulated account supporting market & limit orders, Stop-Loss / Take-Profit management, and chart-linked position/order lines.
-- **Right Sidebar Panels & Treemap**: Collapsible icon rail with Watchlist (drag-to-reorder, custom groups, color flags, sort by %/change), Data Window, Alerts Drawer, News Stream, Earnings/Dividends/Splits (`E/D/S`) badges & calendar, Financial Statements & Analyst Ratings, Market Screener, Symbol Notes, and a **Market Heatmap (Treemap)** across S&P/Nasdaq core pools, your watchlist, and custom presets.
-
-### 6. 24/7 Alerts, Mobile Web & Local Persistence
-- **24/7 Background Alert Engine**: Evaluates price thresholds, trendline cross interpolation, and `RSI`/`MA`/`MACD` indicator conditions; delivers browser toast popups, Web Audio sound chimes, persistent alert logs, and **Feishu (Lark) custom bot Webhook cards** signed with HMAC-SHA256.
-- **Responsive Mobile Web (`<1024px`)**: Dual-row top header, bottom 5-tab navigation sheets, and Pointer Events touch drawing support.
-- **Persistence & Security**: SQLite WAL connection pool with background archive & history pagination; SSRF protection on remote URL imports; optional `OPENVIEW_ACCESS_PASSWORD` login gate.
+> **互換性について**: 既存のデプロイ環境との互換性を維持するため、バックエンド環境変数接頭辞（`OPENVIEW_*`）、コンテナ名（`openview-backend`, `openview-web`）、SQLite DB パス（`openview.db`）はオリジナル構成を引き継いでいます。
 
 ---
 
-## Quick Start
+## 日本語環境向けの主なローカライズ・拡張点
 
-### Option 1: Docker Compose (Recommended)
+- **完全日本語 UI ＆ 日本語フォント対応**: 全コンポーネント・42種の内蔵インジケーター・62種の描画ツール・Pine Script 入力パラメータ辞書（ASM Pro 含む）・エラーメッセージ・ドキュメントを自然な日本の金融・トレード用語へ翻訳。
+- **日本時間（JST / `Asia/Tokyo`）標準対応**: チャート時間軸・クロスヘア・ステータスバー時計・アラート/クオンツ通知のタイムスタンプをデフォルトで `Asia/Tokyo (JST)`・`ja-JP` 形式で表示（米国東部時間 `ET` やローカル時刻への切替もワンクリック）。
+- **日本株（東証・日経225）・USD/JPY ネイティブ収録**:
+  - デフォルトウォッチリストに **日経平均株価（`^N225`）・トヨタ（`7203.T`）・ソニーG（`6758.T`）・東京エレクトロン（`8035.T`）・ソフトバンクG（`9984.T`）・三菱UFJ（`8306.T`）・米ドル/円（`USDJPY=X`）** を収録。
+  - 東証立会時間（前場 `09:00–11:30`・昼休み `11:30–12:30`・後場 `12:30–15:30 JST`）を認識するセッション分類器を搭載。
+  - ヒートマップ（Treemap）およびマーケットスクリーナーに **「日本株コア（東証主力）」(`jp_core`)** プリセットを追加。
+- **Slack / Discord Webhook 通知対応**: 既存の Lark/Feishu・Telegram に加え、日本の開発者・トレーダー環境で広く使われる **Slack Incoming Webhook** および **Discord Webhook** によるリアルタイムアラート・クオンツ約定/日次レポート配信と疎通テスト機能を追加（SSRF 対策付き）。
+
+---
+
+## 主な機能
+
+### 1. マルチマーケットリアルタイムデータ ＆ 米国株 23×5 夜間取引対応
+- **日本株・指数（東証 TSE / JPX）**: Yahoo Finance 経由で日経225（`^N225`）や東証個別株（`*.T`）をリアルタイム監視・チャート表示。
+- **米国株・ETF（23×5 セッションモデル）**: `America/New_York` 夏冬時間自動対応で夜間取引（`21:00–04:00 ET`）・プレ市場・立会中・時間外取引を分類・背景ハイライト表示。BOATS WS ＆ Robinhood `24_5` による夜間履歴自動補完に対応。
+- **先物・コモディティ・FX**: `ES=F`, `NQ=F`, `GC=F`, `SI=F`, `CL=F`, `USDJPY=X`, `EURUSD=X` 等を連続追跡。
+- **OKX 暗号資産現物 ＆ 無期限先物**: OKX v5 Public REST / WebSocket をネイティブ統合（資金調達率・マーク価格・建玉・24時間売買代金カード付き）。
+
+### 2. 高機能スーパーチャート ＆ 42種内蔵インジケーター
+- **lightweight-charts v5 マルチペイン**: O(1) 増分更新対応。21種のチャートスタイル、対数/パーセント/反転軸、ローソク足確定カウントダウン、15種の時間足＋カスタムリサンプリング。
+- **62種の永続化描画ツール ＆ マルチチャート同期**: トレンドライン・フィボナッチ・ギャン・エリオット波動・ハーモニック・固定レンジ出来高プロファイル（FRVP）・ロング/ショート損益比ツール・マグネット吸着・Undo/Redo・最大 8 分割レイアウト同期。
+
+### 3. デュアルスクリプトエンジン ＆ バックテスト
+- **クライアント側 Pine Script v5/v6（`LuxAlgo/PineTS`）**: 専用 Web Worker で UI をブロックせず実行。`.pine` ドラッグ＆ドロップ、GitHub URL インポート、複数同時マウント、`input.*` 自動日本語フォーム生成、リアルタイム自動再計算。
+- **サーバー側 Python サンドボックス（`Backtesting.py`）**: AST 制限付き隔離ワーカーで安全に戦略検証し、資産曲線と売買マーカーをチャートへ重ね描き。
+
+### 4. バーリプレイ・ペーパートレード・マーケットハブ・24/7 アラート
+- **未来参照ゼロのバーリプレイ**、**リアルタイム模擬売買（成行/指値/SL/TP）**、**Treemap ヒートマップ**、**マーケットスクリーナー**、**決算・配当・分割カレンダー**、**ニュース集約**、**銘柄メモ**。
+- **24/7 アラートエンジン ＆ OKX クオンツコンソール**: 価格・描画ライン突破・RSI/MA/MACD 条件を常時監視し、画面トースト・サウンド・**Slack / Discord / Lark (Feishu) / Telegram** へ即時通知。
+
+---
+
+## クイックスタート
+
+### 方法 1：Docker Compose（推奨）
 
 ```bash
-git clone https://github.com/wangw0922/OpenTradeView.git
-cd OpenTradeView
+cd OpenTradeView.ja
 cp .env.example .env
-# Optional: edit .env to set OPENVIEW_ACCESS_PASSWORD or FEISHU_WEBHOOK_URL
+# 任意: .env で OPENVIEW_ACCESS_PASSWORD や SLACK_WEBHOOK_URL / DISCORD_WEBHOOK_URL を設定
 docker compose up -d --build
 ```
 
-Once running, open **`http://localhost:8088`** in your browser. Market bars, watchlists, drawings, layouts, Pine scripts, paper orders, and alerts are persisted in `./data/openview.db`.
+起動後、ブラウザで **`http://localhost:8088`** を開きます。市場データ・ウォッチリスト・描画・レイアウト・スクリプト・模擬注文・アラートはすべて `./data/openview.db` に永続化されます。
 
-### Option 2: Local Development
+### 方法 2：ローカル開発環境
 
-**1. Backend (Python 3.12+ & FastAPI)**
+**1. バックエンド（Python 3.12+ & FastAPI）**
 
 ```bash
 cd backend
@@ -85,7 +79,7 @@ uv pip install -e ".[dev]"
 .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8088 --reload
 ```
 
-**2. Frontend (React 19 + Vite + TypeScript)**
+**2. フロントエンド（React 19 + Vite + TypeScript）**
 
 ```bash
 cd frontend
@@ -93,55 +87,53 @@ npm install
 npm run dev
 ```
 
-Open **`http://localhost:5173`** (Vite proxies `/api` and `/ws` requests to `:8088`).
+ブラウザで **`http://localhost:5173`** を開きます（Vite が `/api` および `/ws` を `:8088` へプロキシします）。
 
 ---
 
-## Environment Variables
+## 環境変数一覧
 
-Configure these in `.env` (see [`.env.example`](./.env.example)):
+`.env` で設定可能です（[`.env.example`](./.env.example) を参照）。
 
-| Variable | Default | Description |
+| 変数名 | デフォルト値 | 説明 |
 | :--- | :--- | :--- |
-| `OPENVIEW_PORT` | `8088` | External HTTP port exposed by the web container |
-| `OPENVIEW_ACCESS_PASSWORD` | `""` | Optional password gate; leave empty for open LAN/local access |
-| `OPENVIEW_DB_PATH` | `/app/data/openview.db` | SQLite database file path inside the backend container |
-| `OPENVIEW_ARCHIVE_INTERVAL_SEC` | `300` | Background watchlist bar archiving & pruning interval (seconds) |
-| `OPENVIEW_STREAM_INTERVAL_SEC` | `5` | Quote broadcast polling fallback interval (seconds) |
-| `OPENVIEW_BAR_SYNC_INTERVAL_SEC` | `45` | Active chart bar sync cadence (seconds) |
-| `OPENVIEW_ALERT_INTERVAL_SEC` | `5` | 24/7 alert evaluation cadence (seconds) |
-| `OPENVIEW_ENABLE_YAHOO_WS` | `true` | Enable Yahoo Finance live WebSocket quote stream |
-| `OPENVIEW_ENABLE_OKX_WS` | `true` | Enable OKX v5 public WebSocket ticker stream for crypto spot/swaps |
-| `OPENVIEW_ENABLE_OVERNIGHT_BACKFILL` | `true` | Enable US overnight history backfill (`BOATS` WS + Robinhood `24_5`) |
-| `OPENVIEW_ENABLE_BACKGROUND_TASKS` | `true` | Master switch for background archiver, streamer, and alert loops |
-| `OPENVIEW_CORS_ORIGINS` | `*` | Allowed CORS origins (`*` defaults to localhost/LAN origins) |
-| `FEISHU_WEBHOOK_URL` | `""` | Optional Feishu (Lark) custom bot Webhook URL for alerts |
-| `FEISHU_WEBHOOK_SECRET` | `""` | Optional HMAC-SHA256 signing secret for Feishu alerts |
+| `OPENVIEW_PORT` | `8088` | Web コンテナの公開 HTTP ポート |
+| `OPENVIEW_ACCESS_PASSWORD` | `""` | 簡易アクセスパスワード（空欄で認証無効） |
+| `OPENVIEW_DB_PATH` | `/app/data/openview.db` | バックエンド内 SQLite データベースパス |
+| `OPENVIEW_ARCHIVE_INTERVAL_SEC` | `300` | バックグラウンドアーカイブ間隔（秒） |
+| `OPENVIEW_STREAM_INTERVAL_SEC` | `5` | 相場ブロードキャストのポーリング間隔（秒） |
+| `OPENVIEW_BAR_SYNC_INTERVAL_SEC` | `45` | アクティブチャートのバー同期間隔（秒） |
+| `OPENVIEW_ALERT_INTERVAL_SEC` | `5` | 24/7 アラート評価周期（秒） |
+| `OPENVIEW_ENABLE_YAHOO_WS` | `true` | Yahoo Finance リアルタイム WebSocket 有効化 |
+| `OPENVIEW_ENABLE_OKX_WS` | `true` | OKX v5 パブリック WebSocket 有効化 |
+| `OPENVIEW_ENABLE_OVERNIGHT_BACKFILL` | `true` | 米国株夜間履歴補完（BOATS + Robinhood）有効化 |
+| `OPENVIEW_ENABLE_BACKGROUND_TASKS` | `true` | バックグラウンドタスク全体のマスタースイッチ |
+| `OPENVIEW_CORS_ORIGINS` | `*` | 許可 CORS オリジン |
+| `SLACK_WEBHOOK_URL` | `""` | Slack Incoming Webhook URL（任意） |
+| `DISCORD_WEBHOOK_URL` | `""` | Discord Webhook URL（任意） |
+| `FEISHU_WEBHOOK_URL` | `""` | Lark / Feishu カスタム Bot Webhook URL（任意） |
+| `FEISHU_WEBHOOK_SECRET` | `""` | Lark / Feishu HMAC-SHA256 署名シークレット（任意） |
+| `TELEGRAM_BOT_TOKEN` | `""` | Telegram Bot Token（任意） |
+| `TELEGRAM_CHAT_ID` | `""` | Telegram Chat ID（任意） |
 
 ---
 
-## Architecture & Documentation
-
-- [Architecture v2 Overview](./docs/ARCHITECTURE_V2.md)
-- [Benchmark & Overhaul Report](./docs/BENCHMARK_REPORT.md)
-- [Full Product & API Specification](./docs/SPEC.md)
-
----
-
-## Running Tests
+## テストの実行
 
 ```bash
-# Backend unit & integration tests (pytest)
+# バックエンド単体・統合テスト (pytest)
 cd backend && .venv/bin/pytest -v
 
-# Frontend type check, unit tests (vitest), and production build
+# フロントエンド型チェック・単体テスト (vitest)・本番ビルド
 cd frontend && npx tsc -b && npm run test -- --run && npm run build
 ```
 
 ---
 
-## Disclaimer & License
+## クレジット・免責事項 ＆ ライセンス
 
-Market quotes, overnight feeds, fundamentals, and backtest/paper-trading outputs are provided strictly for research, education, and personal market analysis. They do **not** constitute financial or investment advice.
+本リポジトリは [wangw0922/OpenTradeView](https://github.com/wangw0922/OpenTradeView) をベースに作成しています。オリジナルの作者およびコントリビューターの皆様に感謝いたします。
 
-Released under the [MIT License](./LICENSE).
+本ソフトウェアで表示される市場データ・ファンダメンタルズ・バックテストおよび模擬売買結果は、研究・学習・個人の相場分析のみを目的としており、投資助言を行うものではありません。
+
+[MIT License](./LICENSE) の下で公開されています。
