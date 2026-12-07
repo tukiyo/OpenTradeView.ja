@@ -95,24 +95,24 @@ def test_watchlist_groups_and_flags(tmp_path: Path, monkeypatch):
         gid = g_res.json()["id"]
         assert client.put(f"/api/watchlist/groups/{gid}", json={"name": "AI 龙头"}).json()["name"] == "AI 龙头"
 
-        # 绑定自选股分组与四色旗标
-        p1 = client.patch("/api/watchlist/NVDA", json={"group_id": gid, "flag_color": "red"})
+        # ウォッチリストのグループと4色フラグを設定
+        p1 = client.patch("/api/watchlist/GC=F", json={"group_id": gid, "flag_color": "red"})
         assert p1.status_code == 200
         assert p1.json()["group_id"] == gid
         assert p1.json()["flag_color"] == "red"
 
         filtered = client.get(f"/api/watchlist?group_id={gid}&flag_color=red").json()
-        assert [i["symbol"] for i in filtered] == ["NVDA"]
+        assert [i["symbol"] for i in filtered] == ["GC=F"]
 
-        # 清空旗标
-        p2 = client.patch("/api/watchlist/NVDA", json={"flag_color": None})
+        # フラグを解除
+        p2 = client.patch("/api/watchlist/GC=F", json={"flag_color": None})
         assert p2.status_code == 200
         assert p2.json()["flag_color"] is None
 
-        # 删除分组后标的回到 default
+        # グループ削除後に銘柄が default へ戻る
         assert client.delete(f"/api/watchlist/groups/{gid}").status_code == 200
         wl = {i["symbol"]: i for i in client.get("/api/watchlist").json()}
-        assert wl["NVDA"]["group_id"] == "default"
+        assert wl["GC=F"]["group_id"] == "default"
 
 
 def test_notes_and_market_hub_heatmap(tmp_path: Path, monkeypatch):
@@ -141,7 +141,16 @@ def test_notes_and_market_hub_heatmap(tmp_path: Path, monkeypatch):
         hm_data = hm_custom.json()
         assert hm_data["preset_name"] == "我的半导体云图"
         assert hm_data["total_items"] == 3
-        assert hm_data["sectors"][0]["name"] == "半导体"
+        assert hm_data["sectors"][0]["name"] == "半導体"
+
+        hm_jp = client.get("/api/market/heatmap?preset=jp_core")
+        assert hm_jp.status_code == 200
+        assert hm_jp.json()["total_items"] >= 20
+        assert len(hm_jp.json()["sectors"]) >= 5
+
+        scr_jp = client.get("/api/market/screener?pool=jp_core&sort=change_percent&order=desc")
+        assert scr_jp.status_code == 200
+        assert any(it["symbol"] == "7203.T" for it in scr_jp.json()["items"])
 
         hm_sp = client.get("/api/market/heatmap?preset=sp_core")
         assert hm_sp.status_code == 200

@@ -48,7 +48,7 @@ def test_watchlist_custom_group_category_and_reorder_persistence(tmp_path: Path)
         assert after_items[1]["sort_order"] == 1
 
         # 4. 将默认分组的一个标的移入自定义分组，验证 category 同步更新为分组名
-        patch_resp = client.patch("/api/watchlist/AAPL", json={"group_id": grp_id})
+        patch_resp = client.patch("/api/watchlist/GC=F", json={"group_id": grp_id})
         assert patch_resp.status_code == 200
         assert patch_resp.json()["group_id"] == grp_id
         assert patch_resp.json()["category"] == "我的自选组"
