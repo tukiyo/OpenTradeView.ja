@@ -19,16 +19,16 @@ export function formatUnixTime(tsSec: number, timezone: TimezoneMode, withDate =
         second: "2-digit",
         hourCycle: "h23",
       };
-  return new Intl.DateTimeFormat("zh-CN", opts).format(date);
+  return new Intl.DateTimeFormat("ja-JP", opts).format(date);
 }
 
 export function formatAxisTickMark(tsSec: number, timezone: TimezoneMode, tickMarkType: number): string {
   const date = new Date(tsSec * 1000);
   const tz = timezone === "local" ? undefined : timezone;
-  if (tickMarkType === 0) return new Intl.DateTimeFormat("zh-CN", { timeZone: tz, year: "numeric" }).format(date);
-  if (tickMarkType === 1) return new Intl.DateTimeFormat("zh-CN", { timeZone: tz, year: "2-digit", month: "2-digit" }).format(date);
-  if (tickMarkType === 2) return new Intl.DateTimeFormat("zh-CN", { timeZone: tz, month: "2-digit", day: "2-digit" }).format(date);
-  return new Intl.DateTimeFormat("zh-CN", {
+  if (tickMarkType === 0) return new Intl.DateTimeFormat("ja-JP", { timeZone: tz, year: "numeric" }).format(date);
+  if (tickMarkType === 1) return new Intl.DateTimeFormat("ja-JP", { timeZone: tz, year: "2-digit", month: "2-digit" }).format(date);
+  if (tickMarkType === 2) return new Intl.DateTimeFormat("ja-JP", { timeZone: tz, month: "2-digit", day: "2-digit" }).format(date);
+  return new Intl.DateTimeFormat("ja-JP", {
     timeZone: tz,
     hour: "2-digit",
     minute: "2-digit",
@@ -44,6 +44,28 @@ export function formatPrice(price: number | null | undefined): string {
   return price.toFixed(4);
 }
 
+export const DEFAULT_DOCUMENT_TITLE = "OpenTradeView — ローカル高機能チャート＆トレード端末";
+
+export function formatDocumentTitle(
+  symbol: string | null | undefined,
+  price: number | null | undefined,
+  changePercent?: number | null
+): string {
+  const sym = (symbol || "").trim().toUpperCase();
+  if (!sym) return DEFAULT_DOCUMENT_TITLE;
+  if (price === null || price === undefined || Number.isNaN(price)) {
+    return `${sym} — OpenTradeView`;
+  }
+  const priceStr = formatPrice(price);
+  if (changePercent !== null && changePercent !== undefined && !Number.isNaN(changePercent)) {
+    const absStr = Math.abs(changePercent).toFixed(2);
+    if (changePercent > 0) return `${sym} ${priceStr} ▲ +${absStr}% — OpenTradeView`;
+    if (changePercent < 0) return `${sym} ${priceStr} ▼ −${absStr}% — OpenTradeView`;
+    return `${sym} ${priceStr} 0.00% — OpenTradeView`;
+  }
+  return `${sym} ${priceStr} — OpenTradeView`;
+}
+
 const NO_VOLUME_SESSIONS = new Set(["pre", "post", "overnight"]);
 
 export function isVolumeUnavailable(
@@ -55,7 +77,7 @@ export function isVolumeUnavailable(
 export function formatBarVolume(
   bar: { volume: number; session?: string | null } | null | undefined
 ): string {
-  return isVolumeUnavailable(bar) ? "无数据" : formatVolume(bar?.volume);
+  return isVolumeUnavailable(bar) ? "データなし" : formatVolume(bar?.volume);
 }
 
 export function formatVolume(vol: number | null | undefined): string {
@@ -83,7 +105,7 @@ const INTERVAL_SECONDS: Record<string, number> = {
 };
 
 /**
- * 计算当前时间距离本根 K 线周期收盘还剩的倒计时字符串（如 02:41 或 01:15:08）。
+ * 現在のローソク足確定までの残り時間カウントダウン文字列を計算する（例: 02:41 または 01:15:08）。
  */
 export function computeBarCountdown(interval: string, nowMs = Date.now()): string | null {
   const stepSec = INTERVAL_SECONDS[interval];
