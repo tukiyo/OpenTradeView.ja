@@ -15,6 +15,39 @@ import { api, createQuoteSocket } from "./services/api";
 import { useActivePane, useAppStore } from "./store/useAppStore";
 import type { AlertToastPayload, Bar } from "./types/market";
 import { playAlertSound } from "./utils/sound";
+import { DEFAULT_DOCUMENT_TITLE, formatDocumentTitle } from "./utils/time";
+import { getVisibleWatchlist, stepWatchlistSymbol } from "./utils/watchlistOrder";
+
+function DocumentTitleSync() {
+  const { symbol, lastBarClose, prevBarClose, quote } = useAppStore(
+    useShallow((s) => {
+      const pane = s.panes.find((p) => p.id === s.activePaneId) ?? s.panes[0];
+      const sym = pane?.symbol ?? "";
+      const bars = pane?.bars ?? [];
+      const last = bars.length > 0 ? bars[bars.length - 1] : null;
+      const prev = bars.length > 1 ? bars[bars.length - 2] : null;
+      return {
+        symbol: sym,
+        lastBarClose: last?.close ?? null,
+        prevBarClose: prev?.close ?? last?.open ?? null,
+        quote: sym ? s.quotes[sym] : undefined,
+      };
+    })
+  );
+
+  useEffect(() => {
+    const price = quote?.price ?? lastBarClose;
+    let pct: number | null = quote?.change_percent ?? null;
+    if (pct === null && price !== null) {
+      const base = quote?.prev_close ?? prevBarClose;
+      if (base && base > 0) pct = ((price - base) / base) * 100;
+    }
+    document.title = formatDocumentTitle(symbol, price, pct);
+  }, [symbol, lastBarClose, prevBarClose, quote]);
+
+  useEffect(() => () => { document.title = DEFAULT_DOCUMENT_TITLE; }, []);
+  return null;
+}
 
 const SymbolSearchModal = lazy(() => import("./components/SymbolSearchModal").then((m) => ({ default: m.SymbolSearchModal })));
 const IndicatorModal = lazy(() => import("./components/IndicatorModal").then((m) => ({ default: m.IndicatorModal })));
@@ -141,12 +174,22 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      const inInput = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA";
+      const inInput =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
+        Boolean(target?.isContentEditable) ||
+        Boolean(target?.closest("[contenteditable='true'], .monaco-editor"));
       const k = e.key.toLowerCase();
       if ((e.metaKey || e.ctrlKey) && k === "k") { e.preventDefault(); setSearchModalOpen(true); return; }
       if (!inInput && (e.metaKey || e.ctrlKey) && k === "z") { e.preventDefault(); void (e.shiftKey ? redoDrawing() : undoDrawing()); return; }
       if (!inInput && e.ctrlKey && k === "y") { e.preventDefault(); void redoDrawing(); return; }
       if (!inInput && e.key === "/") { e.preventDefault(); setSearchModalOpen(true); return; }
+      if (!inInput && e.altKey && !e.metaKey && !e.ctrlKey && k === "h") {
+        e.preventDefault();
+        setActiveTool("horizontal_line");
+        return;
+      }
       if (e.key === "Escape") {
         setActiveTool("crosshair"); setSearchModalOpen(false); setPineImportModalOpen(false);
         setEditingInputsScriptId(null); setChartSettingsModalOpen(false); setCompareModalOpen(false);
@@ -154,7 +197,36 @@ export default function App() {
         if (useAppStore.getState().replay.selectingCutPoint) exitReplay();
         return;
       }
-      if (!inInput && (e.key === "Delete" || e.key === "Backspace") && selectedDrawingId) void deleteDrawing(selectedDrawingId);
+      if (!inInput && (e.key === "Delete" || e.key === "Backspace") && selectedDrawingId) {
+        void deleteDrawing(selectedDrawingId);
+        return;
+      }
+      if (!inInput && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        const st = useAppStore.getState();
+        const modalOrFullscreenOpen =
+          st.searchModalOpen || st.indicatorModalOpen || st.pineImportModalOpen ||
+          Boolean(st.editingInputsScriptId) || st.chartSettingsModalOpen || st.compareModalOpen ||
+          st.heatmapFullscreen || st.quantFullscreen ||
+          Boolean(target?.closest("[role='dialog'], [role='listbox'], [role='menu']"));
+        if (modalOrFullscreenOpen) return;
+        const visible = getVisibleWatchlist(
+          st.watchlist,
+          st.activeWatchlistGroupId,
+          st.activeFlagFilter,
+          st.quotes,
+          st.watchlistSortKey
+        );
+        const curPane = st.panes.find((p) => p.id === st.activePaneId) ?? st.panes[0];
+        const nextSym = stepWatchlistSymbol(
+          visible.map((w) => w.symbol),
+          curPane?.symbol ?? "",
+          e.key === "ArrowDown" ? "down" : "up"
+        );
+        if (nextSym && nextSym !== curPane?.symbol) {
+          e.preventDefault();
+          st.setSymbol(nextSym);
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -167,7 +239,7 @@ export default function App() {
   if (!authChecked) {
     return (
       <div className="h-app-screen w-full flex items-center justify-center bg-[var(--tv-bg)] text-xs text-[var(--tv-text-muted)]">
-        正在初始化 OpenTradeView 看盘终端...
+        OpenTradeView チャート端末を初期化中...
       </div>
     );
   }
@@ -175,6 +247,7 @@ export default function App() {
 
   return (
     <div className="h-app-screen w-full flex flex-col overflow-hidden bg-[var(--tv-bg)] text-[var(--tv-text)]">
+      <DocumentTitleSync />
       <TopToolbar />
       <main className="relative flex-1 min-h-0 flex overflow-hidden">
         <LeftDrawingBar />

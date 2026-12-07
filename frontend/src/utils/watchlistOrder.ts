@@ -1,4 +1,4 @@
-import type { Quote, WatchlistItem } from "../types/market";
+import type { Quote, WatchlistFlagColor, WatchlistItem } from "../types/market";
 
 export type WatchlistSortKey =
   | "manual"
@@ -6,6 +6,43 @@ export type WatchlistSortKey =
   | "change_percent_asc"
   | "change_desc"
   | "change_asc";
+
+export function getVisibleWatchlist(
+  watchlist: WatchlistItem[],
+  activeGroupId: string,
+  activeFlagFilter: WatchlistFlagColor | "all",
+  quotes: Record<string, Quote>,
+  sortKey: WatchlistSortKey
+): WatchlistItem[] {
+  const filtered = watchlist.filter(
+    (it) =>
+      (activeGroupId === "all" || (it.group_id || "default") === activeGroupId) &&
+      (activeFlagFilter === "all" || it.flag_color === activeFlagFilter)
+  );
+  return sortWatchlistByQuotes(filtered, quotes, sortKey);
+}
+
+/**
+ * 表示中ウォッチリストの現在銘柄から上下キーで次/前の銘柄へ移動する（端ではループ）。
+ */
+export function stepWatchlistSymbol(
+  visibleSymbols: string[],
+  currentSymbol: string,
+  direction: "up" | "down"
+): string | null {
+  if (visibleSymbols.length === 0) return null;
+  const clean = currentSymbol.trim().toUpperCase();
+  const idx = visibleSymbols.findIndex((s) => s.trim().toUpperCase() === clean);
+  if (idx < 0) {
+    return direction === "down" ? visibleSymbols[0] : visibleSymbols[visibleSymbols.length - 1];
+  }
+  if (visibleSymbols.length === 1) return visibleSymbols[0];
+  const nextIdx =
+    direction === "down"
+      ? (idx + 1) % visibleSymbols.length
+      : (idx - 1 + visibleSymbols.length) % visibleSymbols.length;
+  return visibleSymbols[nextIdx];
+}
 
 export function sortWatchlistByQuotes(
   items: WatchlistItem[],
@@ -36,7 +73,7 @@ export function sortWatchlistByQuotes(
 }
 
 /**
- * 仅在指定可见子集的原槽位内部重排标的顺序，其余分组标的槽位保持不变并统一重编 sort_order。
+ * 指定された表示サブセットのスロット内のみで銘柄順を並べ替え、他グループのスロット位置を維持したまま sort_order を再採番します。
  */
 export function reorderSubsetInWatchlist(
   allItems: WatchlistItem[],
@@ -76,7 +113,7 @@ export function reorderSubsetInWatchlist(
 }
 
 /**
- * 将 sourceSymbol 移动到 targetSymbol 的前方或后方，并返回全局重编后的自选列表。
+ * sourceSymbol を targetSymbol の前または後ろへ移動し、全体を再採番したウォッチリストを返します。
  */
 export function moveSymbolRelative(
   allItems: WatchlistItem[],
@@ -102,7 +139,7 @@ export function moveSymbolRelative(
 }
 
 /**
- * 在可见列表内将指定标的上移一位、下移一位或置顶。
+ * 表示リスト内で指定銘柄を1つ上・1つ下、または先頭へ移動します。
  */
 export function moveSymbolByStep(
   allItems: WatchlistItem[],

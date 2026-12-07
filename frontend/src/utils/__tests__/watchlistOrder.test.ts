@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Quote, WatchlistItem } from "../../types/market";
 import {
+  getVisibleWatchlist,
   moveSymbolByStep,
   moveSymbolRelative,
   reorderSubsetInWatchlist,
   sortWatchlistByQuotes,
+  stepWatchlistSymbol,
 } from "../watchlistOrder";
+import { formatTvChange, formatTvPercent, formatTvPrice, formatWatchlistTicker } from "../watchlistDisplay";
 
 function makeQuote(symbol: string, change: number | null, change_percent: number | null): Quote {
   return {
@@ -110,5 +113,32 @@ describe("watchlistOrder", () => {
 
     // 确认未改动原数组顺序
     expect(sample.map((w) => w.symbol)).toEqual(["QQQ", "NVDA", "SPY", "TSLA", "SOXL"]);
+  });
+
+  it("上下キーでの銘柄切替（stepWatchlistSymbol）と表示リスト整形（getVisibleWatchlist）", () => {
+    const syms = ["SI=F", "GC=F", "USDJPY=X"];
+    expect(stepWatchlistSymbol(syms, "SI=F", "down")).toBe("GC=F");
+    expect(stepWatchlistSymbol(syms, "USDJPY=X", "down")).toBe("SI=F");
+    expect(stepWatchlistSymbol(syms, "SI=F", "up")).toBe("USDJPY=X");
+    expect(stepWatchlistSymbol(syms, "GC=F", "up")).toBe("SI=F");
+    expect(stepWatchlistSymbol(syms, "AAPL", "down")).toBe("SI=F");
+    expect(stepWatchlistSymbol(syms, "AAPL", "up")).toBe("USDJPY=X");
+    expect(stepWatchlistSymbol([], "GC=F", "down")).toBeNull();
+
+    const g1 = getVisibleWatchlist(sample, "g1", "all", {}, "manual");
+    expect(g1.map((w) => w.symbol)).toEqual(["QQQ", "SPY", "SOXL"]);
+  });
+
+  it("TradingView 風ティッカー変換と価格・変動・変動率フォーマット", () => {
+    expect(formatWatchlistTicker("GC=F")).toBe("XAUUSD");
+    expect(formatWatchlistTicker("SI=F")).toBe("XAGUSD");
+    expect(formatWatchlistTicker("USDJPY=X")).toBe("USDJPY");
+    expect(formatWatchlistTicker("BTC-USD")).toBe("BTCUSD");
+    expect(formatWatchlistTicker("^N225")).toBe("JP225");
+    expect(formatTvPrice(160.8834, "USDJPY=X")).toBe("160.883");
+    expect(formatTvPrice(1.08456, "EURUSD=X")).toBe("1.0846");
+    expect(formatTvPrice(3766.68, "GC=F")).toBe("3,766.68");
+    expect(formatTvChange(-28.21, "GC=F")).toBe("−28.21");
+    expect(formatTvPercent(-0.742)).toBe("−0.74%");
   });
 });

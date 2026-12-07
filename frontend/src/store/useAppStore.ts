@@ -10,14 +10,15 @@ import type {
   SymbolSummary, SyncOptions, ThemeMode, TimezoneMode, VisibilityLayers, WatchlistFlagColor, WatchlistGroup, WatchlistItem,
 } from "../types/market";
 import { INDICATOR_TEMPLATES } from "../utils/indicatorCatalog";
+import type { WatchlistSortKey } from "../utils/watchlistOrder";
 import { DEFAULT_CHART_SETTINGS, DEFAULT_FAVORITE_INTERVALS, DEFAULT_FAVORITE_TOOLS, KEYS, lsGetJson, lsGetRaw, lsRemove, lsSet } from "./storage";
 
 const COMPARE_COLORS = ["#f59e0b", "#a855f7", "#06b6d4", "#ec4899", "#22c55e"];
-const DEFAULT_SYMBOLS_POOL = ["AAPL", "NVDA", "TSLA", "SPY", "GC=F", "BTC-USD", "ETH-USD", "QQQ"];
+const DEFAULT_SYMBOLS_POOL = ["GC=F", "SI=F", "USDJPY=X", "ES=F", "NQ=F", "YM=F", "^N225", "BTC-USD"];
 const SPLIT_COUNT_MAP: Record<SplitMode, number> = { "1": 1, "2h": 2, "2v": 2, "3": 3, "4": 4, "6": 6, "8": 8 };
 const DEFAULT_INDICATORS: IndicatorConfig[] = [
-  { id: "vol-default", kind: "VOL", name: "成交量 VOL", pane: "sub", visible: true, params: {} },
-  { id: "ma-default", kind: "MA", name: "移动平均线 MA", pane: "main", visible: true, params: { p1: 5, p2: 10, p3: 20, p4: 60 } },
+  { id: "vol-default", kind: "VOL", name: "出来高 VOL", pane: "sub", visible: true, params: {} },
+  { id: "ma-default", kind: "MA", name: "単純移動平均 MA", pane: "main", visible: true, params: { p1: 5, p2: 10, p3: 20, p4: 60 } },
   { id: "macd-default", kind: "MACD", name: "MACD", pane: "sub", visible: true, params: { fast: 12, slow: 26, signal: 9 } },
 ];
 
@@ -49,7 +50,7 @@ async function fetchBarsCached(symbol: string, interval: string, sessionMode: Se
 const makePane = (id: string, symbol: string, interval: Interval = "5m", indicators?: IndicatorConfig[]): ChartPaneState => ({
   id, symbol, interval, sessionMode: "eth", chartStyle: "candles",
   indicators: (indicators ?? DEFAULT_INDICATORS).map((i) => ({ ...i, params: { ...i.params } })),
-  bars: [], barsLoading: false, loadingOlderBars: false, hasMoreHistory: true, barsError: null, cacheHit: false, marketType: "us_equity", drawings: [],
+  bars: [], barsKey: "", barsLoading: false, loadingOlderBars: false, hasMoreHistory: true, barsError: null, cacheHit: false, marketType: "us_equity", drawings: [],
 });
 
 const emptyMountedOverlay = (id: string, scriptId: string | null, name: string, code: string, inputs: Record<string, unknown>, running: boolean): MountedScriptOverlay => ({
@@ -70,7 +71,8 @@ interface AppState {
   scriptOverlay: ScriptOverlayState | null; backtestRuns: BacktestRunRecord[]; lastBacktestRun: BacktestRunRecord | null;
   alerts: AlertRule[]; alertLogs: AlertLogItem[]; alertToasts: AlertToastPayload[];
   alertDraft: { symbol: string; interval: Interval; kind: AlertConditionKind; value: number; drawingId: string | null } | null;
-  watchlist: WatchlistItem[]; watchlistGroups: WatchlistGroup[]; activeWatchlistGroupId: string; activeFlagFilter: WatchlistFlagColor | "all";
+  watchlist: WatchlistItem[]; watchlistGroups: WatchlistGroup[]; activeWatchlistGroupId: string; activeFlagFilter: WatchlistFlagColor | "all"; watchlistSortKey: WatchlistSortKey;
+  drawingsBySymbol: Record<string, DrawingObject[]>;
   heatmapPresets: HeatmapPreset[]; quotes: Record<string, Quote>; quoteDirections: Record<string, { dir: "up" | "down"; ts: number }>;
   streamStatus: { connected: boolean; mode: "live" | "polling" | "reconnecting"; provider: string; lastTickAt: number };
   summary: SymbolSummary | null; searchModalOpen: boolean; indicatorModalOpen: boolean; chartSettingsModalOpen: boolean; compareModalOpen: boolean;
@@ -126,7 +128,7 @@ interface AppState {
   reorderWatchlist: (nextList: WatchlistItem[]) => Promise<void>; loadWatchlistGroups: () => Promise<void>;
   createWatchlistGroup: (name: string) => Promise<WatchlistGroup>; renameWatchlistGroup: (id: string, name: string) => Promise<void>;
   deleteWatchlistGroup: (id: string) => Promise<void>; patchWatchlistItem: (symbol: string, payload: { group_id?: string; flag_color?: WatchlistFlagColor | null }) => Promise<void>;
-  setActiveWatchlistGroupId: (groupId: string) => void; setActiveFlagFilter: (flag: WatchlistFlagColor | "all") => void;
+  setActiveWatchlistGroupId: (groupId: string) => void; setActiveFlagFilter: (flag: WatchlistFlagColor | "all") => void; setWatchlistSortKey: (key: WatchlistSortKey) => void;
   loadHeatmapPresets: () => Promise<void>; createHeatmapPreset: (name: string, symbols: string[]) => Promise<HeatmapPreset>;
   updateHeatmapPreset: (id: string, payload: { name?: string; symbols?: string[] }) => Promise<HeatmapPreset>; deleteHeatmapPreset: (id: string) => Promise<void>;
   loadPaneData: (paneId: string, refresh?: boolean) => Promise<void>; loadOlderPaneBars: (paneId: string) => Promise<number>;
@@ -143,32 +145,68 @@ interface AppState {
 }
 
 const getActivePane = (s: Pick<AppState, "panes" | "activePaneId">) => s.panes.find((p) => p.id === s.activePaneId) ?? s.panes[0];
-const buildCreateReq = (d: DrawingObject) => ({ id: d.id, symbol: d.symbol, layout_id: d.layout_id, tool_type: d.tool_type, points: d.points, style: d.style, locked: d.locked, visible: d.visible });
+const buildCreateReq = (d: DrawingObject) => ({ id: d.id, symbol: d.symbol, layout_id: d.layout_id || "default", tool_type: d.tool_type, points: d.points, style: d.style, locked: d.locked, visible: d.visible });
+const loadCachedDrawingsMap = (): Record<string, DrawingObject[]> =>
+  lsGetJson<Record<string, DrawingObject[]>>(KEYS.drawingsBySymbol, {}, (v) => Boolean(v && typeof v === "object" && !Array.isArray(v)));
+const persistDrawingsForSymbol = (map: Record<string, DrawingObject[]>, symbol: string, drawings: DrawingObject[]): Record<string, DrawingObject[]> => {
+  const sym = symbol.trim().toUpperCase();
+  const next = { ...map, [sym]: drawings };
+  lsSet(KEYS.drawingsBySymbol, next);
+  return next;
+};
 
 async function applyDrawingHistoryCmd(cmd: DrawingCommand, isUndo: boolean, set: (fn: (s: AppState) => Partial<AppState>) => void) {
   const effectiveKind = isUndo ? cmd.kind : cmd.kind === "add" ? "delete" : cmd.kind === "delete" ? "add" : cmd.kind;
   if (cmd.kind === "update") {
     const patch = isUndo ? cmd.before : cmd.after;
     await api.updateDrawing(cmd.id, patch);
-    set((s) => ({ panes: s.panes.map((p) => ({ ...p, drawings: p.drawings.map((d) => (d.id === cmd.id ? { ...d, ...patch } : d)) })) }));
+    set((s) => {
+      let targetSym: string | null = null;
+      const panes = s.panes.map((p) => ({
+        ...p,
+        drawings: p.drawings.map((d) => {
+          if (d.id === cmd.id) { targetSym = d.symbol; return { ...d, ...patch }; }
+          return d;
+        }),
+      }));
+      const nextMap = targetSym
+        ? persistDrawingsForSymbol(s.drawingsBySymbol, targetSym, (s.drawingsBySymbol[targetSym] ?? []).map((d) => (d.id === cmd.id ? { ...d, ...patch } : d)))
+        : s.drawingsBySymbol;
+      return { panes, drawingsBySymbol: nextMap };
+    });
     return;
   }
   if (cmd.kind === "clear") {
     if (isUndo) {
       const restored = await Promise.all(cmd.drawings.map((item) => api.createDrawing(buildCreateReq(item))));
-      set((s) => ({ panes: s.panes.map((p) => (p.symbol === cmd.symbol ? { ...p, drawings: restored } : p)) }));
+      set((s) => ({
+        panes: s.panes.map((p) => (p.symbol === cmd.symbol ? { ...p, drawings: restored } : p)),
+        drawingsBySymbol: persistDrawingsForSymbol(s.drawingsBySymbol, cmd.symbol, restored),
+      }));
     } else {
-      await api.clearDrawings(cmd.symbol, cmd.layoutId);
-      set((s) => ({ panes: s.panes.map((p) => (p.symbol === cmd.symbol ? { ...p, drawings: [] } : p)), selectedDrawingId: null }));
+      await api.clearDrawings(cmd.symbol);
+      set((s) => ({
+        panes: s.panes.map((p) => (p.symbol === cmd.symbol ? { ...p, drawings: [] } : p)),
+        drawingsBySymbol: persistDrawingsForSymbol(s.drawingsBySymbol, cmd.symbol, []),
+        selectedDrawingId: null,
+      }));
     }
     return;
   }
   if (effectiveKind === "add") {
     await api.deleteDrawing(cmd.drawing.id).catch(() => undefined);
-    set((s) => ({ panes: s.panes.map((p) => (p.symbol === cmd.symbol ? { ...p, drawings: p.drawings.filter((d) => d.id !== cmd.drawing.id) } : p)), selectedDrawingId: s.selectedDrawingId === cmd.drawing.id ? null : s.selectedDrawingId }));
+    set((s) => ({
+      panes: s.panes.map((p) => (p.symbol === cmd.symbol ? { ...p, drawings: p.drawings.filter((d) => d.id !== cmd.drawing.id) } : p)),
+      drawingsBySymbol: persistDrawingsForSymbol(s.drawingsBySymbol, cmd.symbol, (s.drawingsBySymbol[cmd.symbol] ?? []).filter((d) => d.id !== cmd.drawing.id)),
+      selectedDrawingId: s.selectedDrawingId === cmd.drawing.id ? null : s.selectedDrawingId,
+    }));
   } else {
     const recreated = await api.createDrawing(buildCreateReq(cmd.drawing));
-    set((s) => ({ panes: s.panes.map((p) => (p.symbol === cmd.symbol ? { ...p, drawings: [...p.drawings, recreated] } : p)), selectedDrawingId: recreated.id }));
+    set((s) => ({
+      panes: s.panes.map((p) => (p.symbol === cmd.symbol ? { ...p, drawings: [...p.drawings.filter((d) => d.id !== recreated.id), recreated] } : p)),
+      drawingsBySymbol: persistDrawingsForSymbol(s.drawingsBySymbol, cmd.symbol, [...(s.drawingsBySymbol[cmd.symbol] ?? []).filter((d) => d.id !== recreated.id), recreated]),
+      selectedDrawingId: recreated.id,
+    }));
   }
 }
 
@@ -210,22 +248,24 @@ export const useAppStore = create<AppState>((set, get) => {
   };
 
   return {
-    layoutId: "default", layoutName: "默认工作区", savedLayouts: [], splitMode: "1",
+    layoutId: "default", layoutName: "デフォルトワークスペース", savedLayouts: [], splitMode: "1",
     syncOptions: { symbol: false, interval: false, crosshair: true, timeRange: false },
-    panes: [makePane("pane-1", "AAPL", "5m")], activePaneId: "pane-1",
-    showSessionHighlight: true, timezone: "America/New_York", theme: "dark", colorScheme: "intl",
+    panes: [makePane("pane-1", "GC=F", "1h")], activePaneId: "pane-1",
+    showSessionHighlight: true, timezone: "Asia/Tokyo", theme: "dark", colorScheme: "intl",
     activeTool: "crosshair", magnetMode: "off", stayInDrawingMode: false, allDrawingsLocked: false, allDrawingsVisible: true,
     visibilityLayers: { drawings: true, indicators: true, scriptsAndPositions: true },
     favoriteTools: lsGetJson<DrawingTool[]>(KEYS.favoriteTools, DEFAULT_FAVORITE_TOOLS, Array.isArray),
     showFavoritesBar: true, drawingUndoStack: [], drawingRedoStack: [], selectedDrawingId: null, rightPanelTab: "watchlist",
     rightDrawerOpen: lsGetRaw(KEYS.rightDrawerOpen, "true") === "true",
-    rightDrawerWidth: (() => { const n = Number(lsGetRaw(KEYS.rightDrawerWidth, "304")); return Number.isFinite(n) && n >= 260 && n <= 520 ? n : 304; })(),
+    rightDrawerWidth: (() => { const n = Number(lsGetRaw(KEYS.rightDrawerWidth, "320")); return Number.isFinite(n) && n >= 260 && n <= 520 ? n : 320; })(),
     heatmapFullscreen: false, quantFullscreen: false, quantRunningCount: 0, quantUpdateSeq: 0, activeHoverTs: null, showEventMarkers: true, eventsBySymbol: {},
     fundamentals: null, fundamentalsPeriod: "annual", fundamentalsLoading: false, fundamentalsError: null,
     replay: { active: false, selectingCutPoint: false, paneId: null, cutoffIndex: null, playing: false, speed: 1, account: createInitialReplayAccount(100000) },
     scripts: [], activeScriptId: null, mountedScripts: [], editingInputsScriptId: null, pineImportModalOpen: false,
     scriptOverlay: null, backtestRuns: [], lastBacktestRun: null, alerts: [], alertLogs: [], alertToasts: [], alertDraft: null,
-    watchlist: [], watchlistGroups: [], activeWatchlistGroupId: "all", activeFlagFilter: "all", heatmapPresets: [], quotes: {}, quoteDirections: {},
+    watchlist: [], watchlistGroups: [], activeWatchlistGroupId: "all", activeFlagFilter: "all", watchlistSortKey: "manual",
+    drawingsBySymbol: loadCachedDrawingsMap(),
+    heatmapPresets: [], quotes: {}, quoteDirections: {},
     streamStatus: { connected: false, mode: "reconnecting", provider: "yahoo_ws", lastTickAt: 0 },
     summary: null, searchModalOpen: false, indicatorModalOpen: false, chartSettingsModalOpen: false, compareModalOpen: false,
     bottomDrawerOpen: false, bottomTab: "pine", mobileSheet: "none", layoutToast: null,
@@ -282,7 +322,7 @@ export const useAppStore = create<AppState>((set, get) => {
       try {
         const data = await api.getFundamentals(targetSymbol, targetPeriod);
         set(getActivePane(get())?.symbol === targetSymbol && get().fundamentalsPeriod === targetPeriod ? { fundamentals: data, fundamentalsLoading: false } : { fundamentalsLoading: false });
-      } catch (err) { set({ fundamentalsLoading: false, fundamentalsError: err instanceof Error ? err.message : "加载财务数据失败" }); }
+      } catch (err) { set({ fundamentalsLoading: false, fundamentalsError: err instanceof Error ? err.message : "財務データの読み込みに失敗しました" }); }
     },
     setFundamentalsPeriod: (fundamentalsPeriod) => { set({ fundamentalsPeriod }); const p = getActivePane(get()); if (p) void get().loadFundamentals(p.symbol, fundamentalsPeriod); },
 
@@ -329,7 +369,7 @@ export const useAppStore = create<AppState>((set, get) => {
     setActiveScriptId: (activeScriptId) => set({ activeScriptId }), setEditingInputsScriptId: (editingInputsScriptId) => set({ editingInputsScriptId }), setPineImportModalOpen: (pineImportModalOpen) => set({ pineImportModalOpen }),
     mountScript: async (scriptId, options) => {
       const pane = getActivePane(get()), saved = get().scripts.find((s) => s.id === scriptId);
-      const code = options?.code ?? saved?.code ?? "", name = options?.name ?? saved?.name ?? "Pine 脚本", inputs = options?.inputs ?? saved?.inputs ?? {};
+      const code = options?.code ?? saved?.code ?? "", name = options?.name ?? saved?.name ?? "Pine スクリプト", inputs = options?.inputs ?? saved?.inputs ?? {};
       if (!code.trim()) return null;
       const existing = get().mountedScripts.find((m) => m.id === scriptId);
       const silent = Boolean(options?.silent && existing);
@@ -370,7 +410,7 @@ export const useAppStore = create<AppState>((set, get) => {
         return done;
       } catch (err) {
         if (!silent) {
-          set((s) => ({ mountedScripts: s.mountedScripts.map((m) => (m.id === scriptId ? { ...m, running: false, error: err instanceof Error ? err.message : "Pine 脚本编译或运行失败" } : m)) }));
+          set((s) => ({ mountedScripts: s.mountedScripts.map((m) => (m.id === scriptId ? { ...m, running: false, error: err instanceof Error ? err.message : "Pine スクリプトのコンパイルまたは実行に失敗しました" } : m)) }));
           throw err;
         }
         return get().mountedScripts.find((m) => m.id === scriptId) ?? null;
@@ -413,7 +453,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
     importPineFromFile: async (file) => {
       const cleaned = (await file.text()).replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
-      const name = /^\s*(?:indicator|strategy|library)\s*\(\s*(?:title\s*=\s*)?(["'])([^"'\r\n]+)\1/m.exec(cleaned)?.[2]?.trim() || file.name.replace(/\.(pine|txt|pinescript)$/i, "") || "本地导入脚本";
+      const name = /^\s*(?:indicator|strategy|library)\s*\(\s*(?:title\s*=\s*)?(["'])([^"'\r\n]+)\1/m.exec(cleaned)?.[2]?.trim() || file.name.replace(/\.(pine|txt|pinescript)$/i, "") || "ローカルインポートスクリプト";
       const created = await get().createScript(name, "pine", cleaned, { mounted: true, mount_order: get().mountedScripts.length });
       await get().mountScript(created.id, { code: created.code, name: created.name, persist: false });
       return created;
@@ -448,7 +488,13 @@ export const useAppStore = create<AppState>((set, get) => {
     setSymbol: (symbol, targetPaneId) => {
       const clean = symbol.trim().toUpperCase(); if (!clean) return;
       const ids = affectedPaneIds("symbol", targetPaneId);
-      set((s) => ({ panes: s.panes.map((p) => (ids.includes(p.id) ? { ...p, symbol: clean } : p)), selectedDrawingId: null }));
+      set((s) => {
+        const cachedDrawings = s.drawingsBySymbol[clean] ?? [];
+        return {
+          panes: s.panes.map((p) => (ids.includes(p.id) ? { ...p, symbol: clean, drawings: cachedDrawings } : p)),
+          selectedDrawingId: null,
+        };
+      });
       ids.forEach((id) => void get().loadPaneData(id, false));
       if (get().rightPanelTab === "fundamentals") void get().loadFundamentals(clean, get().fundamentalsPeriod);
     },
@@ -498,17 +544,17 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     loadIndicatorTemplates: async () => { try { set({ indicatorTemplates: await api.listIndicatorTemplates() }); } catch { /* ignore */ } },
-    saveIndicatorTemplate: async (name) => { const c = await api.createIndicatorTemplate(name, getActivePane(get())?.indicators ?? []); set((s) => ({ indicatorTemplates: [c, ...s.indicatorTemplates] })); get().showToast(`已保存指标模板「${c.name}」`); return c; },
+    saveIndicatorTemplate: async (name) => { const c = await api.createIndicatorTemplate(name, getActivePane(get())?.indicators ?? []); set((s) => ({ indicatorTemplates: [c, ...s.indicatorTemplates] })); get().showToast(`インジケーターテンプレート「${c.name}」を保存しました`); return c; },
     applyIndicatorTemplate: (id) => {
       const tpl = get().indicatorTemplates.find((t) => t.id === id); if (!tpl) return;
       patchActivePane((p) => ({ ...p, indicators: tpl.indicators.map((ind, idx) => ({ ...ind, id: `${ind.kind.toLowerCase()}-tpl-${Date.now()}-${idx}`, params: { ...ind.params } })) }));
-      get().showToast(`已应用指标模板「${tpl.name}」`);
+      get().showToast(`インジケーターテンプレート「${tpl.name}」を適用しました`);
     },
     deleteIndicatorTemplate: async (id) => {
       const tpl = get().indicatorTemplates.find((t) => t.id === id);
       await api.deleteIndicatorTemplate(id);
       set((s) => ({ indicatorTemplates: s.indicatorTemplates.filter((t) => t.id !== id) }));
-      get().showToast(tpl ? `已删除指标模板「${tpl.name}」` : "已删除指标模板");
+      get().showToast(tpl ? `インジケーターテンプレート「${tpl.name}」を削除しました` : "インジケーターテンプレートを削除しました");
     },
 
     loadPaperAccount: async () => { try { set({ paperSnapshot: await api.getPaperAccount() }); } catch { /* ignore */ } },
@@ -516,13 +562,13 @@ export const useAppStore = create<AppState>((set, get) => {
       set({ paperLoading: true });
       try {
         set({ paperSnapshot: await api.createPaperOrder(payload), paperLoading: false });
-        get().showToast(`${payload.symbol} ${payload.order_type === "limit" ? "挂限价单" : payload.side === "buy" ? "市价买入" : "市价卖出"} ${payload.qty} 股已提交`);
+        get().showToast(`${payload.symbol} ${payload.order_type === "limit" ? "指値注文" : payload.side === "buy" ? "成行買い" : "成行売り"}（数量 ${payload.qty}）を発注しました`);
       } catch (err) { set({ paperLoading: false }); throw err; }
     },
-    cancelPaperOrder: async (orderId) => { set({ paperSnapshot: await api.cancelPaperOrder(orderId) }); get().showToast("已撤回限价挂单"); },
-    closePaperPosition: async (symbol, referencePrice) => { set({ paperSnapshot: await api.closePaperPosition(symbol, referencePrice) }); get().showToast(`已一键平仓 ${symbol}`); },
-    updatePaperPositionSlTp: async (symbol, payload) => { set({ paperSnapshot: await api.updatePaperPosition(symbol, payload) }); get().showToast(`已更新 ${symbol} 止损止盈`); },
-    resetPaperAccount: async (initialCash = 100000) => { set({ paperSnapshot: await api.resetPaperAccount(initialCash) }); get().showToast(`模拟盘已重置（初始 $${initialCash.toLocaleString()}）`); },
+    cancelPaperOrder: async (orderId) => { set({ paperSnapshot: await api.cancelPaperOrder(orderId) }); get().showToast("指値注文を取り消しました"); },
+    closePaperPosition: async (symbol, referencePrice) => { set({ paperSnapshot: await api.closePaperPosition(symbol, referencePrice) }); get().showToast(`${symbol} のポジションを決済しました`); },
+    updatePaperPositionSlTp: async (symbol, payload) => { set({ paperSnapshot: await api.updatePaperPosition(symbol, payload) }); get().showToast(`${symbol} の損切り・利確を更新しました`); },
+    resetPaperAccount: async (initialCash = 100000) => { set({ paperSnapshot: await api.resetPaperAccount(initialCash) }); get().showToast(`模擬口座をリセットしました（初期残高 $${initialCash.toLocaleString()}）`); },
     requestChartScreenshot: (mode) => set({ screenshotRequest: { id: Date.now(), mode } }),
 
     setMobileSheet: (sheet) => {
@@ -559,33 +605,50 @@ export const useAppStore = create<AppState>((set, get) => {
       let cursor = 0;
       await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, async () => { while (cursor < candidates.length) { try { get().upsertQuote(await api.getQuote(candidates[cursor++])); } catch { /* ignore */ } } }));
     },
-    addToWatchlist: async (symbol, name = "") => { const g = get().activeWatchlistGroupId; await api.addWatchlist(symbol, name, "自选", g && g !== "all" ? g : "default"); await get().loadWatchlist(); },
+    addToWatchlist: async (symbol, name = "") => { const g = get().activeWatchlistGroupId; await api.addWatchlist(symbol, name, "ウォッチリスト", g && g !== "all" ? g : "default"); await get().loadWatchlist(); },
     removeFromWatchlist: async (symbol) => { await api.deleteWatchlist(symbol); set((s) => ({ watchlist: s.watchlist.filter((w) => w.symbol !== symbol) })); },
-    reorderWatchlist: async (nextList) => { const prev = get().watchlist; set({ watchlist: nextList }); try { await api.reorderWatchlist(nextList.map((w) => w.symbol)); } catch { set({ watchlist: prev }); get().showToast("保存自选排序失败，已恢复原顺序"); } },
+    reorderWatchlist: async (nextList) => { const prev = get().watchlist; set({ watchlist: nextList }); try { await api.reorderWatchlist(nextList.map((w) => w.symbol)); } catch { set({ watchlist: prev }); get().showToast("ウォッチリストの並び順保存に失敗しました（元の順序に戻しました）"); } },
     loadWatchlistGroups: async () => { try { set({ watchlistGroups: await api.listWatchlistGroups() }); } catch { /* ignore */ } },
-    createWatchlistGroup: async (name) => { const c = await api.createWatchlistGroup(name); await get().loadWatchlistGroups(); set({ activeWatchlistGroupId: c.id }); get().showToast(`已新建自选分组「${c.name}」`); return c; },
-    renameWatchlistGroup: async (id, name) => { await api.updateWatchlistGroup(id, name); await get().loadWatchlistGroups(); get().showToast(`已重命名分组为「${name}」`); },
-    deleteWatchlistGroup: async (id) => { await api.deleteWatchlistGroup(id); if (get().activeWatchlistGroupId === id) set({ activeWatchlistGroupId: "all" }); await Promise.all([get().loadWatchlistGroups(), get().loadWatchlist()]); get().showToast("已删除自定义分组，所属标的已归回默认分组"); },
+    createWatchlistGroup: async (name) => { const c = await api.createWatchlistGroup(name); await get().loadWatchlistGroups(); set({ activeWatchlistGroupId: c.id }); get().showToast(`ウォッチリストグループ「${c.name}」を作成しました`); return c; },
+    renameWatchlistGroup: async (id, name) => { await api.updateWatchlistGroup(id, name); await get().loadWatchlistGroups(); get().showToast(`グループ名を「${name}」に変更しました`); },
+    deleteWatchlistGroup: async (id) => { await api.deleteWatchlistGroup(id); if (get().activeWatchlistGroupId === id) set({ activeWatchlistGroupId: "all" }); await Promise.all([get().loadWatchlistGroups(), get().loadWatchlist()]); get().showToast("カスタムグループを削除し、銘柄をデフォルトへ戻しました"); },
     patchWatchlistItem: async (symbol, payload) => { const u = await api.patchWatchlistItem(symbol, payload); set((s) => ({ watchlist: s.watchlist.map((w) => (w.symbol === u.symbol ? u : w)) })); },
     setActiveWatchlistGroupId: (activeWatchlistGroupId) => set({ activeWatchlistGroupId }),
     setActiveFlagFilter: (activeFlagFilter) => set({ activeFlagFilter }),
+    setWatchlistSortKey: (watchlistSortKey) => set({ watchlistSortKey }),
     loadHeatmapPresets: async () => { try { set({ heatmapPresets: await api.listHeatmapPresets() }); } catch { /* ignore */ } },
-    createHeatmapPreset: async (name, symbols) => { const c = await api.createHeatmapPreset(name, symbols); await get().loadHeatmapPresets(); get().showToast(`已保存自定义云图「${c.name}」`); return c; },
-    updateHeatmapPreset: async (id, payload) => { const u = await api.updateHeatmapPreset(id, payload); await get().loadHeatmapPresets(); get().showToast(`已更新云图「${u.name}」`); return u; },
-    deleteHeatmapPreset: async (id) => { await api.deleteHeatmapPreset(id); await get().loadHeatmapPresets(); get().showToast("已删除自定义云图预设"); },
+    createHeatmapPreset: async (name, symbols) => { const c = await api.createHeatmapPreset(name, symbols); await get().loadHeatmapPresets(); get().showToast(`カスタムヒートマップ「${c.name}」を保存しました`); return c; },
+    updateHeatmapPreset: async (id, payload) => { const u = await api.updateHeatmapPreset(id, payload); await get().loadHeatmapPresets(); get().showToast(`ヒートマップ「${u.name}」を更新しました`); return u; },
+    deleteHeatmapPreset: async (id) => { await api.deleteHeatmapPreset(id); await get().loadHeatmapPresets(); get().showToast("カスタムヒートマッププリセットを削除しました"); },
 
     loadPaneData: async (paneId, refresh = false) => {
       const pane = get().panes.find((p) => p.id === paneId); if (!pane) return;
       if (get().activePaneId === paneId) clearLivePineSchedule();
-      const { symbol, interval, sessionMode } = pane, layoutId = get().layoutId;
+      const { symbol, interval, sessionMode } = pane;
       paneAbortMap.get(paneId)?.abort();
       const ac = new AbortController(); paneAbortMap.set(paneId, ac);
       const seq = (paneReqSeq.get(paneId) ?? 0) + 1; paneReqSeq.set(paneId, seq);
-      patchPane(paneId, (p) => ({ ...p, barsLoading: true, barsError: null }));
+      const cachedDrawings = get().drawingsBySymbol[symbol];
+      patchPane(paneId, (p) => ({
+        ...p,
+        barsLoading: true,
+        barsError: null,
+        ...(cachedDrawings ? { drawings: cachedDrawings } : {}),
+      }));
+      const drawingsPromise = api.getDrawings(symbol, undefined, ac.signal)
+        .then((list) => {
+          if (paneReqSeq.get(paneId) !== seq) return list;
+          set((s) => ({
+            drawingsBySymbol: persistDrawingsForSymbol(s.drawingsBySymbol, symbol, list),
+            panes: s.panes.map((p) => (p.symbol === symbol ? { ...p, drawings: list } : p)),
+          }));
+          return list;
+        })
+        .catch(() => get().drawingsBySymbol[symbol] ?? pane.drawings);
       try {
-        const [barsRes, drawingsRes] = await Promise.all([api.getBars(symbol, interval, sessionMode, refresh, { signal: ac.signal }), api.getDrawings(symbol, layoutId, ac.signal)]);
+        const [barsRes, drawingsRes] = await Promise.all([api.getBars(symbol, interval, sessionMode, refresh, { signal: ac.signal }), drawingsPromise]);
         if (paneReqSeq.get(paneId) !== seq) return;
-        patchPane(paneId, (p) => p.symbol === symbol && p.interval === interval && p.sessionMode === sessionMode ? { ...p, bars: barsRes.bars, cacheHit: barsRes.cache_hit, hasMoreHistory: barsRes.has_more ?? false, marketType: barsRes.market_type, drawings: drawingsRes, barsLoading: false, loadingOlderBars: false } : p);
+        patchPane(paneId, (p) => p.symbol === symbol && p.interval === interval && p.sessionMode === sessionMode ? { ...p, bars: barsRes.bars, barsKey: `${symbol}:${interval}:${sessionMode}`, cacheHit: barsRes.cache_hit, hasMoreHistory: barsRes.has_more ?? false, marketType: barsRes.market_type, drawings: drawingsRes, barsLoading: false, loadingOlderBars: false } : p);
         if (get().activePaneId === paneId) {
           api.getSummary(symbol, ac.signal).then((sum) => { if (get().activePaneId === paneId && getActivePane(get())?.symbol === symbol && paneReqSeq.get(paneId) === seq) set({ summary: sum }); }).catch(() => undefined);
           void get().rerunMountedScripts();
@@ -594,7 +657,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (!get().eventsBySymbol[symbol]) void get().loadEvents(symbol);
       } catch (err) {
         if ((err instanceof DOMException && err.name === "AbortError") || paneReqSeq.get(paneId) !== seq) return;
-        patchPane(paneId, (p) => ({ ...p, barsLoading: false, barsError: err instanceof Error ? err.message : "加载 K 线失败" }));
+        patchPane(paneId, (p) => ({ ...p, barsLoading: false, barsError: err instanceof Error ? err.message : "ローソク足データの読み込みに失敗しました" }));
       }
     },
     loadOlderPaneBars: async (paneId) => {
@@ -662,17 +725,34 @@ export const useAppStore = create<AppState>((set, get) => {
 
     addDrawing: async (paneId, toolType, points, style) => {
       const pane = get().panes.find((p) => p.id === paneId); if (!pane) return;
-      const created = await api.createDrawing({ symbol: pane.symbol, layout_id: get().layoutId, tool_type: toolType, points, style: style ?? { color: "#2962ff", lineWidth: 2, lineStyle: "solid" } });
-      pushDrawCmd({ kind: "add", symbol: pane.symbol, drawing: created }, {
-        panes: get().panes.map((p) => (p.symbol === pane.symbol ? { ...p, drawings: [...p.drawings, created] } : p)),
-        activeTool: get().stayInDrawingMode ? get().activeTool : "crosshair", selectedDrawingId: created.id,
-      });
+      const targetSym = pane.symbol.trim().toUpperCase();
+      try {
+        const created = await api.createDrawing({ symbol: targetSym, layout_id: "default", tool_type: toolType, points, style: style ?? { color: "#2962ff", lineWidth: 2, lineStyle: "solid" } });
+        const curList = get().drawingsBySymbol[targetSym] ?? pane.drawings;
+        const nextList = [...curList.filter((d) => d.id !== created.id), created];
+        const nextMap = persistDrawingsForSymbol(get().drawingsBySymbol, targetSym, nextList);
+        pushDrawCmd({ kind: "add", symbol: targetSym, drawing: created }, {
+          panes: get().panes.map((p) => (p.symbol === targetSym ? { ...p, drawings: nextList } : p)),
+          drawingsBySymbol: nextMap,
+          activeTool: get().stayInDrawingMode ? get().activeTool : "crosshair", selectedDrawingId: created.id,
+        });
+      } catch {
+        get().showToast("描画の保存に失敗しました（サーバー接続を確認してください）");
+      }
     },
     updateDrawing: async (id, payload) => {
       const prevTarget = get().panes.flatMap((p) => p.drawings).find((d) => d.id === id); if (!prevTarget) return;
       const snap = (d: DrawingObject) => ({ points: d.points.map((p) => ({ ...p })), style: { ...d.style }, locked: d.locked, visible: d.visible });
       const before = snap(prevTarget);
-      set((s) => ({ panes: s.panes.map((p) => ({ ...p, drawings: p.drawings.map((d) => (d.id === id ? { ...d, points: payload.points ?? d.points, style: payload.style ? { ...d.style, ...payload.style } : d.style, locked: payload.locked ?? d.locked, visible: payload.visible ?? d.visible } : d)) })) }));
+      const targetSym = prevTarget.symbol.trim().toUpperCase();
+      set((s) => {
+        const applyPatch = (d: DrawingObject) => (d.id === id ? { ...d, points: payload.points ?? d.points, style: payload.style ? { ...d.style, ...payload.style } : d.style, locked: payload.locked ?? d.locked, visible: payload.visible ?? d.visible } : d);
+        const curList = (s.drawingsBySymbol[targetSym] ?? s.panes.find((p) => p.symbol === targetSym)?.drawings ?? []).map(applyPatch);
+        return {
+          panes: s.panes.map((p) => ({ ...p, drawings: p.drawings.map(applyPatch) })),
+          drawingsBySymbol: persistDrawingsForSymbol(s.drawingsBySymbol, targetSym, curList),
+        };
+      });
       const target = get().panes.flatMap((p) => p.drawings).find((d) => d.id === id); if (!target) return;
       pushDrawCmd({ kind: "update", id, before, after: snap(target) });
       await api.updateDrawing(id, { points: payload.points, style: payload.style ? target.style : undefined, locked: payload.locked, visible: payload.visible });
@@ -682,14 +762,22 @@ export const useAppStore = create<AppState>((set, get) => {
       await api.deleteDrawing(id);
       const nextPanes = get().panes.map((p) => ({ ...p, drawings: p.drawings.filter((d) => d.id !== id) }));
       const nextSel = get().selectedDrawingId === id ? null : get().selectedDrawingId;
-      if (target) pushDrawCmd({ kind: "delete", symbol: target.symbol, drawing: target }, { panes: nextPanes, selectedDrawingId: nextSel });
-      else set({ panes: nextPanes, selectedDrawingId: nextSel });
+      if (target) {
+        const targetSym = target.symbol.trim().toUpperCase();
+        const nextList = (get().drawingsBySymbol[targetSym] ?? []).filter((d) => d.id !== id);
+        const nextMap = persistDrawingsForSymbol(get().drawingsBySymbol, targetSym, nextList);
+        pushDrawCmd({ kind: "delete", symbol: targetSym, drawing: target }, { panes: nextPanes, drawingsBySymbol: nextMap, selectedDrawingId: nextSel });
+      } else {
+        set({ panes: nextPanes, selectedDrawingId: nextSel });
+      }
     },
     clearPaneDrawings: async (paneId) => {
       const pane = get().panes.find((p) => p.id === (paneId ?? get().activePaneId)); if (!pane || pane.drawings.length === 0) return;
-      const layoutId = get().layoutId, snapshot = pane.drawings.map((d) => ({ ...d, points: d.points.map((pt) => ({ ...pt })), style: { ...d.style } }));
-      await api.clearDrawings(pane.symbol, layoutId);
-      pushDrawCmd({ kind: "clear", symbol: pane.symbol, layoutId, drawings: snapshot }, { panes: get().panes.map((p) => (p.symbol === pane.symbol ? { ...p, drawings: [] } : p)), selectedDrawingId: null });
+      const targetSym = pane.symbol.trim().toUpperCase();
+      const snapshot = pane.drawings.map((d) => ({ ...d, points: d.points.map((pt) => ({ ...pt })), style: { ...d.style } }));
+      await api.clearDrawings(targetSym);
+      const nextMap = persistDrawingsForSymbol(get().drawingsBySymbol, targetSym, []);
+      pushDrawCmd({ kind: "clear", symbol: targetSym, layoutId: "default", drawings: snapshot }, { panes: get().panes.map((p) => (p.symbol === targetSym ? { ...p, drawings: [] } : p)), drawingsBySymbol: nextMap, selectedDrawingId: null });
     },
     undoDrawing: async () => {
       const stack = get().drawingUndoStack; if (stack.length === 0) return;
@@ -712,8 +800,8 @@ export const useAppStore = create<AppState>((set, get) => {
     },
     saveCurrentLayout: async (id, name) => {
       const s = get();
-      const saved = await api.saveLayout(id || s.layoutId || "default", name || s.layoutName || "默认工作区", { splitMode: s.splitMode, syncOptions: s.syncOptions, activePaneId: s.activePaneId, panes: s.panes.map((p) => ({ id: p.id, symbol: p.symbol, interval: p.interval, sessionMode: p.sessionMode, chartStyle: p.chartStyle, indicators: p.indicators })) });
-      await get().loadLayoutsList(); set({ layoutId: saved.id, layoutName: saved.name }); get().showToast(`已保存布局「${saved.name}」`);
+      const saved = await api.saveLayout(id || s.layoutId || "default", name || s.layoutName || "デフォルトワークスペース", { splitMode: s.splitMode, syncOptions: s.syncOptions, activePaneId: s.activePaneId, panes: s.panes.map((p) => ({ id: p.id, symbol: p.symbol, interval: p.interval, sessionMode: p.sessionMode, chartStyle: p.chartStyle, indicators: p.indicators })) });
+      await get().loadLayoutsList(); set({ layoutId: saved.id, layoutName: saved.name }); get().showToast(`レイアウト「${saved.name}」を保存しました`);
     },
     applyLayoutById: async (id) => {
       const layout = await api.getLayout(id), cfg = layout.config;
